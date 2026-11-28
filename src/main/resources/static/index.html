@@ -49,18 +49,6 @@
 
     <script>
         const statusEl = document.getElementById("status");
-        const canvas = document.getElementById("map");
-        const ctx = canvas.getContext("2d");
-
-        function resizeCanvas() {
-            canvas.width = canvas.clientWidth;
-            canvas.height = canvas.clientHeight;
-            ctx.fillStyle = "#1f2937";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-        }
-
-        window.addEventListener("resize", resizeCanvas);
-        resizeCanvas();
 
         fetch("/api/health")
             .then((response) => {
@@ -76,5 +64,6 @@
                 statusEl.textContent = `Backend: error (${err.message})`;
             });
     </script>
+    <script src="/js/map.js"></script>
 </body>
 </html>

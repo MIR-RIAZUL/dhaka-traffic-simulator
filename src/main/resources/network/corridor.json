@@ -1,0 +1,72 @@
+{
+  "comment": "PLACEHOLDER - replace with real Dhaka corridor data",
+  "nodes": [
+    { "id": "N_W", "name": "West Corridor Entry", "x": 0, "y": 200 },
+    { "id": "N_I1", "name": "Intersection 1 Junction", "x": 250, "y": 200 },
+    { "id": "N_I2", "name": "Intersection 2 Junction", "x": 550, "y": 200 },
+    { "id": "N_I3", "name": "Intersection 3 Junction", "x": 950, "y": 200 },
+    { "id": "N_I4", "name": "Intersection 4 Junction", "x": 1250, "y": 200 },
+    { "id": "N_E", "name": "East Corridor Exit", "x": 1500, "y": 200 },
+
+    { "id": "N_N1", "name": "Side Road 1 North End", "x": 250, "y": 80 },
+    { "id": "N_S1", "name": "Side Road 1 South End", "x": 250, "y": 320 },
+    { "id": "N_N2", "name": "Side Road 2 North End", "x": 550, "y": 80 },
+    { "id": "N_S2", "name": "Side Road 2 South End", "x": 550, "y": 320 },
+    { "id": "N_N3", "name": "Side Road 3 North End", "x": 950, "y": 80 },
+    { "id": "N_S3", "name": "Side Road 3 South End", "x": 950, "y": 320 },
+    { "id": "N_N4", "name": "Side Road 4 North End", "x": 1250, "y": 80 },
+    { "id": "N_S4", "name": "Side Road 4 South End", "x": 1250, "y": 320 }
+  ],
+  "roads": [
+    { "id": "R_MAIN_EB_1", "name": "Main Corridor EB (W to I1)", "fromNodeId": "N_W", "toNodeId": "N_I1", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_EB_2", "name": "Main Corridor EB (I1 to I2)", "fromNodeId": "N_I1", "toNodeId": "N_I2", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_EB_3", "name": "Main Corridor EB (I2 to I3)", "fromNodeId": "N_I2", "toNodeId": "N_I3", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_EB_4", "name": "Main Corridor EB (I3 to I4)", "fromNodeId": "N_I3", "toNodeId": "N_I4", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_EB_5", "name": "Main Corridor EB (I4 to E)", "fromNodeId": "N_I4", "toNodeId": "N_E", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+
+    { "id": "R_MAIN_WB_5", "name": "Main Corridor WB (E to I4)", "fromNodeId": "N_E", "toNodeId": "N_I4", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_WB_4", "name": "Main Corridor WB (I4 to I3)", "fromNodeId": "N_I4", "toNodeId": "N_I3", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_WB_3", "name": "Main Corridor WB (I3 to I2)", "fromNodeId": "N_I3", "toNodeId": "N_I2", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_WB_2", "name": "Main Corridor WB (I2 to I1)", "fromNodeId": "N_I2", "toNodeId": "N_I1", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+    { "id": "R_MAIN_WB_1", "name": "Main Corridor WB (I1 to W)", "fromNodeId": "N_I1", "toNodeId": "N_W", "lanes": 3, "speedLimitKmh": 50, "oneWay": true },
+
+    { "id": "R_SIDE_N1", "name": "Side Road 1 North Arm", "fromNodeId": "N_N1", "toNodeId": "N_I1", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_S1", "name": "Side Road 1 South Arm", "fromNodeId": "N_S1", "toNodeId": "N_I1", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_N2", "name": "Side Road 2 North Arm", "fromNodeId": "N_N2", "toNodeId": "N_I2", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_S2", "name": "Side Road 2 South Arm", "fromNodeId": "N_S2", "toNodeId": "N_I2", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_N3", "name": "Side Road 3 North Arm", "fromNodeId": "N_N3", "toNodeId": "N_I3", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_S3", "name": "Side Road 3 South Arm", "fromNodeId": "N_S3", "toNodeId": "N_I3", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_N4", "name": "Side Road 4 North Arm", "fromNodeId": "N_N4", "toNodeId": "N_I4", "lanes": 2, "speedLimitKmh": 30, "oneWay": false },
+    { "id": "R_SIDE_S4", "name": "Side Road 4 South Arm", "fromNodeId": "N_S4", "toNodeId": "N_I4", "lanes": 2, "speedLimitKmh": 30, "oneWay": false }
+  ],
+  "intersections": [
+    {
+      "id": "I1",
+      "name": "I1",
+      "nodeId": "N_I1",
+      "hasSignal": true,
+      "incomingRoadIds": ["R_MAIN_EB_1", "R_MAIN_WB_2", "R_SIDE_N1", "R_SIDE_S1"]
+    },
+    {
+      "id": "I2",
+      "name": "I2",
+      "nodeId": "N_I2",
+      "hasSignal": true,
+      "incomingRoadIds": ["R_MAIN_EB_2", "R_MAIN_WB_3", "R_SIDE_N2", "R_SIDE_S2"]
+    },
+    {
+      "id": "I3",
+      "name": "I3",
+      "nodeId": "N_I3",
+      "hasSignal": true,
+      "incomingRoadIds": ["R_MAIN_EB_3", "R_MAIN_WB_4", "R_SIDE_N3", "R_SIDE_S3"]
+    },
+    {
+      "id": "I4",
+      "name": "I4",
+      "nodeId": "N_I4",
+      "hasSignal": true,
+      "incomingRoadIds": ["R_MAIN_EB_4", "R_MAIN_WB_5", "R_SIDE_N4", "R_SIDE_S4"]
+    }
+  ]
+}
