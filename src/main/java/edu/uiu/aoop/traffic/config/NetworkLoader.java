@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.uiu.aoop.traffic.config.CoordinateConverter.PointMeters;
 import edu.uiu.aoop.traffic.model.ControlType;
 import edu.uiu.aoop.traffic.model.DataConfidence;
+import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.model.RoadNetworkBuilder;
 import java.io.IOException;
@@ -14,15 +15,22 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 
-/** Loads the road network corridor JSON via Jackson, projects lat/lon coordinates to local meters, and exposes RoadNetwork as a Spring bean. */
+/** Loads the road network corridor JSON via Jackson, projects lat/lon coordinates to local meters, and exposes RoadNetwork and CoordinateConverter as Spring beans. */
 @Configuration
 public class NetworkLoader {
 
     private static final String CORRIDOR_RESOURCE = "network/corridor.json";
 
+    private CoordinateConverter lastConverter = new CoordinateConverter(23.748325, 90.39292);
+
     @Bean
     public RoadNetwork roadNetwork(ObjectMapper objectMapper) throws IOException {
         return loadFromClasspath(objectMapper, CORRIDOR_RESOURCE);
+    }
+
+    @Bean
+    public CoordinateConverter coordinateConverter(RoadNetwork roadNetwork) {
+        return lastConverter;
     }
 
     public RoadNetwork loadFromClasspath(ObjectMapper objectMapper, String resourcePath) throws IOException {
@@ -88,14 +96,16 @@ public class NetworkLoader {
         double maxLat = nodeConfigs.stream().mapToDouble(NodeConfig::lat).max().orElse(0.0);
         double minLon = nodeConfigs.stream().mapToDouble(NodeConfig::lon).min().orElse(0.0);
         double maxLon = nodeConfigs.stream().mapToDouble(NodeConfig::lon).max().orElse(0.0);
+        double refLat = (minLat + maxLat) / 2.0;
+        double refLon = (minLon + maxLon) / 2.0;
 
-        CoordinateConverter converter = new CoordinateConverter((minLat + maxLat) / 2.0, (minLon + maxLon) / 2.0);
+        CoordinateConverter rawConverter = new CoordinateConverter(refLat, refLon);
         List<PointMeters> projected = new ArrayList<>(nodeConfigs.size());
         double minX = Double.POSITIVE_INFINITY;
         double minY = Double.POSITIVE_INFINITY;
 
         for (NodeConfig node : nodeConfigs) {
-            PointMeters point = converter.project(node.lat(), node.lon());
+            PointMeters point = rawConverter.project(node.lat(), node.lon());
             projected.add(point);
             if (point.x() < minX) {
                 minX = point.x();
@@ -105,10 +115,10 @@ public class NetworkLoader {
             }
         }
 
-        for (int i = 0; i < nodeConfigs.size(); i++) {
-            NodeConfig node = nodeConfigs.get(i);
-            PointMeters point = projected.get(i);
-            builder.addNode(node.id(), node.name(), point.x() - minX, point.y() - minY);
+        this.lastConverter = new CoordinateConverter(refLat, refLon, minX, minY);
+        for (NodeConfig node : nodeConfigs) {
+            PointMeters point = this.lastConverter.project(node.lat(), node.lon());
+            builder.addNode(new Node(node.id(), node.name(), point.x(), point.y(), node.lat(), node.lon()));
         }
     }
 

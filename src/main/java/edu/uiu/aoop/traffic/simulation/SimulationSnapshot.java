@@ -1,0 +1,39 @@
+package edu.uiu.aoop.traffic.simulation;
+
+import edu.uiu.aoop.traffic.signal.SignalPhase;
+import edu.uiu.aoop.traffic.state.VehicleStateType;
+import edu.uiu.aoop.traffic.vehicle.VehicleType;
+import java.util.List;
+import java.util.Map;
+
+/** Immutable snapshot of simulation state broadcast to observers and REST/WebSocket clients. */
+public record SimulationSnapshot(
+        long tickCount,
+        double simTimeSeconds,
+        boolean running,
+        int speedMultiplier,
+        String strategyName,
+        List<VehicleSnapshot> vehicles,
+        List<SignalSnapshot> signals) {
+
+    /** Per-vehicle state in geographic and road coordinates. */
+    public record VehicleSnapshot(
+            String id,
+            VehicleType type,
+            VehicleStateType state,
+            double lat,
+            double lon,
+            double heading,
+            double speedKmh,
+            String roadId,
+            int lane) {
+    }
+
+    /** Per-intersection signal state with approach phases and police override status. */
+    public record SignalSnapshot(
+            String intersectionId,
+            String nodeId,
+            boolean policeOverride,
+            Map<String, SignalPhase> approachPhases) {
+    }
+}

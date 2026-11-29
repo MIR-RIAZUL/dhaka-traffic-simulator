@@ -38,6 +38,16 @@ The simulator models the **Kazi Nazrul Islam Avenue** corridor (`~2,352 m` north
 
 Full geometry, traffic composition, vehicle characteristics, and cited sources are documented in [docs/research/dhaka-corridor-data.md](docs/research/dhaka-corridor-data.md) (with unverified items logged in [docs/research/data-gaps.md](docs/research/data-gaps.md)).
 
+## Architecture & Design Patterns
+
+- **Builder (`RoadNetworkBuilder`):** Validates unique IDs, resolves node/road references, and computes segment lengths when constructing immutable `RoadNetwork` graphs.
+- **Factory (`VehicleFactory`):** Instantiates concrete vehicle subclasses (`Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`) by `VehicleType`.
+- **State (`VehicleState`):** Encapsulates vehicle lifecycle states (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`).
+- **Strategy (`DriverStyleStrategy`, `SignalStrategy`):**
+  - Driver styles: `AggressiveDriverStrategy`, `CautiousDriverStrategy`, `RuleFollowingDriverStrategy`
+  - Signal controllers: `FixedTimeStrategy`, `AdaptiveStrategy` (with hybrid DMP police overrides in `TrafficSignal`)
+- **Observer (`SimulationListener`):** Decouples `SimulationEngine` ticks from consumers such as `WebSocketSimulationBroadcaster` (`/ws/simulation`).
+
 ## Package Structure (`edu.uiu.aoop.traffic`)
 
 - `model` — Core domain models for roads, lanes, intersections, and traffic metrics
