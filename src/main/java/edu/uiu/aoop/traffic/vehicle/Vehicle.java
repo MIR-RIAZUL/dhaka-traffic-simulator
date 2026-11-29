@@ -7,6 +7,7 @@ import edu.uiu.aoop.traffic.state.MovingState;
 import edu.uiu.aoop.traffic.state.ParkedState;
 import edu.uiu.aoop.traffic.state.VehicleState;
 import edu.uiu.aoop.traffic.state.WaitingState;
+import edu.uiu.aoop.traffic.strategy.ChaosProfile;
 import edu.uiu.aoop.traffic.strategy.DriverStyleStrategy;
 import java.util.List;
 import java.util.Random;
@@ -38,6 +39,7 @@ public abstract class Vehicle {
     private double stateTimerSeconds;
     private double totalTravelSeconds;
     private double totalWaitSeconds;
+    private double lateralDriftMeters;
 
     protected Vehicle(
             String id,
@@ -68,10 +70,10 @@ public abstract class Vehicle {
 
     /** Advances the vehicle along its current road for one time step using car-following and signal rules. */
     public void move(double dt, Road currentRoad, Vehicle ahead, boolean signalRed, Random random) {
-        move(dt, currentRoad, ahead, signalRed, 1.0, 1.0, random);
+        move(dt, currentRoad, ahead, signalRed, 1.0, 1.0, new ChaosProfile(50), random);
     }
 
-    /** Advances the vehicle with optional environmental speed and braking multipliers. */
+    /** Advances the vehicle with environmental multipliers and default chaos profile. */
     public void move(
             double dt,
             Road currentRoad,
@@ -79,6 +81,19 @@ public abstract class Vehicle {
             boolean signalRed,
             double roadSpeedMultiplier,
             double brakingFactor,
+            Random random) {
+        move(dt, currentRoad, ahead, signalRed, roadSpeedMultiplier, brakingFactor, new ChaosProfile(50), random);
+    }
+
+    /** Advances the vehicle with environmental multipliers and Dhaka chaos profile. */
+    public void move(
+            double dt,
+            Road currentRoad,
+            Vehicle ahead,
+            boolean signalRed,
+            double roadSpeedMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
             Random random) {
         totalTravelSeconds += dt;
         if (state == BrokenDownState.INSTANCE || state == ParkedState.INSTANCE) {
@@ -97,10 +112,23 @@ public abstract class Vehicle {
         double targetSpeed = Math.min(maxSpeed * roadSpeedMultiplier, roadLimitMps);
         double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
 
+        double effectiveCompliance = Math.max(0.35, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance());
         boolean mustStopForSignal = signalRed
                 && positionAlongRoad <= stopLinePos + 1.5
                 && stopLinePos - positionAlongRoad <= 45.0
-                && random.nextDouble() <= driverStyle.getRedLightComplianceProbability();
+                && random.nextDouble() <= effectiveCompliance;
+
+        // Deterministic lateral drift inside lane based on chaos level
+        double maxDrift = chaos.getLateralDriftMeters();
+        if (canFilterThroughGaps() && chaos.allowsGapSqueezing()) {
+            maxDrift += 0.45;
+        }
+        if (maxDrift > 0.01 && state == MovingState.INSTANCE) {
+            lateralDriftMeters = Math.max(-maxDrift, Math.min(maxDrift,
+                    lateralDriftMeters + (random.nextDouble() - 0.5) * 0.25));
+        } else if (maxDrift <= 0.01) {
+            lateralDriftMeters = 0.0;
+        }
 
         double minGap = canFilterThroughGaps()
                 ? Math.max(0.6, driverStyle.getFollowingDistanceMeters() * 0.5)
@@ -271,7 +299,7 @@ public abstract class Vehicle {
 
         this.heading = Math.atan2(dy, dx);
         double laneWidthMeters = 3.0;
-        double laneOffset = (lane - (road.getLanes() - 1) / 2.0) * laneWidthMeters;
+        double laneOffset = (lane - (road.getLanes() - 1) / 2.0) * laneWidthMeters + lateralDriftMeters;
         double nx = dy / len;
         double ny = -dx / len;
 

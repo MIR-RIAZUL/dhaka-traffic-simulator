@@ -1,5 +1,6 @@
 package edu.uiu.aoop.traffic.simulation;
 
+import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.signal.SignalPhase;
@@ -16,17 +17,20 @@ public record SimulationSnapshot(
         boolean running,
         int speedMultiplier,
         String strategyName,
+        TrafficProfile trafficProfile,
+        int chaosLevel,
         Set<ScenarioType> activeScenarios,
         List<String> eventLog,
         MetricsSnapshot metrics,
         List<VehicleSnapshot> vehicles,
         List<SignalSnapshot> signals) {
 
-    /** Per-vehicle state in geographic and road coordinates. */
+    /** Compact per-vehicle state in geographic and road coordinates. */
     public record VehicleSnapshot(
             String id,
             VehicleType type,
             VehicleStateType state,
+            String driverStyle,
             double lat,
             double lon,
             double heading,
@@ -35,7 +39,8 @@ public record SimulationSnapshot(
             double width,
             boolean braking,
             String roadId,
-            int lane) {
+            int lane,
+            double waitSeconds) {
     }
 
     /** Per-intersection signal state with approach phases and police override status. */

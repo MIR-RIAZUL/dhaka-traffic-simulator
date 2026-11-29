@@ -1,5 +1,6 @@
 package edu.uiu.aoop.traffic.web;
 
+import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator.ComparisonResult;
@@ -55,6 +56,18 @@ public class SimulationController {
     @PostMapping("/strategy")
     public SimulationSnapshot strategy(@RequestParam(defaultValue = "FIXED") String type) {
         engine.setSignalStrategy(type);
+        return engine.getSnapshot();
+    }
+
+    @PostMapping("/profile")
+    public SimulationSnapshot profile(@RequestParam(defaultValue = "RUSH_HOUR") TrafficProfile profile) {
+        engine.setTrafficProfile(profile);
+        return engine.getSnapshot();
+    }
+
+    @PostMapping("/chaos")
+    public SimulationSnapshot chaos(@RequestParam(defaultValue = "60") int level) {
+        engine.setChaosLevel(level);
         return engine.getSnapshot();
     }
 

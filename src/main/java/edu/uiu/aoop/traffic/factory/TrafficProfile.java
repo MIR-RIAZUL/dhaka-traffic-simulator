@@ -1,17 +1,23 @@
 package edu.uiu.aoop.traffic.factory;
 
-/** Time-of-day demand profile controlling vehicle spawn intensity. */
+/** Time-of-day demand profile controlling vehicle spawn intensity and baseline speed friction. */
 public enum TrafficProfile {
-    RUSH_HOUR(2.4),
-    OFF_PEAK(1.1);
+    RUSH_HOUR(8.5, 0.68),
+    OFF_PEAK(2.0, 0.92);
 
     private final double spawnsPerSecond;
+    private final double baseSpeedMultiplier;
 
-    TrafficProfile(double spawnsPerSecond) {
+    TrafficProfile(double spawnsPerSecond, double baseSpeedMultiplier) {
         this.spawnsPerSecond = spawnsPerSecond;
+        this.baseSpeedMultiplier = baseSpeedMultiplier;
     }
 
     public double getSpawnsPerSecond() {
         return spawnsPerSecond;
+    }
+
+    public double getBaseSpeedMultiplier() {
+        return baseSpeedMultiplier;
     }
 }

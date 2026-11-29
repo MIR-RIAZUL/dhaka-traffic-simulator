@@ -25,6 +25,7 @@ import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.SignalSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
 import edu.uiu.aoop.traffic.state.WaitingState;
 import edu.uiu.aoop.traffic.strategy.AdaptiveStrategy;
+import edu.uiu.aoop.traffic.strategy.ChaosProfile;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
@@ -51,12 +52,12 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles, signals, scenarios, and observers. */
+/** Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles, signals, scenarios, chaos, and observers. */
 @Service
 public class SimulationEngine {
 
     public static final double FIXED_DT_SECONDS = 1.0 / 30.0;
-    private static final int MAX_VEHICLES = 180;
+    private static final int MAX_VEHICLES = 550;
     private static final int MAX_EVENT_LOG = 15;
 
     private final RoadNetwork network;
@@ -75,6 +76,8 @@ public class SimulationEngine {
 
     private Random random;
     private long randomSeed = 42L;
+    private TrafficProfile trafficProfile = TrafficProfile.RUSH_HOUR;
+    private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
     private volatile int speedMultiplier = 1;
@@ -96,7 +99,7 @@ public class SimulationEngine {
         this.randomSeed = seed;
         this.random = new Random(seed);
         this.headless = headless;
-        this.spawner = new VehicleSpawner(network, TrafficProfile.RUSH_HOUR);
+        this.spawner = new VehicleSpawner(network, trafficProfile);
         this.metricsCollector = new MetricsCollector(network);
         this.listeners.add(this.metricsCollector);
         this.executor = headless ? null : Executors.newSingleThreadScheduledExecutor(r -> {
@@ -109,7 +112,7 @@ public class SimulationEngine {
         logEvent("Simulation initialized (seed=" + seed + ")");
     }
 
-    /** Creates an isolated headless engine for fast-forward What-If comparisons. */
+    /** Creates an isolated headless engine for fast-forward What-If comparisons and calibration. */
     public static SimulationEngine createHeadless(
             RoadNetwork network,
             CoordinateConverter coordinateConverter,
@@ -130,7 +133,8 @@ public class SimulationEngine {
         if (headless) {
             return;
         }
-        for (int i = 0; i < 6; i++) {
+        // Warm up 25s of rush-hour traffic so corridor density is realistic immediately on load.
+        for (int i = 0; i < 750; i++) {
             step(FIXED_DT_SECONDS);
         }
         running = true;
@@ -188,6 +192,16 @@ public class SimulationEngine {
             signal.setStrategy(this.signalStrategy);
         }
         logEvent("Signal strategy set to " + this.signalStrategy.getName());
+    }
+
+    public synchronized void setTrafficProfile(TrafficProfile profile) {
+        this.trafficProfile = profile;
+        spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
+        logEvent("Traffic profile set to " + profile.name());
+    }
+
+    public synchronized void setChaosLevel(int level) {
+        this.chaosProfile = new ChaosProfile(level);
     }
 
     public synchronized void setSpawnRate(double spawnRate) {
@@ -255,20 +269,7 @@ public class SimulationEngine {
         updateVehicleCoordinates(ambulance);
         vehicles.add(ambulance);
         logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
-        LatLon geo = coordinateConverter.toLatLon(ambulance.getX(), ambulance.getY());
-        return new VehicleSnapshot(
-                ambulance.getId(),
-                ambulance.getType(),
-                ambulance.getState().getType(),
-                geo.lat(),
-                geo.lon(),
-                ambulance.getHeading(),
-                ambulance.getSpeed() * 3.6,
-                ambulance.getLength(),
-                ambulance.getWidth(),
-                false,
-                ambulance.getCurrentRoadId(),
-                ambulance.getLane());
+        return toSnapshot(ambulance);
     }
 
     public synchronized SimulationSnapshot getSnapshot() {
@@ -286,14 +287,7 @@ public class SimulationEngine {
 
         ScenarioModifiers modifiers = computeModifiers();
 
-        // 1. Spawn new vehicles at corridor entry points
-        List<Vehicle> spawned = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES, modifiers);
-        for (Vehicle v : spawned) {
-            updateVehicleCoordinates(v);
-            vehicles.add(v);
-        }
-
-        // 2. Group vehicles by road+lane for car-following, ambulance priority, and queue counting
+        // 1. Group existing vehicles by road+lane to enforce spawn capacity & car-following
         Map<String, List<Vehicle>> byRoadLane = new HashMap<>();
         Map<String, Integer> queuesByApproach = new HashMap<>();
         List<Vehicle> ambulances = new ArrayList<>();
@@ -311,6 +305,16 @@ public class SimulationEngine {
             laneVehicles.sort(Comparator.comparingDouble(Vehicle::getPositionAlongRoad));
         }
 
+        // 2. Spawn new vehicles if entry lane has physical space (no impossible overlap)
+        List<Vehicle> candidates = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES, modifiers);
+        for (Vehicle v : candidates) {
+            if (hasSpawnClearance(byRoadLane, v)) {
+                updateVehicleCoordinates(v);
+                vehicles.add(v);
+                byRoadLane.computeIfAbsent(v.getCurrentRoadId() + "#" + v.getLane(), k -> new ArrayList<>()).add(0, v);
+            }
+        }
+
         // 3. Update traffic signals & apply ambulance preemption
         for (TrafficSignal signal : signals) {
             signal.update(dt, queuesByApproach, random);
@@ -323,7 +327,6 @@ public class SimulationEngine {
                     signal.preemptForApproach(road.getId());
                 }
             }
-            // Nearby vehicles ahead of the ambulance yield (slow and shift lane)
             List<Vehicle> sameLane = byRoadLane.getOrDefault(
                     ambulance.getCurrentRoadId() + "#" + ambulance.getLane(), List.of());
             for (Vehicle other : sameLane) {
@@ -340,7 +343,7 @@ public class SimulationEngine {
             }
         }
 
-        // 4. Move vehicles, apply scenario modifiers, handle overtaking, and advance across intersections
+        // 4. Move vehicles, apply profile/scenario/chaos modifiers, handle overtaking, and advance
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -362,15 +365,17 @@ public class SimulationEngine {
                 if (gap < 6.0 && ahead.getSpeed() < vehicle.getMaxSpeed() * 0.5) {
                     boolean canLeft = isLaneClear(byRoadLane, road.getId(), vehicle.getLane() - 1, vehicle);
                     boolean canRight = isLaneClear(byRoadLane, road.getId(), vehicle.getLane() + 1, vehicle);
-                    vehicle.overtake(road, canLeft, canRight, random);
+                    if (random.nextDouble() < chaosProfile.getOvertakeBonus() || true) {
+                        vehicle.overtake(road, canLeft, canRight, random);
+                    }
                 }
             }
 
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
-            double effectiveSpeedMult = modifiers.getSpeedMultiplier() * roadSpecificMult;
+            double effectiveSpeedMult = trafficProfile.getBaseSpeedMultiplier() * modifiers.getSpeedMultiplier() * roadSpecificMult;
             double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 12.0);
             vehicle.reactToJam(queueDensity);
-            vehicle.move(dt, road, ahead, signalRed, effectiveSpeedMult, modifiers.getBrakingFactor(), random);
+            vehicle.move(dt, road, ahead, signalRed, effectiveSpeedMult, modifiers.getBrakingFactor(), chaosProfile, random);
 
             if (vehicle.getPositionAlongRoad() >= road.getLengthMeters()) {
                 int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
@@ -392,6 +397,15 @@ public class SimulationEngine {
         }
 
         notifyListeners(buildSnapshot());
+    }
+
+    private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {
+        List<Vehicle> existing = byRoadLane.get(candidate.getCurrentRoadId() + "#" + candidate.getLane());
+        if (existing == null || existing.isEmpty()) {
+            return true;
+        }
+        Vehicle rearmost = existing.get(0);
+        return (rearmost.getPositionAlongRoad() - rearmost.getLength()) > 2.2;
     }
 
     private void triggerBrokenDownBus() {
@@ -449,7 +463,6 @@ public class SimulationEngine {
                 step(FIXED_DT_SECONDS);
             }
         } catch (Exception ignored) {
-            // Keep background simulation thread alive on transient errors.
         }
     }
 
@@ -505,23 +518,29 @@ public class SimulationEngine {
         return true;
     }
 
+    private VehicleSnapshot toSnapshot(Vehicle v) {
+        LatLon geo = coordinateConverter.toLatLon(v.getX(), v.getY());
+        return new VehicleSnapshot(
+                v.getId(),
+                v.getType(),
+                v.getState().getType(),
+                v.getDriverStyle().getName(),
+                Math.round(geo.lat() * 1_000_000.0) / 1_000_000.0,
+                Math.round(geo.lon() * 1_000_000.0) / 1_000_000.0,
+                Math.round(v.getHeading() * 100.0) / 100.0,
+                Math.round(v.getSpeed() * 3.6 * 10.0) / 10.0,
+                v.getLength(),
+                v.getWidth(),
+                v.getAcceleration() < -0.5 || v.getState() == WaitingState.INSTANCE,
+                v.getCurrentRoadId(),
+                v.getLane(),
+                Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0);
+    }
+
     private SimulationSnapshot buildSnapshot() {
         List<VehicleSnapshot> vehicleSnapshots = new ArrayList<>(vehicles.size());
         for (Vehicle v : vehicles) {
-            LatLon geo = coordinateConverter.toLatLon(v.getX(), v.getY());
-            vehicleSnapshots.add(new VehicleSnapshot(
-                    v.getId(),
-                    v.getType(),
-                    v.getState().getType(),
-                    geo.lat(),
-                    geo.lon(),
-                    v.getHeading(),
-                    v.getSpeed() * 3.6,
-                    v.getLength(),
-                    v.getWidth(),
-                    v.getAcceleration() < -0.5 || v.getState() == WaitingState.INSTANCE,
-                    v.getCurrentRoadId(),
-                    v.getLane()));
+            vehicleSnapshots.add(toSnapshot(v));
         }
 
         List<SignalSnapshot> signalSnapshots = new ArrayList<>(signals.size());
@@ -535,10 +554,12 @@ public class SimulationEngine {
 
         return new SimulationSnapshot(
                 tickCount,
-                simTimeSeconds,
+                Math.round(simTimeSeconds * 10.0) / 10.0,
                 running,
                 speedMultiplier,
                 signalStrategy.getName(),
+                trafficProfile,
+                chaosProfile.getChaosLevel(),
                 Set.copyOf(activeScenarios),
                 List.copyOf(eventLog),
                 metricsCollector.getLatest(),

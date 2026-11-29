@@ -43,8 +43,8 @@ Full geometry, traffic composition, vehicle characteristics, and cited sources a
 - **Builder (`RoadNetworkBuilder`):** Validates unique IDs, resolves node/road references, and computes segment lengths when constructing immutable `RoadNetwork` graphs.
 - **Factory (`VehicleFactory`):** Instantiates concrete vehicle subclasses (`Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`) by `VehicleType`.
 - **State (`VehicleState`):** Encapsulates vehicle lifecycle states (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`).
-- **Strategy (`DriverStyleStrategy`, `SignalStrategy`, `Scenario`):**
-  - Driver styles: `AggressiveDriverStrategy`, `CautiousDriverStrategy`, `RuleFollowingDriverStrategy`
+- **Strategy (`DriverStyleStrategy`, `ChaosProfile`, `SignalStrategy`, `Scenario`):**
+  - Driver styles: `AggressiveDriverStrategy`, `CautiousDriverStrategy`, `RuleFollowingDriverStrategy`, layered with `ChaosProfile` (`0–100` lane drift, gap squeezing, overtaking, red-light creep)
   - Signal controllers: `FixedTimeStrategy`, `AdaptiveStrategy` (with hybrid DMP police overrides and ambulance preemption in `TrafficSignal`)
   - Scenarios: `NormalScenario`, `RushHourScenario`, `RainScenario`, `HartalScenario`, `VipClosureScenario`, `BrokenDownBusScenario`, `WaterloggingScenario`
 - **Observer (`SimulationListener`):** Decouples `SimulationEngine` ticks from `WebSocketSimulationBroadcaster` (`/ws/simulation`) and `MetricsCollector`.
@@ -52,10 +52,10 @@ Full geometry, traffic composition, vehicle characteristics, and cited sources a
 ## User Guide
 
 1. Start the app with `run.bat` and open `http://localhost:8080`.
-2. Switch base maps (**Satellite**, **Light map**, **Street map**), toggle **Show lane overlay**, **Show congestion**, or **Signal timers**, and jump between intersections with **Corridor / Farmgate / Karwan Bazar / Bangla Motor / Shahbag** camera buttons (or `?view=bangla-motor&zoom=18&base=satellite`).
-3. Use the top bar to **Play / Pause / Reset**, switch speed (**1x / 2x / 5x**), toggle **Fixed / Adaptive** signal timing, or click **+ Ambulance** to dispatch an emergency vehicle with lane yielding and signal preemption.
-4. Toggle Dhaka scenarios (**Rush Hour, Rain, Hartal, VIP Closure, Broken Bus, Waterlogging**) in the right-hand dashboard and watch live speed, jam level, and per-intersection queue charts update in real time.
-5. Enter a name under **Save & Load Setup** to persist your current configuration (including random seed) to H2, or click **Compare Fixed vs Adaptive** to run a fast 120-second headless what-if comparison.
+2. Switch base maps (**Satellite**, **Light map**, **Street map**), toggle **Lanes**, **Congestion**, or **Timers**, adjust the **Chaos** slider (`0–100`), and jump between intersections at zoom 19 with **Corridor / Farmgate / Karwan Bazar / Bangla Motor / Shahbag** camera buttons (or `?view=bangla-motor&zoom=19&base=satellite`).
+3. Click any vehicle on the map to inspect its live telemetry and click **Follow** to lock the camera onto it.
+4. Use **Play / Pause / Reset**, speed (**1x / 2x / 5x**), **Fixed / Adaptive** signal timing, **+ Ambulance**, or **Demo** (3-minute scripted tour with live captions).
+5. Check the **Calibration** panel (comparing live average speed against Dhaka research ranges in [docs/calibration.md](docs/calibration.md)), toggle scenarios, save/load setups in H2, or run **Compare Fixed vs Adaptive**.
 
 ## Package Structure (`edu.uiu.aoop.traffic`)
 

@@ -71,6 +71,26 @@
         chart.update("none");
     }
 
+    function updateCalibration(state, metrics) {
+        if (!metrics) return;
+        const profile = state.trafficProfile || "RUSH_HOUR";
+        const isRush = profile === "RUSH_HOUR";
+        const minTarget = isRush ? 7.0 : 20.0;
+        const maxTarget = isRush ? 15.0 : 35.0;
+        const speed = metrics.avgSpeedKmh;
+        const inRange = speed >= minTarget && speed <= maxTarget;
+
+        document.getElementById("cal-sim").textContent = `${speed.toFixed(1)} km/h`;
+        document.getElementById("cal-target").textContent = isRush ? "7–15 km/h" : "20–35 km/h";
+        const badge = document.getElementById("cal-badge");
+        badge.textContent = inRange ? "IN RANGE" : "OUT OF RANGE";
+        badge.className = inRange ? "badge-ok" : "badge-warn";
+        const profileSelect = document.getElementById("profile-select");
+        if (profileSelect && profileSelect.value !== profile) {
+            profileSelect.value = profile;
+        }
+    }
+
     window.onSimStateUpdate = (state) => {
         const metrics = state.metrics;
         if (metrics) {
@@ -81,21 +101,19 @@
             document.getElementById("m-completed").textContent = `${metrics.vehiclesCompleted}`;
             document.getElementById("m-ambulance").textContent =
                 metrics.ambulanceTravelSeconds > 0 ? `${metrics.ambulanceTravelSeconds.toFixed(1)} s` : "--";
+            updateCalibration(state, metrics);
         }
 
-        // Sync active scenario buttons
         const active = new Set(state.activeScenarios || []);
         document.querySelectorAll(".scenario-btn").forEach((btn) => {
             btn.classList.toggle("active", active.has(btn.getAttribute("data-scenario")));
         });
 
-        // Sync event log
         const logEl = document.getElementById("event-log");
         if (logEl && state.eventLog) {
             logEl.innerHTML = state.eventLog.map((e) => `<div>${e}</div>`).join("");
         }
 
-        // Throttle chart updates to ~2 Hz
         const now = Date.now();
         if (metrics && now - lastChartUpdateMs >= 500) {
             lastChartUpdateMs = now;
@@ -114,6 +132,21 @@
         }
     };
 
+    // Chaos slider
+    const chaosSlider = document.getElementById("chaos-slider");
+    const chaosVal = document.getElementById("chaos-val");
+    chaosSlider?.addEventListener("input", () => {
+        if (chaosVal) chaosVal.textContent = chaosSlider.value;
+    });
+    chaosSlider?.addEventListener("change", () => {
+        fetch(`/api/sim/chaos?level=${chaosSlider.value}`, { method: "POST" });
+    });
+
+    // Traffic profile selector
+    document.getElementById("profile-select")?.addEventListener("change", (e) => {
+        fetch(`/api/sim/profile?profile=${e.target.value}`, { method: "POST" });
+    });
+
     // Scenarios
     document.querySelectorAll(".scenario-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -125,6 +158,69 @@
     // Ambulance dispatch
     document.getElementById("btn-ambulance")?.addEventListener("click", () => {
         fetch("/api/sim/ambulance", { method: "POST" });
+    });
+
+    // Demo Mode (scripted ~3 minute tour)
+    let demoTimers = [];
+    let demoRunning = false;
+    const demoBtn = document.getElementById("btn-demo");
+    const demoBanner = document.getElementById("demo-banner");
+
+    function stopDemo() {
+        demoTimers.forEach((t) => clearTimeout(t));
+        demoTimers = [];
+        demoRunning = false;
+        if (demoBtn) {
+            demoBtn.textContent = "Demo";
+            demoBtn.classList.remove("demo-active");
+        }
+        if (demoBanner) demoBanner.style.display = "none";
+    }
+
+    function setCaption(text) {
+        if (!demoBanner) return;
+        demoBanner.style.display = "block";
+        demoBanner.textContent = text;
+    }
+
+    demoBtn?.addEventListener("click", () => {
+        if (demoRunning) {
+            stopDemo();
+            return;
+        }
+        demoRunning = true;
+        demoBtn.textContent = "Stop Demo";
+        demoBtn.classList.add("demo-active");
+
+        fetch("/api/sim/profile?profile=RUSH_HOUR", { method: "POST" });
+        fetch("/api/sim/strategy?type=FIXED", { method: "POST" });
+        fetch("/api/sim/scenarios/toggle?type=NORMAL", { method: "POST" });
+        fetch("/api/sim/start", { method: "POST" });
+        setCaption("Demo (1/5): Dhaka Rush Hour with Fixed-Time Signals (55s / 35s) — observe queue buildup.");
+
+        demoTimers.push(setTimeout(() => {
+            fetch("/api/sim/strategy?type=ADAPTIVE", { method: "POST" });
+            setCaption("Demo (2/5): Switching to Adaptive Signals — extending green for longest queues.");
+        }, 40000));
+
+        demoTimers.push(setTimeout(() => {
+            fetch("/api/sim/scenarios/toggle?type=RAIN", { method: "POST" });
+            setCaption("Demo (3/5): Monsoon Rain enabled — lower speeds, longer braking, riders sheltering.");
+        }, 85000));
+
+        demoTimers.push(setTimeout(() => {
+            fetch("/api/sim/ambulance", { method: "POST" });
+            setCaption("Demo (4/5): Emergency Ambulance dispatched — vehicles yield & signals preempt.");
+        }, 125000));
+
+        demoTimers.push(setTimeout(() => {
+            fetch("/api/sim/scenarios/toggle?type=BROKEN_DOWN_BUS", { method: "POST" });
+            setCaption("Demo (5/5): Broken-Down Bus near Karwan Bazar — lane blockage & upstream jam.");
+        }, 155000));
+
+        demoTimers.push(setTimeout(() => {
+            stopDemo();
+        }, 185000));
     });
 
     // Save / Load configurations
@@ -172,7 +268,6 @@
         });
     });
 
-    // What-If Comparison
     document.getElementById("btn-compare")?.addEventListener("click", () => {
         const progressEl = document.getElementById("compare-progress");
         const summaryEl = document.getElementById("compare-summary");
