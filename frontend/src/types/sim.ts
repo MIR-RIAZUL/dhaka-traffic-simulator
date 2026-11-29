@@ -1,0 +1,217 @@
+export type VehicleType = "RICKSHAW" | "CNG" | "BUS" | "CAR" | "MOTORBIKE" | "AMBULANCE";
+export type VehicleStateType = "MOVING" | "WAITING" | "YIELDING" | "COMPLETED";
+export type SignalPhase = "GREEN" | "YELLOW" | "RED";
+export type DayType = "WEEKDAY" | "FRIDAY" | "WEEKEND";
+export type TrafficProfile = "RUSH_HOUR" | "OFF_PEAK" | "TIME_OF_DAY" | "REAL_MATCHED";
+export type ScenarioType =
+  | "NORMAL"
+  | "RUSH_HOUR"
+  | "RAIN"
+  | "HARTAL"
+  | "VIP_CLOSURE"
+  | "BROKEN_DOWN_BUS"
+  | "WATERLOGGING";
+
+export interface VehicleSnapshot {
+  id: string;
+  type: VehicleType;
+  state: VehicleStateType;
+  driverStyle: string;
+  lat: number;
+  lon: number;
+  heading: number;
+  speedKmh: number;
+  length: number;
+  width: number;
+  braking: boolean;
+  roadId: string;
+  lane: number;
+  waitSeconds: number;
+}
+
+export interface SignalSnapshot {
+  intersectionId: string;
+  nodeId: string;
+  policeOverride: boolean;
+  approachPhases: Record<string, SignalPhase>;
+}
+
+export interface MetricsSnapshot {
+  avgSpeedKmh: number;
+  vehiclesInSystem: number;
+  vehiclesByType: Partial<Record<VehicleType, number>>;
+  jamLevel: number;
+  avgWaitSeconds: number;
+  queueLengthByIntersection: Record<string, number>;
+  vehiclesCompleted: number;
+  ambulanceTravelSeconds: number;
+}
+
+export interface SimulationSnapshot {
+  tickCount: number;
+  simTimeSeconds: number;
+  running: boolean;
+  speedMultiplier: number;
+  strategyName: string;
+  trafficProfile: TrafficProfile;
+  dayType: DayType;
+  simClock: string;
+  simHour: number;
+  chaosLevel: number;
+  activeScenarios: ScenarioType[];
+  eventLog: string[];
+  metrics: MetricsSnapshot;
+  vehicles: VehicleSnapshot[];
+  signals: SignalSnapshot[];
+}
+
+export interface NetworkNode {
+  id: string;
+  name?: string;
+  lat: number;
+  lon: number;
+}
+
+export interface NetworkPoint {
+  lat: number;
+  lon: number;
+}
+
+export interface NetworkRoad {
+  id: string;
+  name?: string;
+  fromNodeId: string;
+  toNodeId: string;
+  lanes: number;
+  lengthMeters: number;
+  assumed: boolean;
+  shapePoints?: NetworkPoint[];
+}
+
+export interface NetworkIntersection {
+  id: string;
+  name?: string;
+  nodeId: string;
+  incomingRoadIds: string[];
+}
+
+export interface RoadNetwork {
+  nodes: NetworkNode[];
+  roads: NetworkRoad[];
+  intersections: NetworkIntersection[];
+}
+
+export interface SceneDef {
+  id: string;
+  name: string;
+  type: "junction" | "stretch";
+  centerLat: number;
+  centerLon: number;
+  radiusMeters: number;
+  borderMeters: number;
+  zoom: number;
+  minZoom: number;
+  maxZoom: number;
+  junctionId: string;
+  reason: string;
+}
+
+export interface ScenesConfig {
+  scenes: SceneDef[];
+}
+
+export type GeoCategory =
+  | "building"
+  | "park"
+  | "water"
+  | "footway"
+  | "other_road"
+  | "bridge_flyover"
+  | "railway_metro";
+
+export interface GeoFeature {
+  type: "Feature";
+  properties: {
+    osmId?: number;
+    category: GeoCategory;
+    name?: string;
+    highway?: string;
+    railway?: string;
+    layer?: string;
+    bridge?: string;
+    lanes?: string;
+  };
+  geometry:
+    | { type: "Polygon"; coordinates: [number, number][][] }
+    | { type: "LineString"; coordinates: [number, number][] };
+}
+
+export interface SceneGeoJson {
+  type: "FeatureCollection";
+  metadata?: {
+    sceneId: string;
+    name: string;
+    bbox: [number, number, number, number];
+    attribution: string;
+    featureCount: number;
+  };
+  features: GeoFeature[];
+}
+
+export interface HourlyPoint {
+  hour: number;
+  clock: string;
+  label: string;
+  avgSpeedKmh: number;
+  jamLevel: number;
+}
+
+export interface DailySweepResult {
+  dayType: DayType;
+  seed: number;
+  overallAvgSpeedKmh: number;
+  hours: HourlyPoint[];
+}
+
+export interface ComparisonResult {
+  labelA: string;
+  metricsA: MetricsSnapshot;
+  labelB: string;
+  metricsB: MetricsSnapshot;
+  durationSeconds: number;
+  seed: number;
+  summary: string;
+}
+
+export interface RealWorldRow {
+  id: number;
+  dayType: DayType;
+  hourOfDay: number;
+  clock: string;
+  observedSpeedKmh: number;
+  simulatedSpeedKmh: number;
+  diffPct: number;
+  indicator: "GREEN" | "YELLOW" | "RED";
+  note?: string;
+  source?: string;
+}
+
+export interface AutoMatchResult {
+  success: boolean;
+  message: string;
+  targetAvgSpeedKmh: number;
+  matchedSimSpeedKmh: number;
+  errorPct: number;
+  matchedSpawnRate: number;
+  matchedSpeedMultiplier: number;
+  withinTenPercent: boolean;
+}
+
+export interface ScenarioConfigDto {
+  id: number;
+  name: string;
+  signalStrategy: string;
+  scenarios: string;
+  spawnRate: number;
+  randomSeed: number;
+}

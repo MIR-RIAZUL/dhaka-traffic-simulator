@@ -38,6 +38,11 @@ out/
 .springBeans
 .sts4-cache
 
+# Frontend build & local Node
+frontend/node/
+frontend/node_modules/
+frontend/dist/
+
 # VS Code
 .vscode/
 

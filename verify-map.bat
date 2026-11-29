@@ -38,7 +38,7 @@ if not defined BROWSER (
 echo Using browser: "%BROWSER%"
 
 if not exist "docs\screenshots" mkdir "docs\screenshots"
-"%BROWSER%" --headless=new --disable-gpu --user-data-dir="%TEMP%\dhaka-sim-browser" --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\%OUT_FILE%" "http://localhost:8080/?scene=%SCENE%&base=%BASE%"
+"%BROWSER%" --headless=new --use-gl=angle --use-angle=swiftshader --enable-webgl --enable-unsafe-swiftshader --user-data-dir="%TEMP%\dhaka-sim-browser" --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\%OUT_FILE%" "http://localhost:8080/?scene=%SCENE%"
 if errorlevel 1 (
     echo ERROR: Browser screenshot command failed.
     exit /b 1
