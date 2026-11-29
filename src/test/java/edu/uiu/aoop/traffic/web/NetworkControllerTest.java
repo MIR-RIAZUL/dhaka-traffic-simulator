@@ -18,12 +18,15 @@ class NetworkControllerTest {
     private MockMvc mockMvc;
 
     @Test
-    void getNetworkReturns200WithNodesRoadsAndFourIntersections() throws Exception {
+    void getNetworkReturns200WithRealCorridorData() throws Exception {
         mockMvc.perform(get("/api/network"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nodes.length()").value(14))
-                .andExpect(jsonPath("$.roads.length()").value(18))
+                .andExpect(jsonPath("$.roads.length()").value(26))
                 .andExpect(jsonPath("$.intersections.length()").value(4))
-                .andExpect(jsonPath("$.intersections[0].hasSignal").value(true));
+                .andExpect(jsonPath("$.intersections[0].name").value("Farmgate"))
+                .andExpect(jsonPath("$.intersections[0].hasSignal").value(true))
+                .andExpect(jsonPath("$.intersections[0].controlType").value("HYBRID"))
+                .andExpect(jsonPath("$.intersections[0].dataConfidence").value("MEDIUM"));
     }
 }

@@ -27,6 +27,17 @@ A Spring Boot 3.x + plain HTML/CSS/JS simulation project for modeling Dhaka traf
    - Network API: `http://localhost:8080/api/network`
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
 
+## Real Corridor Data
+
+The simulator models the **Kazi Nazrul Islam Avenue** corridor (`~2,352 m` north-to-south) across 4 signalized/hybrid intersections:
+
+1. **Farmgate** (`23.75847, 90.38994`)
+2. **Karwan Bazar (SAARC Fountain)** (`23.74989, 90.39323`) — modeled as a single junction node (roundabout in reality)
+3. **Bangla Motor** (`23.74582, 90.39497`)
+4. **Shahbag** (`23.73818, 90.39590`)
+
+Full geometry, traffic composition, vehicle characteristics, and cited sources are documented in [docs/research/dhaka-corridor-data.md](docs/research/dhaka-corridor-data.md) (with unverified items logged in [docs/research/data-gaps.md](docs/research/data-gaps.md)).
+
 ## Package Structure (`edu.uiu.aoop.traffic`)
 
 - `model` — Core domain models for roads, lanes, intersections, and traffic metrics

@@ -2,7 +2,7 @@ package edu.uiu.aoop.traffic.model;
 
 import java.util.Objects;
 
-/** Represents a road segment connecting two nodes with lane count, computed length, speed limit, and directionality. */
+/** Represents a road segment connecting two nodes with lane count, computed length, speed limit, directionality, and assumption flag. */
 public final class Road {
 
     private final String id;
@@ -13,6 +13,7 @@ public final class Road {
     private final double lengthMeters;
     private final int speedLimitKmh;
     private final boolean oneWay;
+    private final boolean assumed;
 
     public Road(
             String id,
@@ -23,6 +24,19 @@ public final class Road {
             double lengthMeters,
             int speedLimitKmh,
             boolean oneWay) {
+        this(id, name, fromNodeId, toNodeId, lanes, lengthMeters, speedLimitKmh, oneWay, false);
+    }
+
+    public Road(
+            String id,
+            String name,
+            String fromNodeId,
+            String toNodeId,
+            int lanes,
+            double lengthMeters,
+            int speedLimitKmh,
+            boolean oneWay,
+            boolean assumed) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Road id must not be blank");
         }
@@ -49,6 +63,7 @@ public final class Road {
         this.lengthMeters = lengthMeters;
         this.speedLimitKmh = speedLimitKmh;
         this.oneWay = oneWay;
+        this.assumed = assumed;
     }
 
     public String getId() {
@@ -83,6 +98,10 @@ public final class Road {
         return oneWay;
     }
 
+    public boolean isAssumed() {
+        return assumed;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -102,6 +121,7 @@ public final class Road {
     @Override
     public String toString() {
         return "Road{id='" + id + "', from='" + fromNodeId + "', to='" + toNodeId + "', lanes=" + lanes
-                + ", lengthMeters=" + lengthMeters + ", speedLimitKmh=" + speedLimitKmh + ", oneWay=" + oneWay + '}';
+                + ", lengthMeters=" + lengthMeters + ", speedLimitKmh=" + speedLimitKmh
+                + ", oneWay=" + oneWay + ", assumed=" + assumed + '}';
     }
 }

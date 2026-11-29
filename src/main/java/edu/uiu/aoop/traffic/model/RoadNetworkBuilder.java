@@ -35,6 +35,18 @@ public final class RoadNetworkBuilder {
             int lanes,
             int speedLimitKmh,
             boolean oneWay) {
+        return addRoad(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay, false);
+    }
+
+    public RoadNetworkBuilder addRoad(
+            String id,
+            String name,
+            String fromNodeId,
+            String toNodeId,
+            int lanes,
+            int speedLimitKmh,
+            boolean oneWay,
+            boolean assumed) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Road id must not be blank");
         }
@@ -53,7 +65,7 @@ public final class RoadNetworkBuilder {
         if (speedLimitKmh <= 0) {
             throw new IllegalArgumentException("Road speedLimitKmh must be positive: " + speedLimitKmh);
         }
-        roads.put(id, new RoadSpec(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay));
+        roads.put(id, new RoadSpec(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay, assumed));
         return this;
     }
 
@@ -68,7 +80,8 @@ public final class RoadNetworkBuilder {
                 road.getToNodeId(),
                 road.getLanes(),
                 road.getSpeedLimitKmh(),
-                road.isOneWay());
+                road.isOneWay(),
+                road.isAssumed());
     }
 
     public RoadNetworkBuilder addIntersection(
@@ -76,6 +89,17 @@ public final class RoadNetworkBuilder {
             String name,
             String nodeId,
             boolean hasSignal,
+            List<String> incomingRoadIds) {
+        return addIntersection(id, name, nodeId, hasSignal, ControlType.SIGNAL, DataConfidence.MEDIUM, incomingRoadIds);
+    }
+
+    public RoadNetworkBuilder addIntersection(
+            String id,
+            String name,
+            String nodeId,
+            boolean hasSignal,
+            ControlType controlType,
+            DataConfidence dataConfidence,
             List<String> incomingRoadIds) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Intersection id must not be blank");
@@ -89,13 +113,16 @@ public final class RoadNetworkBuilder {
         if (nodeId == null || nodeId.isBlank()) {
             throw new IllegalArgumentException("Intersection nodeId must not be blank");
         }
+        ControlType effectiveControl = controlType == null ? ControlType.SIGNAL : controlType;
+        DataConfidence effectiveConfidence = dataConfidence == null ? DataConfidence.MEDIUM : dataConfidence;
         List<String> incomingCopy = incomingRoadIds == null ? null : List.copyOf(incomingRoadIds);
-        intersections.put(id, new IntersectionSpec(id, name, nodeId, hasSignal, incomingCopy));
+        intersections.put(id, new IntersectionSpec(
+                id, name, nodeId, hasSignal, effectiveControl, effectiveConfidence, incomingCopy));
         return this;
     }
 
     public RoadNetworkBuilder addIntersection(String id, String name, String nodeId, boolean hasSignal) {
-        return addIntersection(id, name, nodeId, hasSignal, null);
+        return addIntersection(id, name, nodeId, hasSignal, ControlType.SIGNAL, DataConfidence.MEDIUM, null);
     }
 
     public RoadNetworkBuilder addIntersection(Intersection intersection) {
@@ -107,6 +134,8 @@ public final class RoadNetworkBuilder {
                 intersection.getName(),
                 intersection.getNodeId(),
                 intersection.isHasSignal(),
+                intersection.getControlType(),
+                intersection.getDataConfidence(),
                 intersection.getIncomingRoadIds());
     }
 
@@ -136,7 +165,8 @@ public final class RoadNetworkBuilder {
                     spec.lanes,
                     lengthMeters,
                     spec.speedLimitKmh,
-                    spec.oneWay));
+                    spec.oneWay,
+                    spec.assumed));
         }
 
         List<Intersection> builtIntersections = new ArrayList<>(intersections.size());
@@ -160,7 +190,14 @@ public final class RoadNetworkBuilder {
                 }
                 incoming = spec.incomingRoadIds;
             }
-            builtIntersections.add(new Intersection(spec.id, spec.name, spec.nodeId, spec.hasSignal, incoming));
+            builtIntersections.add(new Intersection(
+                    spec.id,
+                    spec.name,
+                    spec.nodeId,
+                    spec.hasSignal,
+                    spec.controlType,
+                    spec.dataConfidence,
+                    incoming));
         }
 
         return new RoadNetwork(List.copyOf(nodes.values()), builtRoads, builtIntersections);
@@ -173,7 +210,8 @@ public final class RoadNetworkBuilder {
             String toNodeId,
             int lanes,
             int speedLimitKmh,
-            boolean oneWay) {
+            boolean oneWay,
+            boolean assumed) {
     }
 
     private record IntersectionSpec(
@@ -181,6 +219,8 @@ public final class RoadNetworkBuilder {
             String name,
             String nodeId,
             boolean hasSignal,
+            ControlType controlType,
+            DataConfidence dataConfidence,
             List<String> incomingRoadIds) {
     }
 }

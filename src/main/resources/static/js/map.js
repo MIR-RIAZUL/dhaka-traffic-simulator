@@ -5,11 +5,11 @@
     }
     const ctx = canvas.getContext("2d");
 
-    const PADDING_PX = 64;
+    const PADDING_PX = 56;
     const BASE_LANE_WIDTH_METERS = 3.5;
-    const MIN_LANE_WIDTH_PX = 3.5;
-    const MAX_LANE_WIDTH_PX = 9;
-    const INTERSECTION_RADIUS_PX = 10;
+    const MIN_LANE_WIDTH_PX = 2.5;
+    const MAX_LANE_WIDTH_PX = 7;
+    const INTERSECTION_RADIUS_PX = 9;
 
     let networkData = null;
     let loadError = null;
@@ -90,11 +90,13 @@
             const ny = (-dx / len) * offsetPx;
 
             ctx.lineWidth = roadWidth;
+            ctx.setLineDash(road.assumed ? [8, 6] : []);
             ctx.beginPath();
             ctx.moveTo(x1 + nx, y1 + ny);
             ctx.lineTo(x2 + nx, y2 + ny);
             ctx.stroke();
         }
+        ctx.setLineDash([]);
     }
 
     function drawIntersections(intersections, nodeById, viewport) {
@@ -121,8 +123,8 @@
             ctx.stroke();
 
             const label = intersection.name || intersection.id;
-            const labelX = cx + INTERSECTION_RADIUS_PX + 5;
-            const labelY = cy - INTERSECTION_RADIUS_PX - 2;
+            const labelX = cx + INTERSECTION_RADIUS_PX + 10;
+            const labelY = cy - INTERSECTION_RADIUS_PX - 4;
 
             ctx.lineWidth = 4;
             ctx.strokeStyle = "#1f2937";
@@ -130,6 +132,110 @@
             ctx.fillStyle = "#f9fafb";
             ctx.fillText(label, labelX, labelY);
         }
+    }
+
+    function chooseScaleBarMeters(scale) {
+        const candidates = [50, 100, 200, 250, 500, 1000];
+        for (const meters of candidates) {
+            const px = meters * scale;
+            if (px >= 60 && px <= 150) {
+                return meters;
+            }
+        }
+        return 200;
+    }
+
+    function drawLegend(viewport, width, height) {
+        const boxX = 16;
+        const boxW = 236;
+        const boxH = 128;
+        const boxY = Math.max(16, height - boxH - 16);
+
+        ctx.save();
+        ctx.fillStyle = "rgba(17, 24, 39, 0.88)";
+        ctx.strokeStyle = "#374151";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.fillStyle = "#f9fafb";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+
+        // Item 1: Signal intersection
+        const r1Y = boxY + 20;
+        ctx.beginPath();
+        ctx.arc(boxX + 20, r1Y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fill();
+        ctx.fillStyle = "#e5e7eb";
+        ctx.font = "500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.fillText("Signal intersection (Hybrid)", boxX + 38, r1Y);
+
+        // Item 2: Verified OSM road
+        const r2Y = boxY + 44;
+        ctx.strokeStyle = "#6b7280";
+        ctx.lineWidth = 4;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(boxX + 10, r2Y);
+        ctx.lineTo(boxX + 32, r2Y);
+        ctx.stroke();
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillText("Verified OSM road", boxX + 38, r2Y);
+
+        // Item 3: Assumed road
+        const r3Y = boxY + 68;
+        ctx.strokeStyle = "#6b7280";
+        ctx.lineWidth = 4;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(boxX + 10, r3Y);
+        ctx.lineTo(boxX + 32, r3Y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillText("Assumed road (missing tag)", boxX + 38, r3Y);
+
+        // Item 4: Scale bar & North arrow
+        const r4Y = boxY + 102;
+        const scaleMeters = chooseScaleBarMeters(viewport.scale);
+        const barPx = Math.max(30, scaleMeters * viewport.scale);
+        ctx.strokeStyle = "#d1d5db";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(boxX + 12, r4Y - 4);
+        ctx.lineTo(boxX + 12, r4Y + 4);
+        ctx.moveTo(boxX + 12, r4Y);
+        ctx.lineTo(boxX + 12 + barPx, r4Y);
+        ctx.moveTo(boxX + 12 + barPx, r4Y - 4);
+        ctx.lineTo(boxX + 12 + barPx, r4Y + 4);
+        ctx.stroke();
+        ctx.fillStyle = "#d1d5db";
+        ctx.fillText(`${scaleMeters} m`, boxX + 20 + barPx, r4Y);
+
+        // North arrow on top-right of legend box
+        const naX = boxX + boxW - 22;
+        const naTopY = boxY + 86;
+        const naBotY = boxY + 114;
+        ctx.strokeStyle = "#f9fafb";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(naX, naBotY);
+        ctx.lineTo(naX, naTopY);
+        ctx.lineTo(naX - 4, naTopY + 6);
+        ctx.moveTo(naX, naTopY);
+        ctx.lineTo(naX + 4, naTopY + 6);
+        ctx.stroke();
+        ctx.fillStyle = "#f9fafb";
+        ctx.font = "700 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("N", naX, naTopY - 8);
+
+        ctx.restore();
     }
 
     function drawMessage(message, color) {
@@ -174,6 +280,7 @@
 
         drawRoads(roads, nodeById, viewport);
         drawIntersections(intersections, nodeById, viewport);
+        drawLegend(viewport, width, height);
     }
 
     window.addEventListener("resize", render);

@@ -1,16 +1,20 @@
 package edu.uiu.aoop.traffic.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.uiu.aoop.traffic.config.CoordinateConverter.PointMeters;
+import edu.uiu.aoop.traffic.model.ControlType;
+import edu.uiu.aoop.traffic.model.DataConfidence;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.model.RoadNetworkBuilder;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 
-/** Loads the road network corridor JSON via Jackson and exposes the built RoadNetwork as a Spring bean. */
+/** Loads the road network corridor JSON via Jackson, projects lat/lon coordinates to local meters, and exposes RoadNetwork as a Spring bean. */
 @Configuration
 public class NetworkLoader {
 
@@ -32,10 +36,8 @@ public class NetworkLoader {
         CorridorConfig config = objectMapper.readValue(inputStream, CorridorConfig.class);
         RoadNetworkBuilder builder = RoadNetwork.builder();
 
-        if (config.nodes() != null) {
-            for (NodeConfig node : config.nodes()) {
-                builder.addNode(node.id(), node.name(), node.x(), node.y());
-            }
+        if (config.nodes() != null && !config.nodes().isEmpty()) {
+            addProjectedNodes(config.nodes(), builder);
         }
         if (config.roads() != null) {
             for (RoadConfig road : config.roads()) {
@@ -46,20 +48,68 @@ public class NetworkLoader {
                         road.toNodeId(),
                         road.lanes(),
                         road.speedLimitKmh(),
-                        road.oneWay());
+                        road.oneWay(),
+                        Boolean.TRUE.equals(road.assumed()));
             }
         }
         if (config.intersections() != null) {
             for (IntersectionConfig intersection : config.intersections()) {
+                ControlType controlType = intersection.controlType() != null
+                        ? intersection.controlType()
+                        : ControlType.SIGNAL;
+                DataConfidence confidence = intersection.dataConfidence() != null
+                        ? intersection.dataConfidence()
+                        : DataConfidence.MEDIUM;
                 builder.addIntersection(
                         intersection.id(),
                         intersection.name(),
                         intersection.nodeId(),
                         intersection.hasSignal(),
+                        controlType,
+                        confidence,
                         intersection.incomingRoadIds());
             }
         }
         return builder.build();
+    }
+
+    private void addProjectedNodes(List<NodeConfig> nodeConfigs, RoadNetworkBuilder builder) {
+        boolean usesLatLon = nodeConfigs.stream().allMatch(n -> n.lat() != null && n.lon() != null);
+        if (!usesLatLon) {
+            for (NodeConfig node : nodeConfigs) {
+                double x = node.x() != null ? node.x() : 0.0;
+                double y = node.y() != null ? node.y() : 0.0;
+                builder.addNode(node.id(), node.name(), x, y);
+            }
+            return;
+        }
+
+        double minLat = nodeConfigs.stream().mapToDouble(NodeConfig::lat).min().orElse(0.0);
+        double maxLat = nodeConfigs.stream().mapToDouble(NodeConfig::lat).max().orElse(0.0);
+        double minLon = nodeConfigs.stream().mapToDouble(NodeConfig::lon).min().orElse(0.0);
+        double maxLon = nodeConfigs.stream().mapToDouble(NodeConfig::lon).max().orElse(0.0);
+
+        CoordinateConverter converter = new CoordinateConverter((minLat + maxLat) / 2.0, (minLon + maxLon) / 2.0);
+        List<PointMeters> projected = new ArrayList<>(nodeConfigs.size());
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+
+        for (NodeConfig node : nodeConfigs) {
+            PointMeters point = converter.project(node.lat(), node.lon());
+            projected.add(point);
+            if (point.x() < minX) {
+                minX = point.x();
+            }
+            if (point.y() < minY) {
+                minY = point.y();
+            }
+        }
+
+        for (int i = 0; i < nodeConfigs.size(); i++) {
+            NodeConfig node = nodeConfigs.get(i);
+            PointMeters point = projected.get(i);
+            builder.addNode(node.id(), node.name(), point.x() - minX, point.y() - minY);
+        }
     }
 
     private record CorridorConfig(
@@ -69,7 +119,7 @@ public class NetworkLoader {
             List<IntersectionConfig> intersections) {
     }
 
-    private record NodeConfig(String id, String name, double x, double y) {
+    private record NodeConfig(String id, String name, Double lat, Double lon, Double x, Double y) {
     }
 
     private record RoadConfig(
@@ -79,7 +129,8 @@ public class NetworkLoader {
             String toNodeId,
             int lanes,
             int speedLimitKmh,
-            boolean oneWay) {
+            boolean oneWay,
+            Boolean assumed) {
     }
 
     private record IntersectionConfig(
@@ -87,6 +138,8 @@ public class NetworkLoader {
             String name,
             String nodeId,
             boolean hasSignal,
+            ControlType controlType,
+            DataConfidence dataConfidence,
             List<String> incomingRoadIds) {
     }
 }
