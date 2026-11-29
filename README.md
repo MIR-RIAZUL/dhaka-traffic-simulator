@@ -9,16 +9,17 @@ A Spring Boot 3.x + plain HTML/CSS/JS simulation project for modeling Dhaka traf
 ## How to Run
 
 1. Run tests:
-   ```bash
-   mvn clean test
+   ```cmd
+   test.bat
    ```
 2. Start the application:
-   ```bash
-   mvn spring-boot:run
+   ```cmd
+   run.bat
    ```
-3. Open in your browser:
+3. Open `http://localhost:8080` in your browser (the server runs on port `8080`).
    - Frontend: `http://localhost:8080`
    - Health API: `http://localhost:8080/api/health`
+   - Network API: `http://localhost:8080/api/network`
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
 
 ## Package Structure (`edu.uiu.aoop.traffic`)
