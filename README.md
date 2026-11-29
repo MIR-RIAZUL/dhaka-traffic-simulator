@@ -16,7 +16,12 @@ A Spring Boot 3.x + plain HTML/CSS/JS simulation project for modeling Dhaka traf
    ```cmd
    run.bat
    ```
-3. Open `http://localhost:8080` in your browser (the server runs on port `8080`).
+3. Verify the rendered map (optional, while the app is running):
+   ```cmd
+   verify-map.bat
+   ```
+   This checks `/api/health` and `/api/network` for HTTP 200 and saves a headless browser screenshot to `docs/screenshots/map.png`.
+4. Open `http://localhost:8080` in your browser (the server runs on port `8080`).
    - Frontend: `http://localhost:8080`
    - Health API: `http://localhost:8080/api/health`
    - Network API: `http://localhost:8080/api/network`
