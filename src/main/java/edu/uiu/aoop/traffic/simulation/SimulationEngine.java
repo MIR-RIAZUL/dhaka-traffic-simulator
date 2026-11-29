@@ -26,8 +26,11 @@ import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
 import edu.uiu.aoop.traffic.state.WaitingState;
 import edu.uiu.aoop.traffic.strategy.AdaptiveStrategy;
 import edu.uiu.aoop.traffic.strategy.ChaosProfile;
+import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
+import edu.uiu.aoop.traffic.strategy.JsonTimeOfDayProfile;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
+import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import jakarta.annotation.PostConstruct;
@@ -73,10 +76,13 @@ public class SimulationEngine {
     private final Deque<String> eventLog = new ArrayDeque<>();
     private final boolean headless;
     private final ScheduledExecutorService executor;
+    private final TimeOfDayProfile timeOfDayProfile;
 
     private Random random;
     private long randomSeed = 42L;
     private TrafficProfile trafficProfile = TrafficProfile.RUSH_HOUR;
+    private DayType dayType = DayType.WEEKDAY;
+    private double clockMinutesOfDay = 9 * 60.0;
     private double customBaseSpeedMultiplier = -1.0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
@@ -86,17 +92,26 @@ public class SimulationEngine {
     private double simTimeSeconds = 0.0;
 
     @Autowired
+    public SimulationEngine(
+            RoadNetwork network,
+            CoordinateConverter coordinateConverter,
+            TimeOfDayProfile timeOfDayProfile) {
+        this(network, coordinateConverter, timeOfDayProfile, 42L, false);
+    }
+
     public SimulationEngine(RoadNetwork network, CoordinateConverter coordinateConverter) {
-        this(network, coordinateConverter, 42L, false);
+        this(network, coordinateConverter, new JsonTimeOfDayProfile(), 42L, false);
     }
 
     private SimulationEngine(
             RoadNetwork network,
             CoordinateConverter coordinateConverter,
+            TimeOfDayProfile timeOfDayProfile,
             long seed,
             boolean headless) {
         this.network = network;
         this.coordinateConverter = coordinateConverter;
+        this.timeOfDayProfile = timeOfDayProfile != null ? timeOfDayProfile : new JsonTimeOfDayProfile();
         this.randomSeed = seed;
         this.random = new Random(seed);
         this.headless = headless;
@@ -131,7 +146,19 @@ public class SimulationEngine {
             String strategyName,
             Set<ScenarioType> scenarios,
             TrafficProfile profile) {
-        SimulationEngine engine = new SimulationEngine(network, coordinateConverter, seed, true);
+        return createHeadless(network, coordinateConverter, null, seed, strategyName, scenarios, profile);
+    }
+
+    /** Creates an isolated headless engine with explicit TimeOfDayProfile and TrafficProfile. */
+    public static SimulationEngine createHeadless(
+            RoadNetwork network,
+            CoordinateConverter coordinateConverter,
+            TimeOfDayProfile timeOfDayProfile,
+            long seed,
+            String strategyName,
+            Set<ScenarioType> scenarios,
+            TrafficProfile profile) {
+        SimulationEngine engine = new SimulationEngine(network, coordinateConverter, timeOfDayProfile, seed, true);
         engine.setSignalStrategy(strategyName);
         engine.setTrafficProfile(profile);
         if (scenarios != null && !scenarios.isEmpty()) {
@@ -210,16 +237,49 @@ public class SimulationEngine {
     public synchronized void setTrafficProfile(TrafficProfile profile) {
         this.trafficProfile = profile;
         this.customBaseSpeedMultiplier = -1.0;
-        spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
+        if (profile == TrafficProfile.RUSH_HOUR) {
+            this.dayType = DayType.WEEKDAY;
+            this.clockMinutesOfDay = 9 * 60.0;
+            spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
+        } else if (profile == TrafficProfile.OFF_PEAK) {
+            this.dayType = DayType.WEEKDAY;
+            this.clockMinutesOfDay = 13 * 60.0;
+            spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
+        } else if (profile == TrafficProfile.TIME_OF_DAY) {
+            applyTimeOfDayRates();
+        } else {
+            spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
+        }
         logEvent("Traffic profile set to " + profile.name());
+    }
+
+    public synchronized void setTimeOfDay(DayType dayType, int hour, int minute) {
+        this.dayType = dayType == null ? DayType.WEEKDAY : dayType;
+        int h = Math.max(0, Math.min(23, hour));
+        int m = Math.max(0, Math.min(59, minute));
+        this.clockMinutesOfDay = h * 60.0 + m;
+        this.trafficProfile = TrafficProfile.TIME_OF_DAY;
+        this.customBaseSpeedMultiplier = -1.0;
+        applyTimeOfDayRates();
+        logEvent(String.format("Clock set to %s %02d:%02d (%s)",
+                this.dayType, h, m, timeOfDayProfile.getHourLabel(this.dayType, h)));
+    }
+
+    private void applyTimeOfDayRates() {
+        int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
+        int h = totalMins / 60;
+        int m = totalMins % 60;
+        double spawnRate = timeOfDayProfile.getBaselineRushSpawnPerSecond()
+                * timeOfDayProfile.getSpawnMultiplier(dayType, h, m);
+        spawner.setSpawnRatePerSecond(spawnRate);
     }
 
     public synchronized void setBaseSpeedMultiplierOverride(double speedMultiplier) {
         this.customBaseSpeedMultiplier = speedMultiplier;
     }
 
-    public synchronized void applyLiveCalibration(double spawnRate, double speedMultiplier, String message) {
-        this.trafficProfile = TrafficProfile.LIVE_MATCHED;
+    public synchronized void applyRealCalibration(double spawnRate, double speedMultiplier, String message) {
+        this.trafficProfile = TrafficProfile.REAL_MATCHED;
         this.customBaseSpeedMultiplier = speedMultiplier;
         spawner.setSpawnRatePerSecond(spawnRate);
         logEvent(message);
@@ -309,6 +369,10 @@ public class SimulationEngine {
     public synchronized void step(double dt) {
         tickCount++;
         simTimeSeconds += dt;
+        if (trafficProfile == TrafficProfile.TIME_OF_DAY) {
+            clockMinutesOfDay = (clockMinutesOfDay + dt / 60.0) % 1440.0;
+            applyTimeOfDayRates();
+        }
 
         ScenarioModifiers modifiers = computeModifiers();
 
@@ -397,9 +461,15 @@ public class SimulationEngine {
             }
 
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
-            double baseSpeedMult = customBaseSpeedMultiplier >= 0.0
-                    ? customBaseSpeedMultiplier
-                    : trafficProfile.getBaseSpeedMultiplier();
+            double baseSpeedMult;
+            if (customBaseSpeedMultiplier >= 0.0) {
+                baseSpeedMult = customBaseSpeedMultiplier;
+            } else if (trafficProfile == TrafficProfile.TIME_OF_DAY) {
+                int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
+                baseSpeedMult = timeOfDayProfile.getSpeedMultiplier(dayType, totalMins / 60, totalMins % 60);
+            } else {
+                baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
+            }
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 12.0);
             vehicle.reactToJam(queueDensity);
@@ -580,6 +650,11 @@ public class SimulationEngine {
                     new LinkedHashMap<>(s.getApproachPhases())));
         }
 
+        int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
+        int simHour = totalMins / 60;
+        int simMinute = totalMins % 60;
+        String simClock = String.format("%02d:%02d", simHour, simMinute);
+
         return new SimulationSnapshot(
                 tickCount,
                 Math.round(simTimeSeconds * 10.0) / 10.0,
@@ -587,6 +662,9 @@ public class SimulationEngine {
                 speedMultiplier,
                 signalStrategy.getName(),
                 trafficProfile,
+                dayType,
+                simClock,
+                simHour,
                 chaosProfile.getChaosLevel(),
                 Set.copyOf(activeScenarios),
                 List.copyOf(eventLog),

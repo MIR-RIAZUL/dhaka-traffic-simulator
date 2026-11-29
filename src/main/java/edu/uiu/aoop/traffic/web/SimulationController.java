@@ -4,9 +4,11 @@ import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator.ComparisonResult;
+import edu.uiu.aoop.traffic.simulation.SimulationComparator.DailySweepResult;
 import edu.uiu.aoop.traffic.simulation.SimulationEngine;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
+import edu.uiu.aoop.traffic.strategy.DayType;
 import java.util.EnumSet;
 import java.util.Set;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,6 +65,23 @@ public class SimulationController {
     public SimulationSnapshot profile(@RequestParam(defaultValue = "RUSH_HOUR") TrafficProfile profile) {
         engine.setTrafficProfile(profile);
         return engine.getSnapshot();
+    }
+
+    @PostMapping("/clock")
+    public SimulationSnapshot clock(
+            @RequestParam(defaultValue = "WEEKDAY") DayType dayType,
+            @RequestParam(defaultValue = "9") int hour,
+            @RequestParam(defaultValue = "0") int minute) {
+        engine.setTimeOfDay(dayType, hour, minute);
+        return engine.getSnapshot();
+    }
+
+    @PostMapping("/run24h")
+    public DailySweepResult run24h(
+            @RequestParam(defaultValue = "WEEKDAY") DayType dayType,
+            @RequestParam(defaultValue = "FIXED") String strategy,
+            @RequestParam(defaultValue = "42") long seed) {
+        return comparator.run24HourSweep(dayType, strategy, engine.getActiveScenarios(), seed);
     }
 
     @PostMapping("/chaos")

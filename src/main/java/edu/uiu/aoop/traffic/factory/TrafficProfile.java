@@ -4,7 +4,8 @@ package edu.uiu.aoop.traffic.factory;
 public enum TrafficProfile {
     RUSH_HOUR(8.5, 0.68),
     OFF_PEAK(1.4, 1.00),
-    LIVE_MATCHED(4.0, 0.85);
+    TIME_OF_DAY(8.5, 0.68),
+    REAL_MATCHED(4.0, 0.85);
 
     private final double spawnsPerSecond;
     private final double baseSpeedMultiplier;

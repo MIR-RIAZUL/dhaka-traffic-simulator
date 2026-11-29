@@ -57,8 +57,6 @@
     let showLaneOverlay = true;
     let showCongestion = true;
     let showTimers = false;
-    let showLiveOverlay = false;
-    let liveTrafficByRoadId = new Map();
     let selectedVehicleId = null;
     let followingVehicleId = null;
 
@@ -140,21 +138,7 @@
             const roadWidth = road.lanes * lanePx;
             const queueCount = queuedByRoad.get(road.id) || 0;
 
-            if (showLiveOverlay && liveTrafficByRoadId.has(road.id)) {
-                const s = liveTrafficByRoadId.get(road.id);
-                const ff = s.freeFlowSpeedKmh > 0 ? s.freeFlowSpeedKmh : 50;
-                const ratio = Math.max(0, Math.min(1, 1 - s.currentSpeedKmh / ff));
-                const liveColor = ratio >= 0.60
-                    ? "rgba(239, 68, 68, 0.55)"
-                    : (ratio >= 0.30 ? "rgba(250, 204, 21, 0.55)" : "rgba(34, 197, 94, 0.50)");
-                ctx.save();
-                ctx.strokeStyle = liveColor;
-                ctx.lineWidth = roadWidth;
-                ctx.lineCap = "round";
-                ctx.lineJoin = "round";
-                strokePolylineOffset(pts, 0);
-                ctx.restore();
-            } else if (showCongestion && queueCount > 0) {
+            if (showCongestion && queueCount > 0) {
                 ctx.save();
                 ctx.strokeStyle = `rgba(239, 68, 68, ${Math.min(0.42, 0.12 + queueCount * 0.025)})`;
                 ctx.lineWidth = roadWidth;
@@ -601,22 +585,6 @@
     document.getElementById("chk-lanes")?.addEventListener("change", (e) => { showLaneOverlay = e.target.checked; });
     document.getElementById("chk-congestion")?.addEventListener("change", (e) => { showCongestion = e.target.checked; });
     document.getElementById("chk-timers")?.addEventListener("change", (e) => { showTimers = e.target.checked; });
-    document.getElementById("chk-live-overlay")?.addEventListener("change", (e) => { showLiveOverlay = e.target.checked; });
-
-    function syncLiveTraffic(data) {
-        liveTrafficByRoadId.clear();
-        if (data && data.configured && Array.isArray(data.stretches)) {
-            for (const s of data.stretches) {
-                if (s.roadId) {
-                    liveTrafficByRoadId.set(s.roadId, s);
-                }
-            }
-        }
-    }
-    window.onLiveTrafficUpdate = syncLiveTraffic;
-    if (window.latestLiveTraffic) {
-        syncLiveTraffic(window.latestLiveTraffic);
-    }
 
     function applyState(state) {
         simState = state;

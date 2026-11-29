@@ -61,6 +61,30 @@
         options: baseChartOptions
     });
 
+    const sweep24hChart = new Chart(document.getElementById("chart-24h"), {
+        type: "line",
+        data: {
+            labels: [],
+            datasets: [
+                { label: "Avg Speed (km/h)", data: [], borderColor: "#38bdf8", tension: 0.25, pointRadius: 2 },
+                { label: "Jam Level (0-100)", data: [], borderColor: "#f59e0b", tension: 0.25, pointRadius: 2 }
+            ]
+        },
+        options: baseChartOptions
+    });
+
+    const realVsSimChart = new Chart(document.getElementById("chart-real-vs-sim"), {
+        type: "line",
+        data: {
+            labels: [],
+            datasets: [
+                { label: "Real (km/h)", data: [], borderColor: "#10b981", backgroundColor: "#10b981", tension: 0.2, pointRadius: 3 },
+                { label: "Simulated (km/h)", data: [], borderColor: "#60a5fa", backgroundColor: "#60a5fa", tension: 0.2, pointRadius: 3 }
+            ]
+        },
+        options: baseChartOptions
+    });
+
     function pushPoint(chart, label, value) {
         chart.data.labels.push(label);
         chart.data.datasets[0].data.push(value);
@@ -71,25 +95,20 @@
         chart.update("none");
     }
 
-    let latestSimSpeedKmh = 0;
-    let latestLiveData = null;
-
     function updateCalibration(state, metrics) {
         if (!metrics) return;
-        latestSimSpeedKmh = metrics.avgSpeedKmh;
         const profile = state.trafficProfile || "RUSH_HOUR";
         const isRush = profile === "RUSH_HOUR";
-        const isLive = profile === "LIVE_MATCHED";
-        const liveTarget = latestLiveData && latestLiveData.configured ? latestLiveData.corridorAvgSpeedKmh : 12.0;
-        const minTarget = isLive ? Math.max(2.0, liveTarget - 3.0) : (isRush ? 7.0 : 20.0);
-        const maxTarget = isLive ? liveTarget + 3.0 : (isRush ? 15.0 : 35.0);
+        const isOffPeak = profile === "OFF_PEAK";
+        const minTarget = isRush ? 7.0 : (isOffPeak ? 20.0 : 5.0);
+        const maxTarget = isRush ? 15.0 : (isOffPeak ? 35.0 : 35.0);
         const speed = metrics.avgSpeedKmh;
         const inRange = speed >= minTarget && speed <= maxTarget;
 
         document.getElementById("cal-sim").textContent = `${speed.toFixed(1)} km/h`;
-        document.getElementById("cal-target").textContent = isLive
-            ? `${liveTarget.toFixed(1)} ± 3 km/h`
-            : (isRush ? "7–15 km/h" : "20–35 km/h");
+        document.getElementById("cal-target").textContent = isRush
+            ? "7–15 km/h"
+            : (isOffPeak ? "20–35 km/h" : (profile === "REAL_MATCHED" ? "Real Matched" : "Time-of-Day"));
         const badge = document.getElementById("cal-badge");
         badge.textContent = inRange ? "IN RANGE" : "OUT OF RANGE";
         badge.className = inRange ? "badge-ok" : "badge-warn";
@@ -97,7 +116,11 @@
         if (profileSelect && profileSelect.value !== profile) {
             profileSelect.value = profile;
         }
-        updateLiveComparison();
+
+        const clockBadge = document.getElementById("sim-clock-badge");
+        if (clockBadge && state.simClock) {
+            clockBadge.textContent = `${state.dayType || "WEEKDAY"} ${state.simClock}`;
+        }
     }
 
     window.onSimStateUpdate = (state) => {
@@ -273,132 +296,137 @@
             body: JSON.stringify({ name })
         }).then(() => {
             if (input) input.value = "";
-            // Live Traffic (Real-World Check) & Auto-Calibration
-    function congestionColor(ratio) {
-        if (ratio >= 0.60) return "#ef4444";
-        if (ratio >= 0.30) return "#facc15";
-        return "#22c55e";
-    }
+            // Time-of-Day Clock Controls
+    document.getElementById("btn-clock-apply")?.addEventListener("click", () => {
+        const dayType = document.getElementById("daytype-select")?.value || "WEEKDAY";
+        const timeVal = document.getElementById("clock-input")?.value || "09:00";
+        const [hStr, mStr] = timeVal.split(":");
+        const hour = parseInt(hStr || "9", 10);
+        const minute = parseInt(mStr || "0", 10);
+        fetch(`/api/sim/clock?dayType=${dayType}&hour=${hour}&minute=${minute}`, { method: "POST" });
+    });
 
-    function updateLiveComparison() {
-        const compEl = document.getElementById("live-comparison");
-        const badgeEl = document.getElementById("live-match-badge");
-        if (!latestLiveData || !latestLiveData.configured || latestLiveData.corridorAvgSpeedKmh <= 0) {
-            if (compEl) compEl.style.display = "none";
-            if (badgeEl) {
-                badgeEl.textContent = latestLiveData && !latestLiveData.configured ? "OFFLINE" : "--";
-                badgeEl.className = "badge-muted";
-            }
-            return;
-        }
-        if (compEl) compEl.style.display = "block";
-        const liveSpeed = latestLiveData.corridorAvgSpeedKmh;
-        const diffPct = liveSpeed > 0 ? ((latestSimSpeedKmh - liveSpeed) / liveSpeed) * 100 : 0;
-        document.getElementById("live-corridor-speed").textContent = `${liveSpeed.toFixed(1)} km/h`;
-        document.getElementById("live-sim-speed").textContent = `${latestSimSpeedKmh.toFixed(1)} km/h`;
-        document.getElementById("live-diff-pct").textContent = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(0)}%`;
-
-        if (badgeEl) {
-            const close = Math.abs(diffPct) <= 25;
-            badgeEl.textContent = close ? "MATCHED" : "DIVERGED";
-            badgeEl.className = close ? "badge-ok" : "badge-warn";
-        }
-    }
-
-    function renderLiveTraffic(data) {
-        latestLiveData = data;
-        window.latestLiveTraffic = data;
-        if (typeof window.onLiveTrafficUpdate === "function") {
-            window.onLiveTrafficUpdate(data);
-        }
-
-        const statusEl = document.getElementById("live-status");
-        const stretchesEl = document.getElementById("live-stretches");
-        const tsEl = document.getElementById("live-timestamp");
-        const reqEl = document.getElementById("live-requests");
-        const matchBtn = document.getElementById("btn-live-match");
-
-        if (!data.configured) {
-            if (statusEl) statusEl.textContent = data.status || "Live data not configured";
-            if (stretchesEl) stretchesEl.innerHTML = "";
-            if (tsEl) tsEl.textContent = "No API key";
-            if (reqEl) reqEl.textContent = "0/2000";
-            if (matchBtn) matchBtn.disabled = true;
-            updateLiveComparison();
-            return;
-        }
-
-        if (matchBtn) matchBtn.disabled = false;
-        if (statusEl) {
-            statusEl.textContent = data.error ? `Error: ${data.error}` : `TomTom Live (${data.status})`;
-        }
-        if (tsEl && data.timestamp) {
-            tsEl.textContent = `Updated: ${new Date(data.timestamp).toLocaleTimeString()}`;
-        }
-        if (reqEl) {
-            reqEl.textContent = `${data.requestsToday}/${data.dailyLimit}`;
-        }
-
-        if (stretchesEl) {
-            stretchesEl.innerHTML = (data.stretches || []).map((s) => {
-                const ff = s.freeFlowSpeedKmh > 0 ? s.freeFlowSpeedKmh : 50;
-                const ratio = Math.max(0, Math.min(1, 1 - s.currentSpeedKmh / ff));
-                const pct = Math.round(ratio * 100);
-                const color = congestionColor(ratio);
-                return `<div class="live-stretch-row">
-                    <div class="live-stretch-head">
-                        <span>${s.name}</span>
-                        <span><strong>${s.currentSpeedKmh.toFixed(0)}</strong> / ${ff.toFixed(0)} km/h</span>
-                    </div>
-                    <div class="live-bar-bg">
-                        <div class="live-bar-fill" style="width:${Math.max(8, pct)}%; background:${color};"></div>
-                    </div>
-                </div>`;
-            }).join("");
-        }
-        updateLiveComparison();
-    }
-
-    function fetchLiveTraffic() {
-        fetch("/api/live")
+    // 24-Hour Headless Sweep
+    function run24HourSweep() {
+        const sumEl = document.getElementById("sweep-summary");
+        const dayType = document.getElementById("daytype-select")?.value || "WEEKDAY";
+        const strategy = document.getElementById("strategy-select")?.value || "FIXED";
+        if (sumEl) sumEl.textContent = "Running 24h sweep...";
+        fetch(`/api/sim/run24h?dayType=${dayType}&strategy=${strategy}&seed=42`, { method: "POST" })
             .then((res) => res.json())
-            .then(renderLiveTraffic)
+            .then((result) => {
+                if (sumEl) sumEl.textContent = `${result.dayType} 24h avg: ${result.overallAvgSpeedKmh.toFixed(1)} km/h`;
+                sweep24hChart.data.labels = result.hours.map((h) => h.clock);
+                sweep24hChart.data.datasets[0].data = result.hours.map((h) => h.avgSpeedKmh);
+                sweep24hChart.data.datasets[1].data = result.hours.map((h) => h.jamLevel);
+                sweep24hChart.update();
+            })
+            .catch(() => {
+                if (sumEl) sumEl.textContent = "24h sweep failed";
+            });
+    }
+    document.getElementById("btn-run-24h")?.addEventListener("click", run24HourSweep);
+
+    // Real-World Reference Check (H2) & Auto-Match
+    const refHourSelect = document.getElementById("ref-hour");
+    if (refHourSelect) {
+        for (let h = 0; h < 24; h++) {
+            const opt = document.createElement("option");
+            opt.value = String(h);
+            opt.textContent = `${String(h).padStart(2, "0")}:00`;
+            if (h === 9) opt.selected = true;
+            refHourSelect.appendChild(opt);
+        }
+    }
+
+    function indicatorBadgeClass(indicator) {
+        if (indicator === "GREEN") return "badge-ok";
+        if (indicator === "YELLOW") return "badge-mid";
+        return "badge-warn";
+    }
+
+    function refreshReferencePoints() {
+        fetch("/api/reference")
+            .then((res) => res.json())
+            .then((rows) => {
+                const listEl = document.getElementById("ref-list");
+                if (listEl) {
+                    listEl.innerHTML = "";
+                    rows.forEach((r) => {
+                        const div = document.createElement("div");
+                        div.className = "ref-row";
+                        const sign = r.diffPct >= 0 ? "+" : "";
+                        const noteTxt = r.note ? ` · ${r.note}` : "";
+                        div.innerHTML = `
+                            <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${r.source || ""}${noteTxt}">
+                                <strong>${r.dayType.slice(0,3)} ${r.clock}</strong> Real ${r.observedSpeedKmh} / Sim ${r.simulatedSpeedKmh} km/h
+                            </span>
+                            <span class="${indicatorBadgeClass(r.indicator)}">${sign}${r.diffPct.toFixed(0)}%</span>
+                        `;
+                        const delBtn = document.createElement("button");
+                        delBtn.textContent = "x";
+                        delBtn.style.padding = "1px 5px";
+                        delBtn.onclick = () => fetch(`/api/reference/${r.id}`, { method: "DELETE" }).then(refreshReferencePoints);
+                        div.appendChild(delBtn);
+                        listEl.appendChild(div);
+                    });
+                }
+
+                realVsSimChart.data.labels = rows.map((r) => `${r.dayType.slice(0,3)} ${r.clock}`);
+                realVsSimChart.data.datasets[0].data = rows.map((r) => r.observedSpeedKmh);
+                realVsSimChart.data.datasets[1].data = rows.map((r) => r.simulatedSpeedKmh);
+                realVsSimChart.update();
+            })
             .catch(() => {});
     }
 
-    document.getElementById("btn-live-match")?.addEventListener("click", () => {
-        const resEl = document.getElementById("live-match-result");
+    document.getElementById("btn-ref-add")?.addEventListener("click", () => {
+        const dayType = document.getElementById("ref-daytype")?.value || "WEEKDAY";
+        const hourOfDay = parseInt(document.getElementById("ref-hour")?.value || "9", 10);
+        const observedSpeedKmh = parseFloat(document.getElementById("ref-speed")?.value || "9.0");
+        const note = document.getElementById("ref-note")?.value.trim() || "";
+        const source = document.getElementById("ref-source")?.value.trim() || "";
+        fetch("/api/reference", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ dayType, hourOfDay, observedSpeedKmh, note, source })
+        }).then(() => {
+            if (document.getElementById("ref-note")) document.getElementById("ref-note").value = "";
+            refreshReferencePoints();
+        });
+    });
+
+    document.getElementById("btn-auto-match")?.addEventListener("click", () => {
+        const resEl = document.getElementById("auto-match-result");
         if (resEl) {
-            resEl.style.display = "block";
             resEl.style.color = "#94a3b8";
-            resEl.textContent = "Running headless auto-calibration...";
+            resEl.textContent = "Running headless auto-match...";
         }
-        fetch("/api/live/match", { method: "POST" })
+        fetch("/api/reference/auto-match", { method: "POST" })
             .then((res) => res.json())
             .then((result) => {
                 if (resEl) {
-                    resEl.style.display = "block";
                     resEl.style.color = result.success ? "#6ee7b7" : "#fca5a5";
-                    resEl.textContent = result.message;
+                    resEl.textContent = result.success
+                        ? `${result.matchedSimSpeedKmh} vs ${result.targetAvgSpeedKmh} km/h (${result.errorPct}% diff)`
+                        : result.message;
                 }
             })
             .catch(() => {
                 if (resEl) {
-                    resEl.style.display = "block";
                     resEl.style.color = "#fca5a5";
-                    resEl.textContent = "Calibration request failed";
+                    resEl.textContent = "Auto-match failed";
                 }
             });
     });
 
-    document.getElementById("chk-auto-match")?.addEventListener("change", (e) => {
-        fetch(`/api/live/auto-match?enabled=${e.target.checked}`, { method: "POST" });
-    });
-
-    fetchLiveTraffic();
-    setInterval(fetchLiveTraffic, 30000);
-
+    refreshReferencePoints();
     refreshConfigs();
+    run24HourSweep();
+
+    if (new URLSearchParams(window.location.search).get("view") === "reference") {
+        setTimeout(() => document.getElementById("details-24h")?.scrollIntoView({ block: "start" }), 300);
+    }
         });
     });
 
@@ -439,132 +467,137 @@
             });
     });
 
-    // Live Traffic (Real-World Check) & Auto-Calibration
-    function congestionColor(ratio) {
-        if (ratio >= 0.60) return "#ef4444";
-        if (ratio >= 0.30) return "#facc15";
-        return "#22c55e";
-    }
+    // Time-of-Day Clock Controls
+    document.getElementById("btn-clock-apply")?.addEventListener("click", () => {
+        const dayType = document.getElementById("daytype-select")?.value || "WEEKDAY";
+        const timeVal = document.getElementById("clock-input")?.value || "09:00";
+        const [hStr, mStr] = timeVal.split(":");
+        const hour = parseInt(hStr || "9", 10);
+        const minute = parseInt(mStr || "0", 10);
+        fetch(`/api/sim/clock?dayType=${dayType}&hour=${hour}&minute=${minute}`, { method: "POST" });
+    });
 
-    function updateLiveComparison() {
-        const compEl = document.getElementById("live-comparison");
-        const badgeEl = document.getElementById("live-match-badge");
-        if (!latestLiveData || !latestLiveData.configured || latestLiveData.corridorAvgSpeedKmh <= 0) {
-            if (compEl) compEl.style.display = "none";
-            if (badgeEl) {
-                badgeEl.textContent = latestLiveData && !latestLiveData.configured ? "OFFLINE" : "--";
-                badgeEl.className = "badge-muted";
-            }
-            return;
-        }
-        if (compEl) compEl.style.display = "block";
-        const liveSpeed = latestLiveData.corridorAvgSpeedKmh;
-        const diffPct = liveSpeed > 0 ? ((latestSimSpeedKmh - liveSpeed) / liveSpeed) * 100 : 0;
-        document.getElementById("live-corridor-speed").textContent = `${liveSpeed.toFixed(1)} km/h`;
-        document.getElementById("live-sim-speed").textContent = `${latestSimSpeedKmh.toFixed(1)} km/h`;
-        document.getElementById("live-diff-pct").textContent = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(0)}%`;
-
-        if (badgeEl) {
-            const close = Math.abs(diffPct) <= 25;
-            badgeEl.textContent = close ? "MATCHED" : "DIVERGED";
-            badgeEl.className = close ? "badge-ok" : "badge-warn";
-        }
-    }
-
-    function renderLiveTraffic(data) {
-        latestLiveData = data;
-        window.latestLiveTraffic = data;
-        if (typeof window.onLiveTrafficUpdate === "function") {
-            window.onLiveTrafficUpdate(data);
-        }
-
-        const statusEl = document.getElementById("live-status");
-        const stretchesEl = document.getElementById("live-stretches");
-        const tsEl = document.getElementById("live-timestamp");
-        const reqEl = document.getElementById("live-requests");
-        const matchBtn = document.getElementById("btn-live-match");
-
-        if (!data.configured) {
-            if (statusEl) statusEl.textContent = data.status || "Live data not configured";
-            if (stretchesEl) stretchesEl.innerHTML = "";
-            if (tsEl) tsEl.textContent = "No API key";
-            if (reqEl) reqEl.textContent = "0/2000";
-            if (matchBtn) matchBtn.disabled = true;
-            updateLiveComparison();
-            return;
-        }
-
-        if (matchBtn) matchBtn.disabled = false;
-        if (statusEl) {
-            statusEl.textContent = data.error ? `Error: ${data.error}` : `TomTom Live (${data.status})`;
-        }
-        if (tsEl && data.timestamp) {
-            tsEl.textContent = `Updated: ${new Date(data.timestamp).toLocaleTimeString()}`;
-        }
-        if (reqEl) {
-            reqEl.textContent = `${data.requestsToday}/${data.dailyLimit}`;
-        }
-
-        if (stretchesEl) {
-            stretchesEl.innerHTML = (data.stretches || []).map((s) => {
-                const ff = s.freeFlowSpeedKmh > 0 ? s.freeFlowSpeedKmh : 50;
-                const ratio = Math.max(0, Math.min(1, 1 - s.currentSpeedKmh / ff));
-                const pct = Math.round(ratio * 100);
-                const color = congestionColor(ratio);
-                return `<div class="live-stretch-row">
-                    <div class="live-stretch-head">
-                        <span>${s.name}</span>
-                        <span><strong>${s.currentSpeedKmh.toFixed(0)}</strong> / ${ff.toFixed(0)} km/h</span>
-                    </div>
-                    <div class="live-bar-bg">
-                        <div class="live-bar-fill" style="width:${Math.max(8, pct)}%; background:${color};"></div>
-                    </div>
-                </div>`;
-            }).join("");
-        }
-        updateLiveComparison();
-    }
-
-    function fetchLiveTraffic() {
-        fetch("/api/live")
+    // 24-Hour Headless Sweep
+    function run24HourSweep() {
+        const sumEl = document.getElementById("sweep-summary");
+        const dayType = document.getElementById("daytype-select")?.value || "WEEKDAY";
+        const strategy = document.getElementById("strategy-select")?.value || "FIXED";
+        if (sumEl) sumEl.textContent = "Running 24h sweep...";
+        fetch(`/api/sim/run24h?dayType=${dayType}&strategy=${strategy}&seed=42`, { method: "POST" })
             .then((res) => res.json())
-            .then(renderLiveTraffic)
+            .then((result) => {
+                if (sumEl) sumEl.textContent = `${result.dayType} 24h avg: ${result.overallAvgSpeedKmh.toFixed(1)} km/h`;
+                sweep24hChart.data.labels = result.hours.map((h) => h.clock);
+                sweep24hChart.data.datasets[0].data = result.hours.map((h) => h.avgSpeedKmh);
+                sweep24hChart.data.datasets[1].data = result.hours.map((h) => h.jamLevel);
+                sweep24hChart.update();
+            })
+            .catch(() => {
+                if (sumEl) sumEl.textContent = "24h sweep failed";
+            });
+    }
+    document.getElementById("btn-run-24h")?.addEventListener("click", run24HourSweep);
+
+    // Real-World Reference Check (H2) & Auto-Match
+    const refHourSelect = document.getElementById("ref-hour");
+    if (refHourSelect) {
+        for (let h = 0; h < 24; h++) {
+            const opt = document.createElement("option");
+            opt.value = String(h);
+            opt.textContent = `${String(h).padStart(2, "0")}:00`;
+            if (h === 9) opt.selected = true;
+            refHourSelect.appendChild(opt);
+        }
+    }
+
+    function indicatorBadgeClass(indicator) {
+        if (indicator === "GREEN") return "badge-ok";
+        if (indicator === "YELLOW") return "badge-mid";
+        return "badge-warn";
+    }
+
+    function refreshReferencePoints() {
+        fetch("/api/reference")
+            .then((res) => res.json())
+            .then((rows) => {
+                const listEl = document.getElementById("ref-list");
+                if (listEl) {
+                    listEl.innerHTML = "";
+                    rows.forEach((r) => {
+                        const div = document.createElement("div");
+                        div.className = "ref-row";
+                        const sign = r.diffPct >= 0 ? "+" : "";
+                        const noteTxt = r.note ? ` · ${r.note}` : "";
+                        div.innerHTML = `
+                            <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${r.source || ""}${noteTxt}">
+                                <strong>${r.dayType.slice(0,3)} ${r.clock}</strong> Real ${r.observedSpeedKmh} / Sim ${r.simulatedSpeedKmh} km/h
+                            </span>
+                            <span class="${indicatorBadgeClass(r.indicator)}">${sign}${r.diffPct.toFixed(0)}%</span>
+                        `;
+                        const delBtn = document.createElement("button");
+                        delBtn.textContent = "x";
+                        delBtn.style.padding = "1px 5px";
+                        delBtn.onclick = () => fetch(`/api/reference/${r.id}`, { method: "DELETE" }).then(refreshReferencePoints);
+                        div.appendChild(delBtn);
+                        listEl.appendChild(div);
+                    });
+                }
+
+                realVsSimChart.data.labels = rows.map((r) => `${r.dayType.slice(0,3)} ${r.clock}`);
+                realVsSimChart.data.datasets[0].data = rows.map((r) => r.observedSpeedKmh);
+                realVsSimChart.data.datasets[1].data = rows.map((r) => r.simulatedSpeedKmh);
+                realVsSimChart.update();
+            })
             .catch(() => {});
     }
 
-    document.getElementById("btn-live-match")?.addEventListener("click", () => {
-        const resEl = document.getElementById("live-match-result");
+    document.getElementById("btn-ref-add")?.addEventListener("click", () => {
+        const dayType = document.getElementById("ref-daytype")?.value || "WEEKDAY";
+        const hourOfDay = parseInt(document.getElementById("ref-hour")?.value || "9", 10);
+        const observedSpeedKmh = parseFloat(document.getElementById("ref-speed")?.value || "9.0");
+        const note = document.getElementById("ref-note")?.value.trim() || "";
+        const source = document.getElementById("ref-source")?.value.trim() || "";
+        fetch("/api/reference", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ dayType, hourOfDay, observedSpeedKmh, note, source })
+        }).then(() => {
+            if (document.getElementById("ref-note")) document.getElementById("ref-note").value = "";
+            refreshReferencePoints();
+        });
+    });
+
+    document.getElementById("btn-auto-match")?.addEventListener("click", () => {
+        const resEl = document.getElementById("auto-match-result");
         if (resEl) {
-            resEl.style.display = "block";
             resEl.style.color = "#94a3b8";
-            resEl.textContent = "Running headless auto-calibration...";
+            resEl.textContent = "Running headless auto-match...";
         }
-        fetch("/api/live/match", { method: "POST" })
+        fetch("/api/reference/auto-match", { method: "POST" })
             .then((res) => res.json())
             .then((result) => {
                 if (resEl) {
-                    resEl.style.display = "block";
                     resEl.style.color = result.success ? "#6ee7b7" : "#fca5a5";
-                    resEl.textContent = result.message;
+                    resEl.textContent = result.success
+                        ? `${result.matchedSimSpeedKmh} vs ${result.targetAvgSpeedKmh} km/h (${result.errorPct}% diff)`
+                        : result.message;
                 }
             })
             .catch(() => {
                 if (resEl) {
-                    resEl.style.display = "block";
                     resEl.style.color = "#fca5a5";
-                    resEl.textContent = "Calibration request failed";
+                    resEl.textContent = "Auto-match failed";
                 }
             });
     });
 
-    document.getElementById("chk-auto-match")?.addEventListener("change", (e) => {
-        fetch(`/api/live/auto-match?enabled=${e.target.checked}`, { method: "POST" });
-    });
-
-    fetchLiveTraffic();
-    setInterval(fetchLiveTraffic, 30000);
-
+    refreshReferencePoints();
     refreshConfigs();
+    run24HourSweep();
+
+    if (new URLSearchParams(window.location.search).get("view") === "reference") {
+        setTimeout(() => document.getElementById("details-24h")?.scrollIntoView({ block: "start" }), 300);
+    }
 
     const qParams = new URLSearchParams(window.location.search);
     if (qParams.get("compare") === "1" || qParams.get("view") === "compare") {

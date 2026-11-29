@@ -19,11 +19,14 @@ This document records the tuned simulation parameters calibrated against [dhaka-
 | `chaosLevel` (`ChaosProfile` default) | `60` | `60` | Models Dhaka lane drift (`0.33 m`), motorbike/rickshaw gap squeezing, overtaking bonus (`+0.27`), and red-light creep (`13.2%`). |
 | `STOP_LINE_BUFFER_METERS` | `12.0 m` | `12.0 m` | Stop-line setback behind intersection zebra crossings. |
 
-## Live Real-World Check & Auto-Calibration (TomTom Traffic Flow)
+## Time-of-Day Model & Real-World Reference Calibration
 
-When a TomTom API key is provided (`TOMTOM_API_KEY` or `config/local.properties`), `LiveTrafficService` polls 6 corridor sample points (3 stretches × 2 directions: Farmgate–Karwan Bazar, Karwan Bazar–Bangla Motor, Bangla Motor–Shahbag) using the TomTom Flow Segment Data API:
+Because no usable free live traffic API exists for Dhaka, calibration combines published corridor speed anchors with a user-entered real-world reference table:
 
-- **What is live:** Per-stretch `currentSpeed`, `freeFlowSpeed`, `currentTravelTime`, `freeFlowTravelTime`, `confidence`, and `roadClosure`, aggregated into a corridor average speed and congestion ratio.
-- **What remains assumed:** Vehicle mix percentages, per-intersection signal cycle lengths, driver chaos parameters (`ChaosProfile`), and side-arm demand remain modeled from research/assumptions.
-- **Update interval & rate limits:** Polls every **10 minutes** (`600,000 ms`, configurable via `live.traffic.poll.interval.ms`), consuming 6 API requests per cycle (864 requests/day at 10-min intervals), well below the hard **2,000 requests/day** safety cap. Only the latest snapshot is cached in memory (no historical TomTom data is stored).
-- **Auto-calibration (`AutoCalibrationService`):** Clicking **Match simulation to live traffic** (or enabling **Auto-match (10m)**) runs a headless parameter sweep across spawn rates (`1.4–10.0 veh/s`) and speed multipliers (`0.50–1.10×`) to find the `LIVE_MATCHED` configuration closest to the live corridor speed.
+- **Hourly pattern source (`src/main/resources/profiles/time-of-day.json`, documented in [time-of-day-data.md](research/time-of-day-data.md)):**
+  - **Real published data:** Peak-hour corridor speeds (`7–10 km/h`), off-peak speeds (`20–35 km/h`), weekday morning (`08:00–11:00`) and evening (`17:00–21:00`) peak windows, and Friday's lighter overall flow with a localized Jummah dip (`12:30–14:30`) from BUET, IST, SCIRP, and DTCA studies. The University of Dhaka `Dhaka_Traffic_Data` Mendeley repository (`10.17632/phkvy2xwrt.1`) provides city-wide spatial graph matrices and congestion indices (`traffic_mci_2026.csv`), but does not publish a Farmgate–Shahbag hourly `km/h` table.
+  - **Assumptions:** The 24 hourly `spawnMultiplier` and `speedMultiplier` values for `WEEKDAY`, `FRIDAY`, and `WEEKEND` are **ASSUMPTIONS** interpolated to match the published anchor windows. Signal phase timings (`Fixed` 55s/35s or `Adaptive`) and vehicle mix percentages also remain static assumptions across all hours.
+- **Manual Real-World Check (H2) & Auto-Match (`REAL_MATCHED`):**
+  - In the **Real-World Check** panel, users enter observed corridor speeds (e.g., from Google Maps typical traffic) by day type and hour, stored in H2 (`real_world_observations`).
+  - Each entry is compared against a deterministic headless simulation (`seed = 42`) for that same day type and hour, showing `%` difference and a `GREEN` (`≤10%`), `YELLOW` (`≤25%`), or `RED` (`>25%`) indicator.
+  - Clicking **Auto-match** runs headless simulations via `SimulationComparator` (`seed = 42`) to find the spawn and speed multipliers that best match the entered real-world speeds and applies them as the `REAL_MATCHED` profile.

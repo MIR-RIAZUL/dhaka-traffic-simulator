@@ -5,6 +5,7 @@ import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.state.VehicleStateType;
+import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,9 @@ public record SimulationSnapshot(
         int speedMultiplier,
         String strategyName,
         TrafficProfile trafficProfile,
+        DayType dayType,
+        String simClock,
+        int simHour,
         int chaosLevel,
         Set<ScenarioType> activeScenarios,
         List<String> eventLog,
