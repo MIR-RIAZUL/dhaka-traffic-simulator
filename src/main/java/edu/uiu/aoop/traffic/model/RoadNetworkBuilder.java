@@ -47,6 +47,19 @@ public final class RoadNetworkBuilder {
             int speedLimitKmh,
             boolean oneWay,
             boolean assumed) {
+        return addRoad(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay, assumed, List.of());
+    }
+
+    public RoadNetworkBuilder addRoad(
+            String id,
+            String name,
+            String fromNodeId,
+            String toNodeId,
+            int lanes,
+            int speedLimitKmh,
+            boolean oneWay,
+            boolean assumed,
+            List<RoadPoint> shapePoints) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Road id must not be blank");
         }
@@ -65,7 +78,8 @@ public final class RoadNetworkBuilder {
         if (speedLimitKmh <= 0) {
             throw new IllegalArgumentException("Road speedLimitKmh must be positive: " + speedLimitKmh);
         }
-        roads.put(id, new RoadSpec(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay, assumed));
+        List<RoadPoint> shapeCopy = shapePoints == null ? List.of() : List.copyOf(shapePoints);
+        roads.put(id, new RoadSpec(id, name, fromNodeId, toNodeId, lanes, speedLimitKmh, oneWay, assumed, shapeCopy));
         return this;
     }
 
@@ -156,7 +170,12 @@ public final class RoadNetworkBuilder {
                 throw new IllegalArgumentException(
                         "Road '" + spec.id + "' cannot start and end at the same node: " + spec.fromNodeId);
             }
-            double lengthMeters = Math.hypot(toNode.getX() - fromNode.getX(), toNode.getY() - fromNode.getY());
+            List<RoadPoint> points = spec.shapePoints.size() >= 2
+                    ? spec.shapePoints
+                    : List.of(
+                            new RoadPoint(fromNode.getX(), fromNode.getY(), fromNode.getLat(), fromNode.getLon()),
+                            new RoadPoint(toNode.getX(), toNode.getY(), toNode.getLat(), toNode.getLon()));
+            double lengthMeters = computePolylineLength(points);
             builtRoads.add(new Road(
                     spec.id,
                     spec.name,
@@ -166,7 +185,8 @@ public final class RoadNetworkBuilder {
                     lengthMeters,
                     spec.speedLimitKmh,
                     spec.oneWay,
-                    spec.assumed));
+                    spec.assumed,
+                    points));
         }
 
         List<Intersection> builtIntersections = new ArrayList<>(intersections.size());
@@ -203,6 +223,16 @@ public final class RoadNetworkBuilder {
         return new RoadNetwork(List.copyOf(nodes.values()), builtRoads, builtIntersections);
     }
 
+    private static double computePolylineLength(List<RoadPoint> points) {
+        double total = 0.0;
+        for (int i = 0; i < points.size() - 1; i++) {
+            RoadPoint a = points.get(i);
+            RoadPoint b = points.get(i + 1);
+            total += Math.hypot(b.x() - a.x(), b.y() - a.y());
+        }
+        return total;
+    }
+
     private record RoadSpec(
             String id,
             String name,
@@ -211,7 +241,8 @@ public final class RoadNetworkBuilder {
             int lanes,
             int speedLimitKmh,
             boolean oneWay,
-            boolean assumed) {
+            boolean assumed,
+            List<RoadPoint> shapePoints) {
     }
 
     private record IntersectionSpec(

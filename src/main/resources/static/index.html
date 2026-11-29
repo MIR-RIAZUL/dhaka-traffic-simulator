@@ -6,15 +6,11 @@
     <title>Dhaka Traffic Chaos Simulator</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
     <style>
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
-            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-            background: #111827;
-            color: #f9fafb;
+            font-family: "Inter", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
             padding: 10px 14px;
         }
         header {
@@ -22,77 +18,58 @@
             flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
-            gap: 10px;
-            margin-bottom: 10px;
+            gap: 8px;
+            margin-bottom: 8px;
         }
-        .title-group {
-            display: flex;
-            align-items: baseline;
-            gap: 12px;
+        .title-group { display: flex; align-items: baseline; gap: 12px; }
+        h1 { font-size: 1.08rem; font-weight: 600; color: #f8fafc; }
+        #status { font-size: 0.78rem; color: #94a3b8; }
+        .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+        button, select, input {
+            background: #1e293b;
+            color: #f1f5f9;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-size: 0.76rem;
         }
-        h1 {
-            font-size: 1.15rem;
-            font-weight: 600;
-        }
-        #status {
-            font-size: 0.82rem;
-            color: #d1d5db;
-        }
-        .controls {
+        button, select { cursor: pointer; }
+        button:hover, select:hover { background: #334155; }
+        button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+        button.danger { background: #991b1b; border-color: #dc2626; color: #fff; }
+        button.danger:hover { background: #b91c1c; }
+        .telemetry { font-size: 0.76rem; color: #7dd3fc; margin-left: 4px; font-variant-numeric: tabular-nums; }
+        .toolbar {
             display: flex;
             flex-wrap: wrap;
+            justify-content: space-between;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
+            margin-bottom: 8px;
+            padding: 6px 10px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 6px;
         }
-        button, select, input {
-            background: #1f2937;
-            color: #f9fafb;
-            border: 1px solid #374151;
-            border-radius: 5px;
-            padding: 5px 9px;
-            font-size: 0.8rem;
-        }
-        button, select {
-            cursor: pointer;
-        }
-        button:hover, select:hover {
-            background: #374151;
-        }
-        button.active {
-            background: #2563eb;
-            border-color: #3b82f6;
-        }
-        button.danger {
-            background: #991b1b;
-            border-color: #dc2626;
-        }
-        button.danger:hover {
-            background: #b91c1c;
-        }
-        .telemetry {
-            font-size: 0.8rem;
-            color: #93c5fd;
-            margin-left: 4px;
-        }
+        .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .toolbar-label { font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+        .toggle-label { display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: #cbd5e1; cursor: pointer; }
         .workspace {
             display: grid;
-            grid-template-columns: 1fr 430px;
-            gap: 12px;
-            height: calc(100vh - 64px);
+            grid-template-columns: 1fr 380px;
+            gap: 10px;
+            height: calc(100vh - 102px);
         }
         #map-container {
             position: relative;
             width: 100%;
             height: 100%;
-            border: 1px solid #374151;
+            border: 1px solid #334155;
             border-radius: 6px;
             overflow: hidden;
-            background: #1f2937;
+            background: #0f172a;
         }
-        #leaflet-map {
-            width: 100%;
-            height: 100%;
-        }
+        #leaflet-map { width: 100%; height: 100%; }
         #map {
             position: absolute;
             inset: 0;
@@ -102,115 +79,94 @@
             z-index: 450;
         }
         #dashboard-panel {
-            background: #1f2937;
-            border: 1px solid #374151;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 6px;
             padding: 10px;
             overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 8px;
         }
         .section-title {
-            font-size: 0.78rem;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #94a3b8;
+            margin-bottom: 5px;
+        }
+        .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .card {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 6px 8px;
+        }
+        .card-label { font-size: 0.66rem; color: #94a3b8; }
+        .card-value { font-size: 0.96rem; font-weight: 700; color: #f8fafc; margin-top: 2px; font-variant-numeric: tabular-nums; }
+        .chart-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 6px;
+            height: 112px;
+        }
+        details {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 7px 9px;
+        }
+        summary {
+            font-size: 0.74rem;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.04em;
-            color: #9ca3af;
-            margin-bottom: 6px;
+            color: #cbd5e1;
+            cursor: pointer;
+            user-select: none;
         }
-        .cards {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 6px;
-        }
-        .card {
-            background: #111827;
-            border: 1px solid #374151;
-            border-radius: 5px;
-            padding: 7px 8px;
-        }
-        .card-label {
-            font-size: 0.68rem;
-            color: #9ca3af;
-        }
-        .card-value {
-            font-size: 1rem;
-            font-weight: 700;
-            color: #f9fafb;
-            margin-top: 2px;
-        }
-        .chart-box {
-            background: #111827;
-            border: 1px solid #374151;
-            border-radius: 5px;
-            padding: 6px;
-            height: 125px;
-        }
-        .scenario-grid {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-        }
-        .scenario-btn.active {
-            background: #d97706;
-            border-color: #f59e0b;
-            color: #fff;
-        }
+        details[open] summary { margin-bottom: 7px; }
+        .scenario-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+        .scenario-btn.active { background: #d97706; border-color: #f59e0b; color: #fff; }
         .event-log {
-            background: #111827;
-            border: 1px solid #374151;
-            border-radius: 5px;
-            padding: 6px 8px;
-            font-size: 0.72rem;
-            color: #d1d5db;
-            max-height: 82px;
-            overflow-y: auto;
-            line-height: 1.4;
-        }
-        .row {
-            display: flex;
-            gap: 6px;
-            align-items: center;
-        }
-        .row input {
-            flex: 1;
-        }
-        .saved-list {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            max-height: 90px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 4px;
+            padding: 5px 7px;
+            font-size: 0.7rem;
+            color: #cbd5e1;
+            max-height: 76px;
             overflow-y: auto;
             margin-top: 6px;
+            line-height: 1.35;
         }
+        .row { display: flex; gap: 6px; align-items: center; }
+        .row input { flex: 1; }
+        .saved-list { display: flex; flex-direction: column; gap: 4px; max-height: 85px; overflow-y: auto; margin-top: 6px; }
         .saved-item {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            background: #111827;
-            border: 1px solid #374151;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 4px;
-            padding: 4px 8px;
-            font-size: 0.75rem;
+            padding: 4px 7px;
+            font-size: 0.73rem;
         }
         .compare-summary {
-            font-size: 0.76rem;
-            color: #a7f3d0;
-            background: #111827;
-            border: 1px solid #374151;
+            font-size: 0.73rem;
+            color: #6ee7b7;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 4px;
-            padding: 6px 8px;
+            padding: 5px 7px;
             margin-top: 6px;
         }
         @media (max-width: 1024px) {
-            .workspace {
-                grid-template-columns: 1fr;
-                height: auto;
-            }
-            #map-container {
-                height: 60vh;
-            }
+            .workspace { grid-template-columns: 1fr; height: auto; }
+            #map-container { height: 62vh; }
         }
     </style>
 </head>
@@ -236,6 +192,26 @@
         </div>
     </header>
 
+    <div class="toolbar">
+        <div class="toolbar-group">
+            <span class="toolbar-label">Camera:</span>
+            <button class="cam-btn active" data-view="corridor" type="button">Corridor</button>
+            <button class="cam-btn" data-view="farmgate" type="button">Farmgate</button>
+            <button class="cam-btn" data-view="karwan-bazar" type="button">Karwan Bazar</button>
+            <button class="cam-btn" data-view="bangla-motor" type="button">Bangla Motor</button>
+            <button class="cam-btn" data-view="shahbag" type="button">Shahbag</button>
+        </div>
+        <div class="toolbar-group">
+            <span class="toolbar-label">Map:</span>
+            <button class="base-btn active" data-base="satellite" type="button">Satellite</button>
+            <button class="base-btn" data-base="light" type="button">Light map</button>
+            <button class="base-btn" data-base="street" type="button">Street map</button>
+            <label class="toggle-label"><input id="chk-lanes" type="checkbox" checked /> Show lane overlay</label>
+            <label class="toggle-label"><input id="chk-congestion" type="checkbox" checked /> Show congestion</label>
+            <label class="toggle-label"><input id="chk-timers" type="checkbox" /> Signal timers</label>
+        </div>
+    </div>
+
     <div class="workspace">
         <div id="map-container">
             <div id="leaflet-map"></div>
@@ -259,8 +235,8 @@
             <div class="chart-box"><canvas id="chart-jam"></canvas></div>
             <div class="chart-box"><canvas id="chart-queues"></canvas></div>
 
-            <div>
-                <div class="section-title">Scenarios (Toggle Live)</div>
+            <details open>
+                <summary>Scenarios &amp; Event Log</summary>
                 <div class="scenario-grid">
                     <button class="scenario-btn active" data-scenario="NORMAL" type="button">Normal</button>
                     <button class="scenario-btn" data-scenario="RUSH_HOUR" type="button">Rush Hour</button>
@@ -270,31 +246,27 @@
                     <button class="scenario-btn" data-scenario="BROKEN_DOWN_BUS" type="button">Broken Bus</button>
                     <button class="scenario-btn" data-scenario="WATERLOGGING" type="button">Waterlogging</button>
                 </div>
-            </div>
-
-            <div>
-                <div class="section-title">Event Log</div>
                 <div id="event-log" class="event-log">Waiting for events...</div>
-            </div>
+            </details>
 
-            <div>
-                <div class="section-title">Save / Load Setup (H2)</div>
+            <details>
+                <summary>Save &amp; Load Setup (H2)</summary>
                 <div class="row">
                     <input id="config-name" type="text" placeholder="Setup name (e.g. Rain + Adaptive)" />
                     <button id="btn-save-config" type="button">Save</button>
                 </div>
                 <div id="saved-configs" class="saved-list"></div>
-            </div>
+            </details>
 
-            <div>
-                <div class="section-title">What-If Comparison (120s Headless)</div>
+            <details>
+                <summary>What-If Comparison (120s Headless)</summary>
                 <div class="row">
                     <button id="btn-compare" type="button">Compare Fixed vs Adaptive</button>
-                    <span id="compare-progress" style="font-size: 0.75rem; color: #9ca3af;"></span>
+                    <span id="compare-progress" style="font-size: 0.72rem; color: #94a3b8;"></span>
                 </div>
                 <div id="compare-summary" class="compare-summary" style="display: none;"></div>
-                <div class="chart-box" style="margin-top: 6px; height: 130px;"><canvas id="chart-compare"></canvas></div>
-            </div>
+                <div class="chart-box" style="margin-top: 6px; height: 118px;"><canvas id="chart-compare"></canvas></div>
+            </details>
         </aside>
     </div>
 

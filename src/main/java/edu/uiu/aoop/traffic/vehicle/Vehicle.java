@@ -226,29 +226,57 @@ public abstract class Vehicle {
         return true;
     }
 
-    /** Updates planar (x, y) meters and heading from the current road's endpoints and lane offset. */
+    /** Updates planar (x, y) meters and heading along the road's polyline shape and lane offset. */
     public void updateSpatialPosition(Node fromNode, Node toNode, Road road) {
-        double dx = toNode.getX() - fromNode.getX();
-        double dy = toNode.getY() - fromNode.getY();
+        List<edu.uiu.aoop.traffic.model.RoadPoint> pts = road.getShapePoints();
+        if (pts.size() < 2) {
+            pts = List.of(
+                    new edu.uiu.aoop.traffic.model.RoadPoint(fromNode.getX(), fromNode.getY(), fromNode.getLat(), fromNode.getLon()),
+                    new edu.uiu.aoop.traffic.model.RoadPoint(toNode.getX(), toNode.getY(), toNode.getLat(), toNode.getLon()));
+        }
+
+        double targetDist = Math.max(0.0, Math.min(road.getLengthMeters(), positionAlongRoad));
+        double walked = 0.0;
+        double segX1 = pts.get(0).x();
+        double segY1 = pts.get(0).y();
+        double segX2 = pts.get(pts.size() - 1).x();
+        double segY2 = pts.get(pts.size() - 1).y();
+        double ratio = 1.0;
+
+        for (int i = 0; i < pts.size() - 1; i++) {
+            double ax = pts.get(i).x();
+            double ay = pts.get(i).y();
+            double bx = pts.get(i + 1).x();
+            double by = pts.get(i + 1).y();
+            double segLen = Math.hypot(bx - ax, by - ay);
+            if (walked + segLen >= targetDist || i == pts.size() - 2) {
+                segX1 = ax;
+                segY1 = ay;
+                segX2 = bx;
+                segY2 = by;
+                ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetDist - walked) / segLen)) : 0.0;
+                break;
+            }
+            walked += segLen;
+        }
+
+        double dx = segX2 - segX1;
+        double dy = segY2 - segY1;
         double len = Math.hypot(dx, dy);
         if (len < 1e-6) {
-            this.x = fromNode.getX();
-            this.y = fromNode.getY();
+            this.x = segX1;
+            this.y = segY1;
             return;
         }
-        double ratio = Math.max(0.0, Math.min(1.0, positionAlongRoad / Math.max(road.getLengthMeters(), 1e-6)));
-        this.heading = Math.atan2(dy, dx);
 
-        // Left-hand traffic carriageway offset + lane offset perpendicular to direction vector.
-        double laneWidthMeters = 3.2;
-        double carriagewayCenterOffset = road.isOneWay() ? (road.getLanes() * laneWidthMeters * 0.62) : 0.0;
+        this.heading = Math.atan2(dy, dx);
+        double laneWidthMeters = 3.0;
         double laneOffset = (lane - (road.getLanes() - 1) / 2.0) * laneWidthMeters;
-        double totalPerp = carriagewayCenterOffset + laneOffset;
         double nx = dy / len;
         double ny = -dx / len;
 
-        this.x = fromNode.getX() + dx * ratio + nx * totalPerp;
-        this.y = fromNode.getY() + dy * ratio + ny * totalPerp;
+        this.x = segX1 + dx * ratio + nx * laneOffset;
+        this.y = segY1 + dy * ratio + ny * laneOffset;
     }
 
     protected void startTimedStop(VehicleState stopState, double durationSeconds) {

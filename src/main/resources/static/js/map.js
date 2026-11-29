@@ -6,28 +6,69 @@
     }
     const ctx = canvas.getContext("2d");
 
+    const params = new URLSearchParams(window.location.search);
+    const initialView = (params.get("view") || "corridor").toLowerCase();
+    const initialZoom = parseInt(params.get("zoom") || "18", 10);
+    const initialBase = (params.get("base") || "satellite").toLowerCase();
+
+    const BASE_LAYERS = {
+        satellite: L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            { maxZoom: 19, attribution: "Tiles &copy; Esri &mdash; Esri, Maxar, Earthstar Geographics" }
+        ),
+        light: L.tileLayer(
+            "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+            { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors &copy; CARTO" }
+        ),
+        street: L.tileLayer(
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }
+        )
+    };
+
+    const CAMERA_TARGETS = {
+        "farmgate": [23.75847, 90.38994],
+        "karwan-bazar": [23.74989, 90.39323],
+        "bangla-motor": [23.74582, 90.39497],
+        "shahbag": [23.73818, 90.39590]
+    };
+
     const map = L.map("leaflet-map", {
-        center: [23.7483, 90.3932],
-        zoom: 15,
+        center: CAMERA_TARGETS[initialView] || [23.7483, 90.3932],
+        zoom: CAMERA_TARGETS[initialView] ? initialZoom : 15,
         zoomControl: true
     });
 
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap contributors"
-    }).addTo(map);
+    let activeBaseKey = BASE_LAYERS[initialBase] ? initialBase : "satellite";
+    BASE_LAYERS[activeBaseKey].addTo(map);
+    document.querySelectorAll(".base-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-base") === activeBaseKey);
+    });
+    document.querySelectorAll(".cam-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-view") === initialView);
+    });
 
     let networkData = null;
     let simState = null;
+    let showLaneOverlay = true;
+    let showCongestion = true;
+    let showTimers = false;
 
-    const VEHICLE_STYLES = {
-        MOTORBIKE: { color: "#ec4899", len: 5, wid: 2.5 },
-        RICKSHAW: { color: "#f97316", len: 6.5, wid: 3.5 },
-        CNG: { color: "#22c55e", len: 7.5, wid: 4 },
-        CAR: { color: "#38bdf8", len: 10.5, wid: 4.8 },
-        BUS: { color: "#3b82f6", len: 20, wid: 6.2 },
-        AMBULANCE: { color: "#f8fafc", len: 12, wid: 5.2 }
-    };
+    // Interpolated vehicle map: id -> { prevLat, prevLon, prevHeading, targetLat, targetLon, targetHeading, lastUpdateMs, ... }
+    const interpVehicles = new Map();
+    const INTERP_DURATION_MS = 45;
+
+    const CAR_PALETTE = ["#e2e8f0", "#64748b", "#38bdf8", "#0284c7", "#991b1b", "#334155"];
+    const BUS_PALETTE = ["#2563eb", "#dc2626", "#059669", "#d97706"];
+    const RICKSHAW_PALETTE = ["#ea580c", "#16a34a", "#e11d48", "#eab308"];
+
+    function hashColor(id, palette) {
+        let h = 0;
+        for (let i = 0; i < id.length; i++) {
+            h = (h * 31 + id.charCodeAt(i)) | 0;
+        }
+        return palette[Math.abs(h) % palette.length];
+    }
 
     function latLonToPoint(lat, lon) {
         return map.latLngToContainerPoint([lat, lon]);
@@ -37,85 +78,90 @@
         const center = map.getCenter();
         const p1 = map.latLngToContainerPoint(center);
         const p2 = L.point(p1.x + 100, p1.y);
-        const latLng2 = map.containerPointToLatLng(p2);
-        return center.distanceTo(latLng2) / 100.0;
+        return Math.max(0.05, center.distanceTo(map.containerPointToLatLng(p2)) / 100.0);
     }
 
-    function buildDirectedPairSet(roads) {
-        const pairs = new Set();
-        for (const road of roads) {
-            pairs.add(`${road.fromNodeId}->${road.toNodeId}`);
+    function getRoadScreenPoints(road, nodeById) {
+        if (road.shapePoints && road.shapePoints.length >= 2) {
+            return road.shapePoints.map((pt) => latLonToPoint(pt.lat, pt.lon));
         }
-        return pairs;
+        const fromNode = nodeById.get(road.fromNodeId);
+        const toNode = nodeById.get(road.toNodeId);
+        if (!fromNode || !toNode) return [];
+        return [latLonToPoint(fromNode.lat, fromNode.lon), latLonToPoint(toNode.lat, toNode.lon)];
+    }
+
+    function strokePolylineOffset(pts, offsetPx) {
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            let dx = 0;
+            let dy = 0;
+            if (i < pts.length - 1) {
+                dx = pts[i + 1].x - p.x;
+                dy = pts[i + 1].y - p.y;
+            } else {
+                dx = p.x - pts[i - 1].x;
+                dy = p.y - pts[i - 1].y;
+            }
+            const len = Math.hypot(dx, dy) || 1;
+            const px = p.x + (dy / len) * offsetPx;
+            const py = p.y + (-dx / len) * offsetPx;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
     }
 
     function drawRoads(roads, nodeById, mPerPx) {
-        const pairs = buildDirectedPairSet(roads);
-        const lanePx = Math.max(2.6, Math.min(7.5, 3.2 / Math.max(mPerPx, 0.1)));
+        const lanePx = Math.max(2.0, 3.0 / mPerPx);
+        const guideColor = activeBaseKey === "light" ? "rgba(51, 65, 85, 0.42)" : "rgba(255, 255, 255, 0.40)";
+
+        // Optional congestion queue tint per road
+        const queuedByRoad = new Map();
+        if (showCongestion && simState && simState.vehicles) {
+            for (const v of simState.vehicles) {
+                if (v.state === "WAITING") {
+                    queuedByRoad.set(v.roadId, (queuedByRoad.get(v.roadId) || 0) + 1);
+                }
+            }
+        }
 
         for (const road of roads) {
-            const fromNode = nodeById.get(road.fromNodeId);
-            const toNode = nodeById.get(road.toNodeId);
-            if (!fromNode || !toNode) {
-                continue;
-            }
-            const p1 = latLonToPoint(fromNode.lat, fromNode.lon);
-            const p2 = latLonToPoint(toNode.lat, toNode.lon);
-            const dx = p2.x - p1.x;
-            const dy = p2.y - p1.y;
-            const len = Math.hypot(dx, dy);
-            if (len < 1) {
-                continue;
-            }
+            const pts = getRoadScreenPoints(road, nodeById);
+            if (pts.length < 2) continue;
 
             const roadWidth = road.lanes * lanePx;
-            const hasOpposite = road.oneWay && pairs.has(`${road.toNodeId}->${road.fromNodeId}`);
-            const offsetPx = hasOpposite ? roadWidth * 0.62 : 0;
-            const nx = (dy / len) * offsetPx;
-            const ny = (-dx / len) * offsetPx;
+            const queueCount = queuedByRoad.get(road.id) || 0;
 
-            const sx = p1.x + nx;
-            const sy = p1.y + ny;
-            const ex = p2.x + nx;
-            const ey = p2.y + ny;
-
-            // Assumed road dashed outline
-            if (road.assumed) {
+            if (showCongestion && queueCount > 0) {
                 ctx.save();
-                ctx.strokeStyle = "#f59e0b";
-                ctx.lineWidth = roadWidth + 3;
-                ctx.setLineDash([7, 5]);
-                ctx.beginPath();
-                ctx.moveTo(sx, sy);
-                ctx.lineTo(ex, ey);
-                ctx.stroke();
+                ctx.strokeStyle = `rgba(239, 68, 68, ${Math.min(0.42, 0.12 + queueCount * 0.025)})`;
+                ctx.lineWidth = roadWidth;
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+                strokePolylineOffset(pts, 0);
                 ctx.restore();
             }
 
-            // Dark asphalt carriageway
-            ctx.save();
-            ctx.strokeStyle = "#1f2937";
-            ctx.lineWidth = roadWidth;
-            ctx.lineCap = "butt";
-            ctx.setLineDash([]);
-            ctx.beginPath();
-            ctx.moveTo(sx, sy);
-            ctx.lineTo(ex, ey);
-            ctx.stroke();
+            if (!showLaneOverlay) continue;
 
-            // White dashed lane dividers
+            ctx.save();
+            // Thin outer edge guides & median
+            ctx.strokeStyle = road.assumed ? "rgba(245, 158, 11, 0.55)" : guideColor;
+            ctx.lineWidth = Math.max(1.0, lanePx * 0.14);
+            ctx.setLineDash(road.assumed ? [6, 5] : []);
+            strokePolylineOffset(pts, -roadWidth / 2);
+            strokePolylineOffset(pts, roadWidth / 2);
+
+            // Thin dashed lane dividers
             if (road.lanes > 1) {
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-                ctx.lineWidth = 1;
-                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = guideColor;
+                ctx.lineWidth = Math.max(0.8, lanePx * 0.10);
+                ctx.setLineDash([5, 6]);
                 for (let l = 1; l < road.lanes; l++) {
-                    const laneShift = (l - road.lanes / 2.0) * lanePx;
-                    const lnx = (dy / len) * laneShift;
-                    const lny = (-dx / len) * laneShift;
-                    ctx.beginPath();
-                    ctx.moveTo(sx + lnx, sy + lny);
-                    ctx.lineTo(ex + lnx, ey + lny);
-                    ctx.stroke();
+                    const shift = (l - road.lanes / 2.0) * lanePx;
+                    strokePolylineOffset(pts, shift);
                 }
             }
             ctx.restore();
@@ -128,7 +174,7 @@
         return "#ef4444";
     }
 
-    function drawIntersections(intersections, nodeById, roadById) {
+    function drawIntersections(intersections, nodeById, roadById, mPerPx) {
         const signalByIntersection = new Map();
         if (simState && simState.signals) {
             for (const sig of simState.signals) {
@@ -136,171 +182,260 @@
             }
         }
 
-        ctx.font = "600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
-        ctx.textAlign = "left";
-        ctx.textBaseline = "bottom";
+        const lanePx = Math.max(2.0, 3.0 / mPerPx);
+        const zebraLen = Math.max(4, 3.5 / mPerPx);
 
         for (const intersection of intersections) {
             const node = nodeById.get(intersection.nodeId);
-            if (!node) {
-                continue;
-            }
-            const pt = latLonToPoint(node.lat, node.lon);
-
-            // Junction box
-            ctx.save();
-            ctx.fillStyle = "rgba(31, 41, 55, 0.9)";
-            ctx.strokeStyle = "#f59e0b";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.roundRect(pt.x - 11, pt.y - 11, 22, 22, 4);
-            ctx.fill();
-            ctx.stroke();
-            ctx.restore();
-
-            // Signal-light icon per incoming approach
+            if (!node) continue;
+            const centerPt = latLonToPoint(node.lat, node.lon);
             const sigState = signalByIntersection.get(intersection.id);
             const phases = sigState ? sigState.approachPhases : {};
+
             for (const roadId of intersection.incomingRoadIds || []) {
                 const road = roadById.get(roadId);
                 if (!road) continue;
-                const fromNode = nodeById.get(road.fromNodeId);
-                if (!fromNode) continue;
-                const fp = latLonToPoint(fromNode.lat, fromNode.lon);
-                const dx = fp.x - pt.x;
-                const dy = fp.y - pt.y;
-                const d = Math.hypot(dx, dy);
-                if (d < 1) continue;
+                const pts = getRoadScreenPoints(road, nodeById);
+                if (pts.length < 2) continue;
+                const pEnd = pts[pts.length - 1];
+                const pPrev = pts[pts.length - 2];
+                const dx = pEnd.x - pPrev.x;
+                const dy = pEnd.y - pPrev.y;
+                const segLen = Math.hypot(dx, dy);
+                if (segLen < 1) continue;
 
-                const iconDist = 18;
-                const ix = pt.x + (dx / d) * iconDist;
-                const iy = pt.y + (dy / d) * iconDist;
-                const phase = phases[roadId] || "RED";
+                const ux = dx / segLen;
+                const uy = dy / segLen;
+                const angle = Math.atan2(dy, dx);
+                const stopOffsetPx = Math.min(segLen * 0.45, 12.0 / mPerPx);
+                const sx = pEnd.x - ux * stopOffsetPx;
+                const sy = pEnd.y - uy * stopOffsetPx;
+                const roadWidth = road.lanes * lanePx;
 
+                // Stop line & zebra crossing
+                ctx.save();
+                ctx.translate(sx, sy);
+                ctx.rotate(angle);
+
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+                ctx.lineWidth = Math.max(1.5, lanePx * 0.22);
                 ctx.beginPath();
-                ctx.arc(ix, iy, 4.2, 0, Math.PI * 2);
-                ctx.fillStyle = phaseColor(phase);
-                ctx.fill();
-                ctx.lineWidth = 1.2;
-                ctx.strokeStyle = "#111827";
+                ctx.moveTo(0, -roadWidth / 2);
+                ctx.lineTo(0, roadWidth / 2);
                 ctx.stroke();
+
+                // Zebra crossing bars just ahead of stop line
+                ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+                const stripePitch = Math.max(2.5, lanePx * 0.45);
+                for (let y = -roadWidth / 2 + 1; y < roadWidth / 2 - 1; y += stripePitch) {
+                    ctx.fillRect(3, y, zebraLen, stripePitch * 0.52);
+                }
+
+                // Thin signal head at stop line
+                const phase = phases[roadId] || "RED";
+                const lightColor = phaseColor(phase);
+                ctx.fillStyle = "#0f172a";
+                ctx.fillRect(-3, -roadWidth / 2 - 8, 6, 7);
+                ctx.shadowColor = lightColor;
+                ctx.shadowBlur = 7;
+                ctx.fillStyle = lightColor;
+                ctx.beginPath();
+                ctx.arc(0, -roadWidth / 2 - 4.5, 2.6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                if (showTimers) {
+                    ctx.font = "600 9px system-ui, sans-serif";
+                    ctx.fillStyle = lightColor;
+                    ctx.textAlign = "center";
+                    ctx.fillText(phase[0], 0, -roadWidth / 2 - 11);
+                }
+                ctx.restore();
             }
 
-            // Real intersection label
+            // Clean intersection label
             const label = intersection.name || intersection.id;
-            const lx = pt.x + 18;
-            const ly = pt.y - 10;
-            ctx.lineWidth = 4;
-            ctx.strokeStyle = "#111827";
+            ctx.save();
+            ctx.font = "600 12px Inter, system-ui, sans-serif";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            const lx = centerPt.x + 14;
+            const ly = centerPt.y - 14;
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
             ctx.strokeText(label, lx, ly);
-            ctx.fillStyle = "#f9fafb";
+            ctx.fillStyle = "#f8fafc";
             ctx.fillText(label, lx, ly);
+            ctx.restore();
         }
     }
 
-    function drawVehicles(vehicles, mPerPx) {
-        const zoomScale = Math.max(0.75, Math.min(1.6, 1.8 / Math.max(mPerPx, 0.4)));
-        for (const v of vehicles) {
-            const pt = latLonToPoint(v.lat, v.lon);
-            const style = VEHICLE_STYLES[v.type] || VEHICLE_STYLES.CAR;
-            const len = style.len * zoomScale;
-            const wid = style.wid * zoomScale;
+    function drawDetailedVehicle(v, len, wid, mPerPx) {
+        const pt = latLonToPoint(v.lat, v.lon);
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(v.heading);
 
-            ctx.save();
-            ctx.translate(pt.x, pt.y);
-            ctx.rotate(v.heading || 0);
+        // Soft drop shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.beginPath();
+        ctx.roundRect(-len / 2 + 1.2, -wid / 2 + 1.2, len, wid, 2);
+        ctx.fill();
 
-            ctx.fillStyle = style.color;
-            ctx.strokeStyle = "#0f172a";
-            ctx.lineWidth = 1;
+        if (v.type === "BUS") {
+            const color = hashColor(v.id, BUS_PALETTE);
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.roundRect(-len / 2, -wid / 2, len, wid, 2.2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(255,255,255,0.3)";
+            ctx.fillRect(-len * 0.28, -wid * 0.34, len * 0.45, wid * 0.68);
+            ctx.fillStyle = "#0f172a";
+            ctx.fillRect(len * 0.32, -wid * 0.38, len * 0.14, wid * 0.76);
+        } else if (v.type === "CAR") {
+            const color = hashColor(v.id, CAR_PALETTE);
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.roundRect(-len / 2, -wid / 2, len, wid, 2.5);
+            ctx.fill();
+            ctx.fillStyle = "#0f172a";
+            ctx.fillRect(-len * 0.18, -wid * 0.34, len * 0.42, wid * 0.68);
+            ctx.fillStyle = color;
+            ctx.fillRect(-len * 0.08, -wid * 0.28, len * 0.22, wid * 0.56);
+        } else if (v.type === "CNG") {
+            ctx.fillStyle = "#16a34a";
+            ctx.beginPath();
+            ctx.roundRect(-len / 2, -wid / 2, len, wid, 3.2);
+            ctx.fill();
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(-len * 0.35, -wid * 0.36, len * 0.5, wid * 0.72);
+        } else if (v.type === "RICKSHAW") {
+            const canopy = hashColor(v.id, RICKSHAW_PALETTE);
+            ctx.fillStyle = canopy;
+            ctx.beginPath();
+            ctx.roundRect(-len / 2, -wid / 2, len * 0.65, wid, 2);
+            ctx.fill();
+            ctx.fillStyle = "#cbd5e1";
+            ctx.beginPath();
+            ctx.arc(len * 0.26, 0, Math.max(1.5, wid * 0.28), 0, Math.PI * 2);
+            ctx.fill();
+        } else if (v.type === "MOTORBIKE") {
+            ctx.fillStyle = "#0f172a";
             ctx.beginPath();
             ctx.roundRect(-len / 2, -wid / 2, len, wid, 1.5);
             ctx.fill();
-            ctx.stroke();
+            ctx.fillStyle = "#ec4899";
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(1.6, wid * 0.42), 0, Math.PI * 2);
+            ctx.fill();
+        } else if (v.type === "AMBULANCE") {
+            ctx.fillStyle = "#f8fafc";
+            ctx.beginPath();
+            ctx.roundRect(-len / 2, -wid / 2, len, wid, 2);
+            ctx.fill();
+            ctx.fillStyle = "#ef4444";
+            ctx.fillRect(-len * 0.14, -wid * 0.34, len * 0.28, wid * 0.18);
+            ctx.fillRect(-len * 0.05, -wid * 0.44, len * 0.10, wid * 0.38);
+            // Flashing red/blue light bar
+            const flashRed = Math.floor(Date.now() / 180) % 2 === 0;
+            ctx.fillStyle = flashRed ? "#ef4444" : "#3b82f6";
+            ctx.shadowColor = ctx.fillStyle;
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc(len * 0.18, 0, Math.max(2.2, wid * 0.35), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
 
-            if (v.type === "AMBULANCE") {
-                ctx.fillStyle = "#ef4444";
-                ctx.fillRect(-2, -wid / 2 + 0.5, 4, wid - 1);
-                if (Math.floor(Date.now() / 220) % 2 === 0) {
-                    ctx.strokeStyle = "#ef4444";
-                    ctx.lineWidth = 2;
-                    ctx.beginPath();
-                    ctx.arc(0, 0, Math.max(len, wid) * 0.85, 0, Math.PI * 2);
-                    ctx.stroke();
-                }
-            }
-            ctx.restore();
+        // Headlights
+        ctx.fillStyle = "rgba(254, 240, 138, 0.9)";
+        ctx.fillRect(len / 2 - 1, -wid * 0.36, 1.4, wid * 0.22);
+        ctx.fillRect(len / 2 - 1, wid * 0.14, 1.4, wid * 0.22);
+
+        // Brake lights when decelerating or stopped
+        if (v.braking) {
+            ctx.fillStyle = "#ef4444";
+            ctx.shadowColor = "#ef4444";
+            ctx.shadowBlur = 5;
+            ctx.fillRect(-len / 2 - 0.5, -wid * 0.38, 1.5, wid * 0.24);
+            ctx.fillRect(-len / 2 - 0.5, wid * 0.14, 1.5, wid * 0.24);
+            ctx.shadowBlur = 0;
+        }
+
+        ctx.restore();
+    }
+
+    function lerpAngle(a, b, t) {
+        let diff = b - a;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        return a + diff * t;
+    }
+
+    function drawVehicles(mPerPx) {
+        const now = performance.now();
+        for (const [id, item] of interpVehicles.entries()) {
+            const t = Math.min(1.0, (now - item.lastUpdateMs) / INTERP_DURATION_MS);
+            const lat = item.prevLat + (item.targetLat - item.prevLat) * t;
+            const lon = item.prevLon + (item.targetLon - item.prevLon) * t;
+            const heading = lerpAngle(item.prevHeading, item.targetHeading, t);
+            const lenPx = Math.max(4.5, (item.length || 4.0) / mPerPx);
+            const widPx = Math.max(2.4, (item.width || 1.8) / mPerPx);
+
+            drawDetailedVehicle({ ...item, lat, lon, heading }, lenPx, widPx, mPerPx);
         }
     }
 
     function drawLegend(mPerPx, height) {
         const boxX = 12;
-        const boxW = 228;
-        const boxH = 148;
-        const boxY = Math.max(12, height - boxH - 28);
+        const boxW = 216;
+        const boxH = 126;
+        const boxY = Math.max(12, height - boxH - 26);
 
         ctx.save();
-        ctx.fillStyle = "rgba(17, 24, 39, 0.88)";
-        ctx.strokeStyle = "#374151";
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.strokeStyle = "#334155";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect(boxX, boxY, boxW, boxH, 6);
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = "500 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.font = "500 11px Inter, system-ui, sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
 
-        // Row 1: Signal junction
-        ctx.fillStyle = "#f59e0b";
-        ctx.fillRect(boxX + 12, boxY + 14, 10, 10);
-        ctx.fillStyle = "#e5e7eb";
-        ctx.fillText("Signal junction (G/Y/R lights)", boxX + 30, boxY + 19);
-
-        // Row 2: Verified vs Assumed road
-        ctx.strokeStyle = "#1f2937";
-        ctx.lineWidth = 5;
+        ctx.fillStyle = "#22c55e";
         ctx.beginPath();
-        ctx.moveTo(boxX + 10, boxY + 40);
-        ctx.lineTo(boxX + 26, boxY + 40);
-        ctx.stroke();
-        ctx.fillStyle = "#e5e7eb";
-        ctx.fillText("Verified OSM road", boxX + 30, boxY + 40);
+        ctx.arc(boxX + 16, boxY + 18, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText("Signal heads (G/Y/R)", boxX + 28, boxY + 18);
 
-        ctx.strokeStyle = "#f59e0b";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.setLineDash([4, 4]);
         ctx.beginPath();
-        ctx.moveTo(boxX + 10, boxY + 60);
-        ctx.lineTo(boxX + 26, boxY + 60);
+        ctx.moveTo(boxX + 10, boxY + 38);
+        ctx.lineTo(boxX + 24, boxY + 38);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = "#e5e7eb";
-        ctx.fillText("Assumed road (missing tag)", boxX + 30, boxY + 60);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText("Real-scale lane guides", boxX + 28, boxY + 38);
 
-        // Row 3: Vehicle swatches
-        const swatches = [
-            ["Bus", "#3b82f6"],
-            ["Car", "#38bdf8"],
-            ["CNG", "#22c55e"],
-            ["Rick", "#f97316"],
-            ["Moto", "#ec4899"]
-        ];
-        let sx = boxX + 12;
+        const swatches = [["Bus", "#2563eb"], ["Car", "#38bdf8"], ["CNG", "#16a34a"], ["Rick", "#ea580c"], ["Moto", "#ec4899"]];
+        let sx = boxX + 10;
         for (const [label, color] of swatches) {
             ctx.fillStyle = color;
-            ctx.fillRect(sx, boxY + 78, 8, 8);
+            ctx.fillRect(sx, boxY + 56, 8, 8);
             ctx.fillStyle = "#cbd5e1";
-            ctx.fillText(label, sx + 11, boxY + 82);
-            sx += 42;
+            ctx.fillText(label, sx + 10, boxY + 60);
+            sx += 40;
         }
 
-        // Row 4: Scale bar & North arrow
-        const targetMeters = [100, 200, 250, 500].find((m) => m / mPerPx >= 50 && m / mPerPx <= 130) || 250;
-        const barPx = targetMeters / Math.max(mPerPx, 0.1);
-        const barY = boxY + 120;
-        ctx.strokeStyle = "#f9fafb";
+        const targetMeters = [25, 50, 100, 200, 250, 500].find((m) => m / mPerPx >= 45 && m / mPerPx <= 125) || 100;
+        const barPx = targetMeters / mPerPx;
+        const barY = boxY + 96;
+        ctx.strokeStyle = "#f8fafc";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(boxX + 12, barY - 4);
@@ -310,68 +445,138 @@
         ctx.moveTo(boxX + 12 + barPx, barY - 4);
         ctx.lineTo(boxX + 12 + barPx, barY + 4);
         ctx.stroke();
-        ctx.fillStyle = "#f9fafb";
+        ctx.fillStyle = "#f8fafc";
         ctx.fillText(`${targetMeters} m`, boxX + 18 + barPx, barY);
 
         const naX = boxX + boxW - 20;
         ctx.beginPath();
-        ctx.moveTo(naX, boxY + 132);
-        ctx.lineTo(naX, boxY + 108);
-        ctx.lineTo(naX - 4, boxY + 114);
         ctx.moveTo(naX, boxY + 108);
-        ctx.lineTo(naX + 4, boxY + 114);
+        ctx.lineTo(naX, boxY + 84);
+        ctx.lineTo(naX - 4, boxY + 90);
+        ctx.moveTo(naX, boxY + 84);
+        ctx.lineTo(naX + 4, boxY + 90);
         ctx.stroke();
         ctx.textAlign = "center";
-        ctx.fillText("N", naX, boxY + 100);
+        ctx.fillText("N", naX, boxY + 76);
 
         ctx.restore();
     }
 
-    function render() {
+    function renderLoop() {
         const dpr = window.devicePixelRatio || 1;
         const width = canvas.clientWidth;
         const height = canvas.clientHeight;
-        canvas.width = Math.floor(width * dpr);
-        canvas.height = Math.floor(height * dpr);
+        if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+            canvas.width = Math.floor(width * dpr);
+            canvas.height = Math.floor(height * dpr);
+        }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
-        if (!networkData) {
-            return;
-        }
-        const nodes = networkData.nodes || [];
-        const roads = networkData.roads || [];
-        const intersections = networkData.intersections || [];
-        const nodeById = new Map(nodes.map((n) => [n.id, n]));
-        const roadById = new Map(roads.map((r) => [r.id, r]));
-        const mPerPx = metersPerPixel();
+        if (networkData) {
+            const nodes = networkData.nodes || [];
+            const roads = networkData.roads || [];
+            const intersections = networkData.intersections || [];
+            const nodeById = new Map(nodes.map((n) => [n.id, n]));
+            const roadById = new Map(roads.map((r) => [r.id, r]));
+            const mPerPx = metersPerPixel();
 
-        drawRoads(roads, nodeById, mPerPx);
-        drawIntersections(intersections, nodeById, roadById);
-        if (simState && simState.vehicles) {
-            drawVehicles(simState.vehicles, mPerPx);
+            drawRoads(roads, nodeById, mPerPx);
+            drawIntersections(intersections, nodeById, roadById, mPerPx);
+            drawVehicles(mPerPx);
+            drawLegend(mPerPx, height);
         }
-        drawLegend(mPerPx, height);
+        requestAnimationFrame(renderLoop);
     }
 
-    map.on("move zoom resize viewreset", render);
-    window.addEventListener("resize", () => {
-        map.invalidateSize();
-        render();
+    requestAnimationFrame(renderLoop);
+    window.addEventListener("resize", () => map.invalidateSize());
+
+    // Base map switcher
+    document.querySelectorAll(".base-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const key = btn.getAttribute("data-base");
+            if (!BASE_LAYERS[key] || key === activeBaseKey) return;
+            map.removeLayer(BASE_LAYERS[activeBaseKey]);
+            BASE_LAYERS[key].addTo(map);
+            activeBaseKey = key;
+            document.querySelectorAll(".base-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+        });
     });
 
-    function updateTelemetry(state) {
+    // Camera buttons
+    document.querySelectorAll(".cam-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const view = btn.getAttribute("data-view");
+            document.querySelectorAll(".cam-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            if (view === "corridor" && networkData) {
+                const nodeById = new Map((networkData.nodes || []).map((n) => [n.id, n]));
+                const coords = (networkData.intersections || [])
+                    .map((i) => nodeById.get(i.nodeId))
+                    .filter(Boolean)
+                    .map((n) => [n.lat, n.lon]);
+                if (coords.length > 0) map.flyToBounds(L.latLngBounds(coords), { padding: [55, 55] });
+            } else if (CAMERA_TARGETS[view]) {
+                map.flyTo(CAMERA_TARGETS[view], 18);
+            }
+        });
+    });
+
+    document.getElementById("chk-lanes")?.addEventListener("change", (e) => { showLaneOverlay = e.target.checked; });
+    document.getElementById("chk-congestion")?.addEventListener("change", (e) => { showCongestion = e.target.checked; });
+    document.getElementById("chk-timers")?.addEventListener("change", (e) => { showTimers = e.target.checked; });
+
+    function applyState(state) {
+        simState = state;
+        const now = performance.now();
+        const seen = new Set();
+        for (const v of state.vehicles || []) {
+            seen.add(v.id);
+            const existing = interpVehicles.get(v.id);
+            if (existing) {
+                const t = Math.min(1.0, (now - existing.lastUpdateMs) / INTERP_DURATION_MS);
+                existing.prevLat = existing.prevLat + (existing.targetLat - existing.prevLat) * t;
+                existing.prevLon = existing.prevLon + (existing.targetLon - existing.prevLon) * t;
+                existing.prevHeading = lerpAngle(existing.prevHeading, existing.targetHeading, t);
+                existing.targetLat = v.lat;
+                existing.targetLon = v.lon;
+                existing.targetHeading = v.heading;
+                existing.length = v.length;
+                existing.width = v.width;
+                existing.braking = v.braking;
+                existing.state = v.state;
+                existing.roadId = v.roadId;
+                existing.lastUpdateMs = now;
+            } else {
+                interpVehicles.set(v.id, {
+                    ...v,
+                    prevLat: v.lat,
+                    prevLon: v.lon,
+                    prevHeading: v.heading,
+                    targetLat: v.lat,
+                    targetLon: v.lon,
+                    targetHeading: v.heading,
+                    lastUpdateMs: now
+                });
+            }
+        }
+        for (const id of interpVehicles.keys()) {
+            if (!seen.has(id)) interpVehicles.delete(id);
+        }
+
         const telemetryEl = document.getElementById("telemetry");
-        if (telemetryEl && state) {
+        if (telemetryEl) {
             const count = (state.vehicles || []).length;
             telemetryEl.textContent = `t=${state.simTimeSeconds.toFixed(1)}s | Vehicles: ${count} | ${state.strategyName}`;
         }
-        if (typeof window.onSimStateUpdate === "function" && state) {
+        if (typeof window.onSimStateUpdate === "function") {
             window.onSimStateUpdate(state);
         }
     }
 
-    // Wire up control bar
+    // Wire up playback controls
     document.getElementById("btn-play")?.addEventListener("click", () => fetch("/api/sim/start", { method: "POST" }));
     document.getElementById("btn-pause")?.addEventListener("click", () => fetch("/api/sim/pause", { method: "POST" }));
     document.getElementById("btn-reset")?.addEventListener("click", () => fetch("/api/sim/reset", { method: "POST" }));
@@ -387,35 +592,27 @@
         fetch(`/api/sim/strategy?type=${e.target.value}`, { method: "POST" });
     });
 
-    // Load network & fit Leaflet view to the 4 intersections
     fetch("/api/network")
         .then((res) => res.json())
         .then((data) => {
             networkData = data;
-            const nodeById = new Map((data.nodes || []).map((n) => [n.id, n]));
-            const coords = (data.intersections || [])
-                .map((i) => nodeById.get(i.nodeId))
-                .filter(Boolean)
-                .map((n) => [n.lat, n.lon]);
-            if (coords.length > 0) {
-                map.fitBounds(L.latLngBounds(coords), { padding: [55, 55] });
+            if (!CAMERA_TARGETS[initialView]) {
+                const nodeById = new Map((data.nodes || []).map((n) => [n.id, n]));
+                const coords = (data.intersections || [])
+                    .map((i) => nodeById.get(i.nodeId))
+                    .filter(Boolean)
+                    .map((n) => [n.lat, n.lon]);
+                if (coords.length > 0) {
+                    map.fitBounds(L.latLngBounds(coords), { padding: [55, 55] });
+                }
             }
-            render();
         });
 
     fetch("/api/sim/state")
         .then((res) => res.json())
-        .then((state) => {
-            simState = state;
-            updateTelemetry(state);
-            render();
-        });
+        .then(applyState);
 
     const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/simulation`);
-    ws.onmessage = (event) => {
-        simState = JSON.parse(event.data);
-        updateTelemetry(simState);
-        render();
-    };
+    ws.onmessage = (event) => applyState(JSON.parse(event.data));
 })();

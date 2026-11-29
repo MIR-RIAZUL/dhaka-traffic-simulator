@@ -1,5 +1,6 @@
 package edu.uiu.aoop.traffic.config;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.uiu.aoop.traffic.config.CoordinateConverter.PointMeters;
 import edu.uiu.aoop.traffic.model.ControlType;
@@ -7,19 +8,22 @@ import edu.uiu.aoop.traffic.model.DataConfidence;
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.model.RoadNetworkBuilder;
+import edu.uiu.aoop.traffic.model.RoadPoint;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 
-/** Loads the road network corridor JSON via Jackson, projects lat/lon coordinates to local meters, and exposes RoadNetwork and CoordinateConverter as Spring beans. */
+/** Loads the road network corridor JSON and OSM polyline geometry via Jackson, and exposes RoadNetwork and CoordinateConverter as Spring beans. */
 @Configuration
 public class NetworkLoader {
 
     private static final String CORRIDOR_RESOURCE = "network/corridor.json";
+    private static final String GEOMETRY_RESOURCE = "network/geometry.json";
 
     private CoordinateConverter lastConverter = new CoordinateConverter(23.748325, 90.39292);
 
@@ -47,8 +51,10 @@ public class NetworkLoader {
         if (config.nodes() != null && !config.nodes().isEmpty()) {
             addProjectedNodes(config.nodes(), builder);
         }
+        Map<String, List<List<Double>>> rawGeometry = loadGeometryIfPresent(objectMapper);
         if (config.roads() != null) {
             for (RoadConfig road : config.roads()) {
+                List<RoadPoint> shapePoints = projectShapePoints(rawGeometry.get(road.id()));
                 builder.addRoad(
                         road.id(),
                         road.name(),
@@ -57,7 +63,8 @@ public class NetworkLoader {
                         road.lanes(),
                         road.speedLimitKmh(),
                         road.oneWay(),
-                        Boolean.TRUE.equals(road.assumed()));
+                        Boolean.TRUE.equals(road.assumed()),
+                        shapePoints);
             }
         }
         if (config.intersections() != null) {
@@ -120,6 +127,35 @@ public class NetworkLoader {
             PointMeters point = this.lastConverter.project(node.lat(), node.lon());
             builder.addNode(new Node(node.id(), node.name(), point.x(), point.y(), node.lat(), node.lon()));
         }
+    }
+
+    private Map<String, List<List<Double>>> loadGeometryIfPresent(ObjectMapper objectMapper) {
+        ClassPathResource resource = new ClassPathResource(GEOMETRY_RESOURCE);
+        if (!resource.exists()) {
+            return Map.of();
+        }
+        try (InputStream is = resource.getInputStream()) {
+            return objectMapper.readValue(is, new TypeReference<>() {
+            });
+        } catch (IOException ignored) {
+            return Map.of();
+        }
+    }
+
+    private List<RoadPoint> projectShapePoints(List<List<Double>> coords) {
+        if (coords == null || coords.size() < 2) {
+            return List.of();
+        }
+        List<RoadPoint> points = new ArrayList<>(coords.size());
+        for (List<Double> pair : coords) {
+            if (pair.size() >= 2) {
+                double lat = pair.get(0);
+                double lon = pair.get(1);
+                PointMeters meters = this.lastConverter.project(lat, lon);
+                points.add(new RoadPoint(meters.x(), meters.y(), lat, lon));
+            }
+        }
+        return points;
     }
 
     private record CorridorConfig(

@@ -31,6 +31,9 @@ public record SimulationSnapshot(
             double lon,
             double heading,
             double speedKmh,
+            double length,
+            double width,
+            boolean braking,
             String roadId,
             int lane) {
     }

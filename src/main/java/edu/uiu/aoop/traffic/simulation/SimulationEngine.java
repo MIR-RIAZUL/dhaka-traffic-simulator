@@ -264,6 +264,9 @@ public class SimulationEngine {
                 geo.lon(),
                 ambulance.getHeading(),
                 ambulance.getSpeed() * 3.6,
+                ambulance.getLength(),
+                ambulance.getWidth(),
+                false,
                 ambulance.getCurrentRoadId(),
                 ambulance.getLane());
     }
@@ -514,6 +517,9 @@ public class SimulationEngine {
                     geo.lon(),
                     v.getHeading(),
                     v.getSpeed() * 3.6,
+                    v.getLength(),
+                    v.getWidth(),
+                    v.getAcceleration() < -0.5 || v.getState() == WaitingState.INSTANCE,
                     v.getCurrentRoadId(),
                     v.getLane()));
         }

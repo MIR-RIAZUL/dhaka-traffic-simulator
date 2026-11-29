@@ -52,9 +52,10 @@ Full geometry, traffic composition, vehicle characteristics, and cited sources a
 ## User Guide
 
 1. Start the app with `run.bat` and open `http://localhost:8080`.
-2. Use the top bar to **Play / Pause / Reset**, switch speed (**1x / 2x / 5x**), toggle **Fixed / Adaptive** signal timing, or click **+ Ambulance** to dispatch an emergency vehicle with lane yielding and signal preemption.
-3. Toggle Dhaka scenarios (**Rush Hour, Rain, Hartal, VIP Closure, Broken Bus, Waterlogging**) in the right-hand dashboard and watch live speed, jam level, and per-intersection queue charts update in real time.
-4. Enter a name under **Save / Load Setup** to persist your current configuration (including random seed) to H2, or click **Compare Fixed vs Adaptive** to run a fast 120-second headless what-if comparison.
+2. Switch base maps (**Satellite**, **Light map**, **Street map**), toggle **Show lane overlay**, **Show congestion**, or **Signal timers**, and jump between intersections with **Corridor / Farmgate / Karwan Bazar / Bangla Motor / Shahbag** camera buttons (or `?view=bangla-motor&zoom=18&base=satellite`).
+3. Use the top bar to **Play / Pause / Reset**, switch speed (**1x / 2x / 5x**), toggle **Fixed / Adaptive** signal timing, or click **+ Ambulance** to dispatch an emergency vehicle with lane yielding and signal preemption.
+4. Toggle Dhaka scenarios (**Rush Hour, Rain, Hartal, VIP Closure, Broken Bus, Waterlogging**) in the right-hand dashboard and watch live speed, jam level, and per-intersection queue charts update in real time.
+5. Enter a name under **Save & Load Setup** to persist your current configuration (including random seed) to H2, or click **Compare Fixed vs Adaptive** to run a fast 120-second headless what-if comparison.
 
 ## Package Structure (`edu.uiu.aoop.traffic`)
 

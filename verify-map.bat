@@ -2,6 +2,15 @@
 setlocal
 cd /d "%~dp0"
 
+set "OUT_FILE=%~1"
+if "%OUT_FILE%"=="" set "OUT_FILE=docs\screenshots\map.png"
+set "VIEW=%~2"
+if "%VIEW%"=="" set "VIEW=corridor"
+set "ZOOM=%~3"
+if "%ZOOM%"=="" set "ZOOM=18"
+set "BASE=%~4"
+if "%BASE%"=="" set "BASE=satellite"
+
 for /f %%S in ('curl.exe -s -o nul -w "%%{http_code}" http://localhost:8080/api/health') do set "HEALTH_STATUS=%%S"
 if not "%HEALTH_STATUS%"=="200" (
     echo ERROR: http://localhost:8080/api/health returned HTTP %HEALTH_STATUS% ^(expected 200^).
@@ -31,16 +40,16 @@ if not defined BROWSER (
 echo Using browser: "%BROWSER%"
 
 if not exist "docs\screenshots" mkdir "docs\screenshots"
-"%BROWSER%" --headless=new --disable-gpu --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\docs\screenshots\map.png" http://localhost:8080
+"%BROWSER%" --headless=new --disable-gpu --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\%OUT_FILE%" "http://localhost:8080/?view=%VIEW%&zoom=%ZOOM%&base=%BASE%"
 if errorlevel 1 (
     echo ERROR: Browser screenshot command failed.
     exit /b 1
 )
 
-if not exist "docs\screenshots\map.png" (
-    echo ERROR: Screenshot was not created at docs\screenshots\map.png.
+if not exist "%OUT_FILE%" (
+    echo ERROR: Screenshot was not created at %OUT_FILE%.
     exit /b 1
 )
 
-echo OK: Saved screenshot to docs\screenshots\map.png
+echo OK: Saved screenshot to %OUT_FILE%
 exit /b 0
