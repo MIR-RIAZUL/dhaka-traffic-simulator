@@ -4,12 +4,10 @@ cd /d "%~dp0"
 
 set "OUT_FILE=%~1"
 if "%OUT_FILE%"=="" set "OUT_FILE=docs\screenshots\map.png"
-set "VIEW=%~2"
-if "%VIEW%"=="" set "VIEW=corridor"
-set "ZOOM=%~3"
-if "%ZOOM%"=="" set "ZOOM=18"
-set "BASE=%~4"
-if "%BASE%"=="" set "BASE=satellite"
+set "SCENE=%~2"
+if "%SCENE%"=="" set "SCENE=farmgate"
+set "BASE=%~3"
+if "%BASE%"=="" set "BASE=vector"
 
 for /f %%S in ('curl.exe -s -o nul -w "%%{http_code}" http://localhost:8080/api/health') do set "HEALTH_STATUS=%%S"
 if not "%HEALTH_STATUS%"=="200" (
@@ -40,7 +38,7 @@ if not defined BROWSER (
 echo Using browser: "%BROWSER%"
 
 if not exist "docs\screenshots" mkdir "docs\screenshots"
-"%BROWSER%" --headless=new --disable-gpu --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\%OUT_FILE%" "http://localhost:8080/?view=%VIEW%&zoom=%ZOOM%&base=%BASE%"
+"%BROWSER%" --headless=new --disable-gpu --user-data-dir="%TEMP%\dhaka-sim-browser" --virtual-time-budget=5000 --window-size=1400,900 --screenshot="%cd%\%OUT_FILE%" "http://localhost:8080/?scene=%SCENE%&base=%BASE%"
 if errorlevel 1 (
     echo ERROR: Browser screenshot command failed.
     exit /b 1

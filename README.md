@@ -5,8 +5,9 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 ## Key Features
 
 - **Real Dhaka Corridor Geometry:** Ground-level OpenStreetMap polylines (`2,354.7 m` total main corridor) across 4 signalized/hybrid intersections (`Farmgate`, `Karwan Bazar (SAARC Fountain)`, `Bangla Motor`, `Shahbag`).
-- **Base Maps & Real-Scale Overlay:** Switch between **Satellite** (Esri World Imagery), **Light map** (CARTO), and **Street map** (OpenStreetMap) with real-scale (`3.0 m` lane width) semi-transparent lane guides, zebra crossings, congestion queue tints, and glowing stop-line signal heads.
-- **Heterogeneous Dhaka Vehicles:** `Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, and `Ambulance` with realistic dimensions, top-down canvas sprites, shadows, headlights, brake lights, and smooth client interpolation.
+- **8 Focused Scene Views & Corridor Overview:** Switch between 4 junction scenes (`Farmgate`, `Karwan Bazar`, `Bangla Motor`, `Shahbag`) and 4 key stretch/approach scenes (`Farmgate–Karwan`, `Karwan–Bangla`, `Bangla–Shahbag`, `Panthapath`) defined in `src/main/resources/network/scenes.json`, complete with a schematic corridor overview strip, scene-locked bounds, and per-scene mini metrics while full-corridor simulation continues uninterrupted.
+- **Offline Vector Base Map & Realistic Roads:** Default offline GeoJSON base map (`src/main/resources/network/scenes/*.geojson`, © OpenStreetMap contributors (ODbL)) rendering muted buildings, parks, water, footways, non-simulated roads, and raised metro/flyover structures, alongside `Light map`, `Street map`, and an optional `Reference satellite` toggle. Simulated roads feature textured asphalt, curbs, sidewalks, lane dividers, medians, zebra crossings, stop lines, 3-light signal heads on poles, and curb-strip congestion indicators.
+- **Heterogeneous Dhaka Vehicles (2x Canvas):** `Rickshaw`, `CNG`, `Bus` (Dhaka liveries), `Car` (muted real paint colors, mirrors, windows), `Motorbike` (rider + helmet), and `Ambulance` (red cross + flashing lightbar) with soft shadows, headlights, glowing brake lights, and smooth client interpolation.
 - **Chaos Slider & Driver Strategies:** `ChaosProfile` (`0–100`) layered over `Aggressive`, `Cautious`, and `RuleFollowing` driver strategies.
 - **Signals, Ambulance Priority & Scenarios:** `Fixed` vs. `Adaptive` signals with hybrid DMP police overrides, emergency ambulance lane yielding & signal preemption, plus 7 live-toggleable scenarios (`Normal`, `Rush Hour`, `Rain`, `Hartal`, `VIP Closure`, `Broken Bus`, `Waterlogging`).
 - **Live Dashboard, Calibration & What-If Comparison:** Real-time Chart.js speed/jam/queue charts, research calibration indicator, H2 Save/Load (`ScenarioConfig`), 120s headless Fixed vs. Adaptive comparison, vehicle click-to-follow camera, and 3-minute scripted **Demo Mode**.
@@ -35,7 +36,11 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
 4. Capture headless verification screenshots (while running):
    ```cmd
-   verify-map.bat docs\screenshots\map.png corridor 15 satellite
+   verify-map.bat docs\screenshots\farmgate.png farmgate vector
+   ```
+5. Re-fetch offline OpenStreetMap vector GeoJSON for all 8 scenes (optional; pre-bundled in `src/main/resources/network/scenes/`):
+   ```cmd
+   python tools/fetch_scenes_geojson.py
    ```
 
 ## Project Structure (`edu.uiu.aoop.traffic`)
