@@ -280,15 +280,25 @@
 
             <details id="details-24h" open>
                 <summary>24-Hour Run (Headless)</summary>
+                <div id="calibration-status-card" style="background: rgba(15, 23, 42, 0.75); border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; font-size: 0.72rem;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="color:#e2e8f0;">Calibration status</strong>
+                        <span id="cal-in-range-badge" class="badge-ok">-- of 24 in range</span>
+                    </div>
+                    <div style="color:#94a3b8; font-size:0.66rem; margin-top:2px;">Note: signal timings and vehicle mix remain assumptions.</div>
+                </div>
                 <div class="row" style="justify-content: space-between; margin-bottom: 5px;">
                     <button id="btn-run-24h" type="button">Run 24-Hour Sweep</button>
                     <span id="sweep-summary" style="font-size: 0.7rem; color: #94a3b8;">Click to simulate 00:00–23:00</span>
                 </div>
-                <div class="chart-box" style="height: 118px;"><canvas id="chart-24h"></canvas></div>
+                <div class="chart-box" style="height: 130px;"><canvas id="chart-24h"></canvas></div>
             </details>
 
             <details id="details-real-check" open>
                 <summary>Real-World Check (H2 Reference)</summary>
+                <div style="font-size: 0.67rem; color: #94a3b8; margin-bottom: 5px; line-height: 1.35;">
+                    Enter average corridor speed for an hour, for example from Google Maps typical traffic: speed = 2.35 km divided by travel time in hours.
+                </div>
                 <div class="ref-grid">
                     <select id="ref-daytype" aria-label="Reference Day Type">
                         <option value="WEEKDAY">Weekday</option>

@@ -30,3 +30,36 @@ Because no usable free live traffic API exists for Dhaka, calibration combines p
   - In the **Real-World Check** panel, users enter observed corridor speeds (e.g., from Google Maps typical traffic) by day type and hour, stored in H2 (`real_world_observations`).
   - Each entry is compared against a deterministic headless simulation (`seed = 42`) for that same day type and hour, showing `%` difference and a `GREEN` (`≤10%`), `YELLOW` (`≤25%`), or `RED` (`>25%`) indicator.
   - Clicking **Auto-match** runs headless simulations via `SimulationComparator` (`seed = 42`) to find the spawn and speed multipliers that best match the entered real-world speeds and applies them as the `REAL_MATCHED` profile.
+
+## 24-Hour Weekday Peak & Off-Peak Tuning (`seed = 42`, `FIXED`)
+
+Initially, `SimulationComparator.runHeadlessForHour` ran `60.0 s` and took a single-tick snapshot at `t = 60 s`, which produced weekday peak speeds of `13.2–16.7 km/h` (above the published `7–10 km/h` range) and single-tick red-light dips at `02:00`/`03:00` (`15.6 km/h`).
+
+1. **Sweep window update (`SimulationComparator.java` & `RealWorldReferenceService.java`):**
+   - **Before:** `60.0 s` run (`45.0 s` in `RealWorldReferenceService`), single final-tick `MetricsSnapshot`.
+   - **After:** `120.0 s` run, averaging `avgSpeedKmh` and `jamLevel` every `15` ticks (`0.5 s`) after a `45.0 s` warmup.
+
+2. **Weekday multiplier tuning (`src/main/resources/profiles/time-of-day.json`):**
+
+| Hour | `spawnMultiplier` (Before → After) | `speedMultiplier` (Before → After) | Sim Speed Before (km/h) | Sim Speed After (km/h) | Published / Assumed Band (km/h) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `06:00` | `0.25 → 0.18` | `0.98 → 1.04` | `20.1` | `25.2` | `20–35` (Published off-peak) |
+| `07:00` | `0.55 → 0.55` | `0.92 → 0.72` | `23.2` | `16.3` | `12–22` (ASSUMPTION) |
+| `08:00` | `0.92 → 1.00` | `0.72 → 0.40` | `16.7` | `8.6` | `7–10` (Published peak) |
+| `09:00` | `1.00 → 1.15` | `0.68 → 0.38` | `14.4` | `7.7` | `7–10` (Published peak) |
+| `10:00` | `0.95 → 1.05` | `0.70 → 0.42` | `13.2` | `8.6` | `7–10` (Published peak) |
+| `11:00` | `0.70 → 0.75` | `0.78 → 0.58` | `14.4` | `11.2` | `10–18` (ASSUMPTION) |
+| `12:00` | `0.62 → 0.65` | `0.82 → 0.68` | `15.5` | `17.6` | `14–24` (ASSUMPTION) |
+| `13:00` | `0.58 → 0.60` | `0.84 → 0.72` | `18.4` | `14.8` | `14–24` (ASSUMPTION) |
+| `14:00` | `0.55 → 0.58` | `0.84 → 0.74` | `21.4` | `15.5` | `14–24` (ASSUMPTION) |
+| `15:00` | `0.65 → 0.68` | `0.80 → 0.65` | `18.1` | `15.1` | `14–24` (ASSUMPTION) |
+| `16:00` | `0.85 → 0.90` | `0.74 → 0.50` | `14.9` | `11.5` | `10–18` (ASSUMPTION) |
+| `17:00` | `1.00 → 1.10` | `0.68 → 0.40` | `14.4` | `7.9` | `7–10` (Published peak) |
+| `18:00` | `1.05 → 1.20` | `0.64 → 0.36` | `14.6` | `8.6` | `7–10` (Published peak) |
+| `19:00` | `1.02 → 1.15` | `0.66 → 0.38` | `13.8` | `7.4` | `7–10` (Published peak) |
+| `20:00` | `0.90 → 1.05` | `0.70 → 0.38` | `14.3` | `9.0` | `7–10` (Published peak) |
+| `21:00` | `0.65 → 0.65` | `0.80 → 0.68` | `18.1` | `17.3` | `12–22` (ASSUMPTION) |
+| `22:00` | `0.35 → 0.30` | `0.92 → 0.94` | `26.0` | `21.7` | `20–35` (Published off-peak) |
+| `23:00` | `0.18 → 0.16` | `0.98 → 1.00` | `21.2` | `27.9` | `20–35` (Published off-peak) |
+
+Result: **24 of 24 hours in range** (`24h` weekday average: `16.8 km/h`; morning peak `7.7–8.6 km/h`, evening peak `7.4–9.0 km/h`, off-peak `21.7–27.9 km/h`).

@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
     if (typeof Chart === "undefined") {
         return;
     }
@@ -61,16 +61,90 @@
         options: baseChartOptions
     });
 
+    // Published central Dhaka reference bands (min, max km/h) per hour 00..23
+    // Peak (7-10 km/h: IST/SCIRP) & Off-peak (20-35 km/h: BUET/DTCA); intermediate hours are ASSUMPTION interpolations.
+    function getPublishedBand(dayType) {
+        if (dayType === "FRIDAY") {
+            return Array.from({ length: 24 }, (_, h) => {
+                if (h >= 12 && h <= 14) return [10, 18]; // Jummah window (ASSUMPTION)
+                if (h >= 17 && h <= 20) return [14, 24]; // Evening leisure (ASSUMPTION)
+                return [18, 35]; // Lighter Friday off-peak (BUET/DTCA)
+            });
+        }
+        if (dayType === "WEEKEND") {
+            return Array.from({ length: 24 }, (_, h) => {
+                if (h >= 10 && h <= 20) return [12, 24]; // Market/commercial (ASSUMPTION)
+                return [18, 35]; // Off-peak (BUET/DTCA)
+            });
+        }
+        // WEEKDAY
+        return Array.from({ length: 24 }, (_, h) => {
+            if ((h >= 8 && h <= 10) || (h >= 17 && h <= 20)) return [7, 10]; // Published Peak (IST/SCIRP)
+            if (h === 7 || h === 21) return [12, 22]; // Ramp/easing (ASSUMPTION)
+            if (h === 11 || h === 16) return [10, 18]; // Shoulder (ASSUMPTION)
+            if (h >= 12 && h <= 15) return [14, 24]; // Midday lull (ASSUMPTION)
+            return [20, 35]; // Published Off-peak (BUET/DTCA)
+        });
+    }
+
     const sweep24hChart = new Chart(document.getElementById("chart-24h"), {
         type: "line",
         data: {
             labels: [],
             datasets: [
-                { label: "Avg Speed (km/h)", data: [], borderColor: "#38bdf8", tension: 0.25, pointRadius: 2 },
-                { label: "Jam Level (0-100)", data: [], borderColor: "#f59e0b", tension: 0.25, pointRadius: 2 }
+                {
+                    label: "_PublishedMax",
+                    data: [],
+                    borderColor: "rgba(16, 185, 129, 0.35)",
+                    borderWidth: 1,
+                    borderDash: [3, 3],
+                    backgroundColor: "rgba(16, 185, 129, 0.18)",
+                    fill: "+1",
+                    tension: 0.2,
+                    pointRadius: 0
+                },
+                {
+                    label: "Published range (IST/SCIRP/BUET)",
+                    data: [],
+                    borderColor: "rgba(16, 185, 129, 0.45)",
+                    borderWidth: 1,
+                    borderDash: [3, 3],
+                    fill: false,
+                    tension: 0.2,
+                    pointRadius: 0
+                },
+                {
+                    label: "Simulated (km/h)",
+                    data: [],
+                    borderColor: "#38bdf8",
+                    borderWidth: 2,
+                    tension: 0.25,
+                    pointRadius: 2
+                },
+                {
+                    label: "Real points (km/h)",
+                    data: [],
+                    borderColor: "#ffffff",
+                    backgroundColor: "#f59e0b",
+                    showLine: false,
+                    pointRadius: 4,
+                    pointHoverRadius: 5
+                }
             ]
         },
-        options: baseChartOptions
+        options: {
+            ...baseChartOptions,
+            plugins: {
+                legend: {
+                    labels: {
+                        color: "#d1d5db",
+                        boxWidth: 10,
+                        font: { size: 9 },
+                        filter: (item) => !item.text.startsWith("_")
+                    }
+                }
+            }
+        }
     });
 
     const realVsSimChart = new Chart(document.getElementById("chart-real-vs-sim"), {
@@ -78,11 +152,44 @@
         data: {
             labels: [],
             datasets: [
-                { label: "Real (km/h)", data: [], borderColor: "#10b981", backgroundColor: "#10b981", tension: 0.2, pointRadius: 3 },
-                { label: "Simulated (km/h)", data: [], borderColor: "#60a5fa", backgroundColor: "#60a5fa", tension: 0.2, pointRadius: 3 }
+                {
+                    label: "_PublishedMax",
+                    data: [],
+                    borderColor: "rgba(16, 185, 129, 0.35)",
+                    borderWidth: 1,
+                    borderDash: [3, 3],
+                    backgroundColor: "rgba(16, 185, 129, 0.16)",
+                    fill: "+1",
+                    tension: 0.2,
+                    pointRadius: 0
+                },
+                {
+                    label: "Published range (IST/SCIRP/BUET)",
+                    data: [],
+                    borderColor: "rgba(16, 185, 129, 0.45)",
+                    borderWidth: 1,
+                    borderDash: [3, 3],
+                    fill: false,
+                    tension: 0.2,
+                    pointRadius: 0
+                },
+                { label: "Simulated (km/h)", data: [], borderColor: "#60a5fa", backgroundColor: "#60a5fa", tension: 0.2, pointRadius: 2 },
+                { label: "Real (km/h)", data: [], borderColor: "#ffffff", backgroundColor: "#10b981", showLine: false, pointRadius: 4 }
             ]
         },
-        options: baseChartOptions
+        options: {
+            ...baseChartOptions,
+            plugins: {
+                legend: {
+                    labels: {
+                        color: "#d1d5db",
+                        boxWidth: 10,
+                        font: { size: 9 },
+                        filter: (item) => !item.text.startsWith("_")
+                    }
+                }
+            }
+        }
     });
 
     function pushPoint(chart, label, value) {
@@ -347,6 +454,60 @@
         fetch(`/api/sim/clock?dayType=${dayType}&hour=${hour}&minute=${minute}`, { method: "POST" });
     });
 
+    let lastSweepResult = null;
+    let lastRefRows = [];
+
+    function syncChartsWithBandAndRefs() {
+        const dayType = lastSweepResult?.dayType || document.getElementById("daytype-select")?.value || "WEEKDAY";
+        const band = getPublishedBand(dayType);
+        const labels = lastSweepResult
+            ? lastSweepResult.hours.map((h) => h.clock)
+            : Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
+        const simData = lastSweepResult
+            ? lastSweepResult.hours.map((h) => h.avgSpeedKmh)
+            : Array(24).fill(null);
+        const realDots = Array(24).fill(null);
+        lastRefRows
+            .filter((r) => r.dayType === dayType)
+            .forEach((r) => {
+                if (r.hourOfDay >= 0 && r.hourOfDay < 24) {
+                    realDots[r.hourOfDay] = r.observedSpeedKmh;
+                }
+            });
+
+        const bandMax = band.map((b) => b[1]);
+        const bandMin = band.map((b) => b[0]);
+
+        sweep24hChart.data.labels = labels;
+        sweep24hChart.data.datasets[0].data = bandMax;
+        sweep24hChart.data.datasets[1].data = bandMin;
+        sweep24hChart.data.datasets[2].data = simData;
+        sweep24hChart.data.datasets[3].data = realDots;
+        sweep24hChart.update();
+
+        realVsSimChart.data.labels = labels;
+        realVsSimChart.data.datasets[0].data = bandMax;
+        realVsSimChart.data.datasets[1].data = bandMin;
+        realVsSimChart.data.datasets[2].data = simData;
+        realVsSimChart.data.datasets[3].data = realDots;
+        realVsSimChart.update();
+
+        if (lastSweepResult) {
+            let inRangeCount = 0;
+            lastSweepResult.hours.forEach((h, idx) => {
+                const [minS, maxS] = band[idx];
+                if (h.avgSpeedKmh >= minS && h.avgSpeedKmh <= maxS) {
+                    inRangeCount++;
+                }
+            });
+            const badgeEl = document.getElementById("cal-in-range-badge");
+            if (badgeEl) {
+                badgeEl.textContent = `${inRangeCount} of 24 in range`;
+                badgeEl.className = inRangeCount >= 18 ? "badge-ok" : (inRangeCount >= 12 ? "badge-mid" : "badge-warn");
+            }
+        }
+    }
+
     // 24-Hour Headless Sweep
     function run24HourSweep() {
         const sumEl = document.getElementById("sweep-summary");
@@ -356,11 +517,9 @@
         fetch(`/api/sim/run24h?dayType=${dayType}&strategy=${strategy}&seed=42`, { method: "POST" })
             .then((res) => res.json())
             .then((result) => {
+                lastSweepResult = result;
                 if (sumEl) sumEl.textContent = `${result.dayType} 24h avg: ${result.overallAvgSpeedKmh.toFixed(1)} km/h`;
-                sweep24hChart.data.labels = result.hours.map((h) => h.clock);
-                sweep24hChart.data.datasets[0].data = result.hours.map((h) => h.avgSpeedKmh);
-                sweep24hChart.data.datasets[1].data = result.hours.map((h) => h.jamLevel);
-                sweep24hChart.update();
+                syncChartsWithBandAndRefs();
             })
             .catch(() => {
                 if (sumEl) sumEl.textContent = "24h sweep failed";
@@ -390,6 +549,7 @@
         fetch("/api/reference")
             .then((res) => res.json())
             .then((rows) => {
+                lastRefRows = rows;
                 const listEl = document.getElementById("ref-list");
                 if (listEl) {
                     listEl.innerHTML = "";
@@ -413,10 +573,7 @@
                     });
                 }
 
-                realVsSimChart.data.labels = rows.map((r) => `${r.dayType.slice(0,3)} ${r.clock}`);
-                realVsSimChart.data.datasets[0].data = rows.map((r) => r.observedSpeedKmh);
-                realVsSimChart.data.datasets[1].data = rows.map((r) => r.simulatedSpeedKmh);
-                realVsSimChart.update();
+                syncChartsWithBandAndRefs();
             })
             .catch(() => {});
     }

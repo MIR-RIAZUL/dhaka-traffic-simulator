@@ -63,7 +63,7 @@ public class SimulationComparator {
         List<HourlyPoint> hours = new ArrayList<>(24);
         double sumSpeed = 0.0;
         for (int hour = 0; hour < 24; hour++) {
-            MetricsSnapshot metrics = runHeadlessForHour(effectiveDay, hour, strategyName, effectiveScenarios, 60.0, seed);
+            MetricsSnapshot metrics = runHeadlessForHour(effectiveDay, hour, strategyName, effectiveScenarios, 120.0, seed);
             double speed = Math.round(metrics.avgSpeedKmh() * 10.0) / 10.0;
             sumSpeed += speed;
             hours.add(new HourlyPoint(
@@ -77,7 +77,7 @@ public class SimulationComparator {
         return new DailySweepResult(effectiveDay, seed, overallAvg, List.copyOf(hours));
     }
 
-    /** Runs a single headless simulation for a specific day type and hour. */
+    /** Runs a single headless simulation for a specific day type and hour, averaging post-warmup metrics. */
     public MetricsSnapshot runHeadlessForHour(
             DayType dayType,
             int hour,
@@ -89,10 +89,32 @@ public class SimulationComparator {
                 network, coordinateConverter, timeOfDayProfile, seed, strategyName, scenarios, TrafficProfile.TIME_OF_DAY);
         engine.setTimeOfDay(dayType, hour, 0);
         int totalTicks = Math.max(1, (int) Math.round(durationSeconds / SimulationEngine.FIXED_DT_SECONDS));
+        int warmupTicks = Math.min(totalTicks / 2, (int) Math.round(45.0 / SimulationEngine.FIXED_DT_SECONDS));
+        double speedSum = 0.0;
+        long jamSum = 0;
+        int samples = 0;
         for (int i = 0; i < totalTicks; i++) {
             engine.step(SimulationEngine.FIXED_DT_SECONDS);
+            if (i >= warmupTicks && (i % 15 == 0 || i == totalTicks - 1)) {
+                MetricsSnapshot snap = engine.getMetricsCollector().getLatest();
+                speedSum += snap.avgSpeedKmh();
+                jamSum += snap.jamLevel();
+                samples++;
+            }
         }
-        return engine.getMetricsCollector().getLatest();
+        MetricsSnapshot last = engine.getMetricsCollector().getLatest();
+        if (samples == 0) {
+            return last;
+        }
+        return new MetricsSnapshot(
+                speedSum / samples,
+                last.vehiclesInSystem(),
+                last.vehiclesByType(),
+                (int) Math.round((double) jamSum / samples),
+                last.avgWaitSeconds(),
+                last.queueLengthByIntersection(),
+                last.vehiclesCompleted(),
+                last.ambulanceTravelSeconds());
     }
 
     /** Runs a headless simulation with explicit spawn rate and speed multiplier overrides. */

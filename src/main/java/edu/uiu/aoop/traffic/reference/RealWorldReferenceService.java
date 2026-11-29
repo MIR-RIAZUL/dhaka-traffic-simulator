@@ -160,7 +160,7 @@ public class RealWorldReferenceService {
         String key = dayType.name() + ":" + hour;
         return simSpeedCache.computeIfAbsent(key, k -> {
             MetricsSnapshot m = comparator.runHeadlessForHour(
-                    dayType, hour, "FIXED", EnumSet.of(ScenarioType.NORMAL), 45.0, CALIBRATION_SEED);
+                    dayType, hour, "FIXED", EnumSet.of(ScenarioType.NORMAL), 120.0, CALIBRATION_SEED);
             return Math.round(m.avgSpeedKmh() * 10.0) / 10.0;
         });
     }
