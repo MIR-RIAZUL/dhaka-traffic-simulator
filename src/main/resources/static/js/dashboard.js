@@ -306,4 +306,14 @@
     });
 
     refreshConfigs();
+
+    const qParams = new URLSearchParams(window.location.search);
+    if (qParams.get("compare") === "1" || qParams.get("view") === "compare") {
+        const det = document.getElementById("details-compare");
+        if (det) {
+            det.open = true;
+            setTimeout(() => det.scrollIntoView({ block: "end" }), 300);
+        }
+        document.getElementById("btn-compare")?.click();
+    }
 })();

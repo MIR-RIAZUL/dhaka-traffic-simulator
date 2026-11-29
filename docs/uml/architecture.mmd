@@ -1,0 +1,44 @@
+flowchart LR
+    subgraph Browser["Browser Client (HTML / CSS / JS)"]
+        Leaflet["Leaflet Map + Esri / CARTO / OSM Tiles"]
+        Canvas["Transparent Canvas Overlay (Sprites, Lanes, Signals)"]
+        Charts["Chart.js Dashboard + Scenario & Compare UI"]
+    end
+
+    subgraph Web["Web Layer (Spring Boot)"]
+        NetCtrl["NetworkController (/api/network)"]
+        SimCtrl["SimulationController (/api/sim/*)"]
+        CfgCtrl["ConfigController (/api/configs)"]
+        WSBroad["WebSocketSimulationBroadcaster (/ws/simulation)"]
+    end
+
+    subgraph Core["Simulation & Domain Core"]
+        Engine["SimulationEngine (30 Hz loop)"]
+        Comp["SimulationComparator (Headless)"]
+        Metrics["MetricsCollector (Observer)"]
+        Network["RoadNetwork + CoordinateConverter"]
+        Entities["Vehicles, Signals, Scenarios, ChaosProfile"]
+    end
+
+    subgraph Persistence["Persistence Layer"]
+        Repo["ScenarioConfigRepository (Spring Data JPA)"]
+        H2[("H2 In-Memory DB")]
+    end
+
+    Leaflet <-->|HTTP GET /api/network| NetCtrl
+    Charts <-->|HTTP POST/GET| SimCtrl
+    Charts <-->|HTTP POST/GET/DELETE| CfgCtrl
+    WSBroad -->|WebSocket JSON ticks| Canvas
+    WSBroad -->|WebSocket JSON ticks| Charts
+
+    NetCtrl --> Network
+    SimCtrl --> Engine
+    SimCtrl --> Comp
+    CfgCtrl --> Repo
+    CfgCtrl --> Engine
+    Engine --> Metrics
+    Engine --> WSBroad
+    Engine --> Network
+    Engine --> Entities
+    Comp --> Engine
+    Repo --> H2

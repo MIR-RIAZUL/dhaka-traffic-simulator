@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant Sched as ScheduledExecutor (30 Hz)
+    participant Engine as SimulationEngine
+    participant Spawner as VehicleSpawner
+    participant Signal as TrafficSignal
+    participant Veh as Vehicle
+    participant Metrics as MetricsCollector
+    participant WS as WebSocketSimulationBroadcaster
+    participant Browser as Browser (Leaflet + Canvas + Chart.js)
+
+    Sched->>Engine: step(1/30 s)
+    Engine->>Spawner: trySpawn(dt, random, count, max, modifiers)
+    Spawner-->>Engine: candidate vehicles
+    Engine->>Signal: update(dt, queuesByApproach, random)
+    Note over Engine,Signal: Preempt signal if Ambulance <= 90m from stop line
+    Engine->>Veh: overtake() / reactToJam() / move(dt, ..., chaos)
+    Veh-->>Engine: updated positionAlongRoad, speed, state
+    Engine->>Veh: updateSpatialPosition(from, to, road)
+    Engine->>Engine: buildSnapshot() via CoordinateConverter.toLatLon()
+    Engine->>Metrics: onSimulationTick(snapshot)
+    Metrics-->>Engine: updated MetricsSnapshot
+    Engine->>WS: onSimulationTick(snapshot)
+    WS->>Browser: TextMessage(JSON SimulationSnapshot)
+    Browser->>Browser: interpolate vehicles, draw canvas overlay & update Chart.js

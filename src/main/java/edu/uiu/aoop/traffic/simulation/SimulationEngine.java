@@ -119,8 +119,20 @@ public class SimulationEngine {
             long seed,
             String strategyName,
             Set<ScenarioType> scenarios) {
+        return createHeadless(network, coordinateConverter, seed, strategyName, scenarios, TrafficProfile.RUSH_HOUR);
+    }
+
+    /** Creates an isolated headless engine with explicit TrafficProfile. */
+    public static SimulationEngine createHeadless(
+            RoadNetwork network,
+            CoordinateConverter coordinateConverter,
+            long seed,
+            String strategyName,
+            Set<ScenarioType> scenarios,
+            TrafficProfile profile) {
         SimulationEngine engine = new SimulationEngine(network, coordinateConverter, seed, true);
         engine.setSignalStrategy(strategyName);
+        engine.setTrafficProfile(profile);
         if (scenarios != null && !scenarios.isEmpty()) {
             engine.activeScenarios.clear();
             engine.activeScenarios.addAll(scenarios);

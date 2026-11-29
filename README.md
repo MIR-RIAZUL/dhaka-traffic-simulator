@@ -1,10 +1,20 @@
 # Dhaka Traffic Chaos Simulator
 
-A Spring Boot 3.x + plain HTML/CSS/JS simulation project for modeling Dhaka traffic dynamics.
+A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Avenue** corridor (**Farmgate → Karwan Bazar → Bangla Motor → Shahbag**) in Dhaka, Bangladesh, built with **Java 17 / Spring Boot 3.5.3** and a **Leaflet + HTML5 Canvas + Chart.js** web interface.
+
+## Key Features
+
+- **Real Dhaka Corridor Geometry:** Ground-level OpenStreetMap polylines (`2,354.7 m` total main corridor) across 4 signalized/hybrid intersections (`Farmgate`, `Karwan Bazar (SAARC Fountain)`, `Bangla Motor`, `Shahbag`).
+- **Base Maps & Real-Scale Overlay:** Switch between **Satellite** (Esri World Imagery), **Light map** (CARTO), and **Street map** (OpenStreetMap) with real-scale (`3.0 m` lane width) semi-transparent lane guides, zebra crossings, congestion queue tints, and glowing stop-line signal heads.
+- **Heterogeneous Dhaka Vehicles:** `Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, and `Ambulance` with realistic dimensions, top-down canvas sprites, shadows, headlights, brake lights, and smooth client interpolation.
+- **Chaos Slider & Driver Strategies:** `ChaosProfile` (`0–100`) layered over `Aggressive`, `Cautious`, and `RuleFollowing` driver strategies.
+- **Signals, Ambulance Priority & Scenarios:** `Fixed` vs. `Adaptive` signals with hybrid DMP police overrides, emergency ambulance lane yielding & signal preemption, plus 7 live-toggleable scenarios (`Normal`, `Rush Hour`, `Rain`, `Hartal`, `VIP Closure`, `Broken Bus`, `Waterlogging`).
+- **Live Dashboard, Calibration & What-If Comparison:** Real-time Chart.js speed/jam/queue charts, research calibration indicator, H2 Save/Load (`ScenarioConfig`), 120s headless Fixed vs. Adaptive comparison, vehicle click-to-follow camera, and 3-minute scripted **Demo Mode**.
 
 ## Tech Stack
-- **Backend:** Java 17, Maven, Spring Boot 3.5.3 (Web, WebSocket, Data JPA, H2, Lombok, Validation, DevTools, Test)
-- **Frontend:** Plain HTML, CSS, and JavaScript served from `src/main/resources/static`
+
+- **Backend:** Java 17, Maven, Spring Boot 3.5.3 (`Web`, `WebSocket`, `Data JPA`, `H2`, `Validation`, `DevTools`, `Test`)
+- **Frontend:** Plain HTML/CSS/JS, Leaflet 1.9.4 (cdnjs), Chart.js 4.4.1 (cdnjs), HTML5 Canvas 2D
 
 ## How to Run
 
@@ -16,58 +26,51 @@ A Spring Boot 3.x + plain HTML/CSS/JS simulation project for modeling Dhaka traf
    ```cmd
    run.bat
    ```
-3. Verify the rendered map (optional, while the app is running):
-   ```cmd
-   verify-map.bat
-   ```
-   This checks `/api/health` and `/api/network` for HTTP 200 and saves a headless browser screenshot to `docs/screenshots/map.png`.
-4. Open `http://localhost:8080` in your browser (the server runs on port `8080`).
-   - Frontend: `http://localhost:8080`
+3. Open `http://localhost:8080` in your browser (port `8080`).
    - Health API: `http://localhost:8080/api/health`
    - Network API: `http://localhost:8080/api/network`
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
+4. Capture headless verification screenshots (while running):
+   ```cmd
+   verify-map.bat docs\screenshots\map.png corridor 15 satellite
+   ```
 
-## Real Corridor Data
+## Project Structure (`edu.uiu.aoop.traffic`)
 
-The simulator models the **Kazi Nazrul Islam Avenue** corridor (`~2,352 m` north-to-south) across 4 signalized/hybrid intersections:
+- `model` — Immutable `RoadNetwork`, `Node`, `Road`, `RoadPoint`, `Intersection`, `ControlType`, `DataConfidence`, `RoadNetworkBuilder`
+- `config` — `NetworkLoader`, `CoordinateConverter`, `WebSocketConfig`
+- `vehicle` — `Vehicle` base class & `Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`
+- `factory` — `VehicleFactory`, `VehicleSpawner`, `TrafficProfile`
+- `state` — `VehicleState` (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`)
+- `strategy` — `DriverStyleStrategy`, `ChaosProfile`, `SignalStrategy` (`FixedTimeStrategy`, `AdaptiveStrategy`)
+- `signal` — `TrafficSignal`, `SignalPhase`
+- `scenario` — `Scenario` interface & 7 Dhaka scenario implementations, `ScenarioModifiers`
+- `observer` — `SimulationListener`, `MetricsCollector`, `MetricsSnapshot`
+- `simulation` — `SimulationEngine` (30 Hz loop & headless mode), `SimulationSnapshot`, `SimulationComparator`
+- `persistence` — `ScenarioConfig` JPA entity & `ScenarioConfigRepository`
+- `web` — `HealthController`, `NetworkController`, `SimulationController`, `ConfigController`, `WebSocketSimulationBroadcaster`
 
-1. **Farmgate** (`23.75847, 90.38994`)
-2. **Karwan Bazar (SAARC Fountain)** (`23.74989, 90.39323`) — modeled as a single junction node (roundabout in reality)
-3. **Bangla Motor** (`23.74582, 90.39497`)
-4. **Shahbag** (`23.73818, 90.39590`)
+## Documentation
 
-Full geometry, traffic composition, vehicle characteristics, and cited sources are documented in [docs/research/dhaka-corridor-data.md](docs/research/dhaka-corridor-data.md) (with unverified items logged in [docs/research/data-gaps.md](docs/research/data-gaps.md)).
+- [Project Report (Markdown)](docs/report/Project_Report.md) & [Project Report (DOCX)](docs/report/Project_Report.docx)
+- [Final Presentation (PPTX)](docs/presentation/Final_Presentation.pptx)
+- [5-Minute Demo Script](docs/demo-script.md)
+- [OOP & Design Patterns Mapping](docs/oop-concepts.md)
+- [Calibration Notes](docs/calibration.md)
+- [Dhaka Corridor Research Data](docs/research/dhaka-corridor-data.md) & [Data Gaps](docs/research/data-gaps.md)
+- [UML Diagrams (Mermaid + PNG)](docs/uml/)
 
-## Architecture & Design Patterns
+## Data Sources & Attributions
 
-- **Builder (`RoadNetworkBuilder`):** Validates unique IDs, resolves node/road references, and computes segment lengths when constructing immutable `RoadNetwork` graphs.
-- **Factory (`VehicleFactory`):** Instantiates concrete vehicle subclasses (`Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`) by `VehicleType`.
-- **State (`VehicleState`):** Encapsulates vehicle lifecycle states (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`).
-- **Strategy (`DriverStyleStrategy`, `ChaosProfile`, `SignalStrategy`, `Scenario`):**
-  - Driver styles: `AggressiveDriverStrategy`, `CautiousDriverStrategy`, `RuleFollowingDriverStrategy`, layered with `ChaosProfile` (`0–100` lane drift, gap squeezing, overtaking, red-light creep)
-  - Signal controllers: `FixedTimeStrategy`, `AdaptiveStrategy` (with hybrid DMP police overrides and ambulance preemption in `TrafficSignal`)
-  - Scenarios: `NormalScenario`, `RushHourScenario`, `RainScenario`, `HartalScenario`, `VipClosureScenario`, `BrokenDownBusScenario`, `WaterloggingScenario`
-- **Observer (`SimulationListener`):** Decouples `SimulationEngine` ticks from `WebSocketSimulationBroadcaster` (`/ws/simulation`) and `MetricsCollector`.
+- **Road Geometry:** OpenStreetMap contributors (`openstreetmap.org` / Overpass API)
+- **Satellite Tiles:** Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics
+- **Light Map Tiles:** © OpenStreetMap contributors © CARTO
+- **Frontend Libraries:** Leaflet (`leafletjs.com`) & Chart.js (`chartjs.org`)
+- **Transport Studies:** DTCA / JICA STP & RSTP, BUET, IST, SCIRP, and local news reports (see [docs/research/dhaka-corridor-data.md](docs/research/dhaka-corridor-data.md))
 
-## User Guide
+## Known Limitations
 
-1. Start the app with `run.bat` and open `http://localhost:8080`.
-2. Switch base maps (**Satellite**, **Light map**, **Street map**), toggle **Lanes**, **Congestion**, or **Timers**, adjust the **Chaos** slider (`0–100`), and jump between intersections at zoom 19 with **Corridor / Farmgate / Karwan Bazar / Bangla Motor / Shahbag** camera buttons (or `?view=bangla-motor&zoom=19&base=satellite`).
-3. Click any vehicle on the map to inspect its live telemetry and click **Follow** to lock the camera onto it.
-4. Use **Play / Pause / Reset**, speed (**1x / 2x / 5x**), **Fixed / Adaptive** signal timing, **+ Ambulance**, or **Demo** (3-minute scripted tour with live captions).
-5. Check the **Calibration** panel (comparing live average speed against Dhaka research ranges in [docs/calibration.md](docs/calibration.md)), toggle scenarios, save/load setups in H2, or run **Compare Fixed vs Adaptive**.
-
-## Package Structure (`edu.uiu.aoop.traffic`)
-
-- `model` — Core domain models for roads, lanes, intersections, and traffic metrics
-- `vehicle` — Vehicle hierarchy and movement behavior
-- `signal` — Traffic signal controllers and light phases
-- `strategy` — Interchangeable driving and signal timing strategies
-- `state` — State pattern classes for vehicle and simulation lifecycle states
-- `factory` — Factory classes for spawning vehicles, intersections, and scenarios
-- `observer` — Observer interfaces and listeners for simulation events and telemetry
-- `simulation` — Simulation engine loop, tick scheduler, and world state management
-- `scenario` — Predefined Dhaka traffic scenarios and chaos event presets
-- `config` — Spring configuration, WebSocket setup, and application beans
-- `web` — REST controllers and WebSocket endpoints for the frontend client
-- `persistence` — JPA entities and Spring Data repositories for saving simulation runs
+- Simplified 1D-along-polyline kinematics with lateral drift rather than full 2D rigid-body collision physics.
+- Per-intersection static signal cycle timings are not publicly tabulated and rely on documented assumptions.
+- Karwan Bazar (SAARC Fountain) roundabout is modeled as a single 4-arm junction node.
+- Designed for educational and what-if policy exploration, not real-time traffic prediction.

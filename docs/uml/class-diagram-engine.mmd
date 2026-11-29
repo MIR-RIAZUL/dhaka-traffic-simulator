@@ -1,0 +1,62 @@
+classDiagram
+    class SimulationEngine {
+        -RoadNetwork network
+        -CoordinateConverter coordinateConverter
+        -VehicleSpawner spawner
+        -MetricsCollector metricsCollector
+        -List~TrafficSignal~ signals
+        -List~Vehicle~ vehicles
+        -List~SimulationListener~ listeners
+        +step(dt) void
+        +start() void
+        +pause() void
+        +reset() void
+        +spawnAmbulance() VehicleSnapshot
+        +createHeadless(...) SimulationEngine
+    }
+
+    class SimulationListener {
+        <<interface>>
+        +onSimulationTick(snapshot) void
+    }
+    class MetricsCollector {
+        +onSimulationTick(snapshot) void
+        +recordVehicleCompleted(wait, type, travel) void
+        +getLatest() MetricsSnapshot
+    }
+    class WebSocketSimulationBroadcaster {
+        -Set~WebSocketSession~ sessions
+        +onSimulationTick(snapshot) void
+    }
+
+    SimulationListener <|.. MetricsCollector
+    SimulationListener <|.. WebSocketSimulationBroadcaster
+    SimulationEngine o-- SimulationListener : notifies
+    SimulationEngine *-- MetricsCollector : owns
+
+    class SimulationComparator {
+        -RoadNetwork network
+        -CoordinateConverter coordinateConverter
+        +compare(labelA, strategyA, scenariosA, labelB, strategyB, scenariosB, duration, seed) ComparisonResult
+    }
+    SimulationComparator ..> SimulationEngine : runs headless
+
+    class RoadNetwork {
+        -List~Node~ nodes
+        -List~Road~ roads
+        -List~Intersection~ intersections
+        +builder() RoadNetworkBuilder
+        +getNode(nodeId) Optional~Node~
+        +getRoad(roadId) Optional~Road~
+        +roadsFrom(nodeId) List~Road~
+        +roadsTo(nodeId) List~Road~
+    }
+    class RoadNetworkBuilder {
+        +addNode(...) RoadNetworkBuilder
+        +addRoad(...) RoadNetworkBuilder
+        +addIntersection(...) RoadNetworkBuilder
+        +build() RoadNetwork
+    }
+
+    RoadNetworkBuilder ..> RoadNetwork : builds
+    SimulationEngine --> RoadNetwork : queries

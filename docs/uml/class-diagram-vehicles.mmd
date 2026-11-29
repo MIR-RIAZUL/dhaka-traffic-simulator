@@ -1,0 +1,91 @@
+classDiagram
+    class Vehicle {
+        <<abstract>>
+        -String id
+        -VehicleType type
+        -double length
+        -double width
+        -double maxSpeed
+        -double maxAcceleration
+        -DriverStyleStrategy driverStyle
+        -List~String~ route
+        -VehicleState state
+        -double positionAlongRoad
+        -double speed
+        +move(dt, currentRoad, ahead, signalRed, roadSpeedMultiplier, brakingFactor, chaos, random) void
+        +overtake(currentRoad, canChangeLeft, canChangeRight, random) boolean
+        +reactToJam(queueDensity) void
+        +canFilterThroughGaps() boolean
+        +yieldForAmbulance(currentRoad, canChangeLeft, canChangeRight) void
+        +updateSpatialPosition(fromNode, toNode, road) void
+    }
+
+    class Rickshaw {
+        +canFilterThroughGaps() boolean
+    }
+    class CNG
+    class Bus {
+        +move(dt, currentRoad, ahead, signalRed, random) void
+    }
+    class Car
+    class Motorbike {
+        +canFilterThroughGaps() boolean
+    }
+    class Ambulance {
+        +move(dt, currentRoad, ahead, signalRed, random) void
+    }
+
+    Vehicle <|-- Rickshaw
+    Vehicle <|-- CNG
+    Vehicle <|-- Bus
+    Vehicle <|-- Car
+    Vehicle <|-- Motorbike
+    Vehicle <|-- Ambulance
+
+    class VehicleState {
+        <<interface>>
+        +getType() VehicleStateType
+        +canMove() boolean
+    }
+    class MovingState
+    class WaitingState
+    class BrokenDownState
+    class ParkedState
+
+    VehicleState <|.. MovingState
+    VehicleState <|.. WaitingState
+    VehicleState <|.. BrokenDownState
+    VehicleState <|.. ParkedState
+    Vehicle --> VehicleState : current state
+
+    class DriverStyleStrategy {
+        <<interface>>
+        +getName() String
+        +getFollowingDistanceMeters() double
+        +getAccelerationFactor() double
+        +getOvertakeProbability() double
+        +getRedLightComplianceProbability() double
+    }
+    class AggressiveDriverStrategy
+    class CautiousDriverStrategy
+    class RuleFollowingDriverStrategy
+
+    DriverStyleStrategy <|.. AggressiveDriverStrategy
+    DriverStyleStrategy <|.. CautiousDriverStrategy
+    DriverStyleStrategy <|.. RuleFollowingDriverStrategy
+    Vehicle --> DriverStyleStrategy : strategy
+
+    class ChaosProfile {
+        -int chaosLevel
+        +getLateralDriftMeters() double
+        +allowsGapSqueezing() boolean
+        +getOvertakeBonus() double
+        +getRedLightRunChance() double
+        +getJunctionBlockChance() double
+    }
+    Vehicle ..> ChaosProfile : uses on move()
+
+    class VehicleFactory {
+        +create(id, type, driverStyle, route, initialLane) Vehicle
+    }
+    VehicleFactory ..> Vehicle : creates

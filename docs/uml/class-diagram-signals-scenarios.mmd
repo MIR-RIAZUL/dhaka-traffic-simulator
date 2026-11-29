@@ -1,0 +1,65 @@
+classDiagram
+    class TrafficSignal {
+        -String intersectionId
+        -String nodeId
+        -ControlType controlType
+        -SignalStrategy strategy
+        -CycleStage stage
+        -boolean policeOverrideActive
+        -Map~String, SignalPhase~ approachPhases
+        +update(dt, queueCountsByApproach, random) void
+        +preemptForApproach(roadId) void
+        +isRedForApproach(roadId) boolean
+        +setStrategy(strategy) void
+    }
+
+    class SignalStrategy {
+        <<interface>>
+        +getName() String
+        +update(signal, dt, queueCountsByApproach) void
+    }
+    class FixedTimeStrategy {
+        -MAIN_GREEN_SEC = 55.0
+        -CROSS_GREEN_SEC = 35.0
+        +update(signal, dt, queueCountsByApproach) void
+    }
+    class AdaptiveStrategy {
+        -MIN_GREEN_SEC = 15.0
+        -MAX_GREEN_SEC = 80.0
+        +update(signal, dt, queueCountsByApproach) void
+    }
+
+    SignalStrategy <|.. FixedTimeStrategy
+    SignalStrategy <|.. AdaptiveStrategy
+    TrafficSignal o-- SignalStrategy : strategy
+
+    class Scenario {
+        <<interface>>
+        +getType() ScenarioType
+        +getDescription() String
+        +apply(modifiers) void
+    }
+    class ScenarioModifiers {
+        -double speedMultiplier
+        -double brakingFactor
+        -double spawnRateMultiplier
+        -Set~String~ closedRoadIds
+        -Map~String, Double~ roadSpeedOverrides
+    }
+
+    class NormalScenario
+    class RushHourScenario
+    class RainScenario
+    class HartalScenario
+    class VipClosureScenario
+    class BrokenDownBusScenario
+    class WaterloggingScenario
+
+    Scenario <|.. NormalScenario
+    Scenario <|.. RushHourScenario
+    Scenario <|.. RainScenario
+    Scenario <|.. HartalScenario
+    Scenario <|.. VipClosureScenario
+    Scenario <|.. BrokenDownBusScenario
+    Scenario <|.. WaterloggingScenario
+    Scenario ..> ScenarioModifiers : mutates
