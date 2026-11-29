@@ -165,6 +165,11 @@
         .compare-summary { font-size: 0.72rem; color: #6ee7b7; background: #1e293b; border: 1px solid #334155; border-radius: 4px; padding: 5px 7px; margin-top: 6px; }
         .badge-ok { background: #065f46; color: #6ee7b7; padding: 2px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700; }
         .badge-warn { background: #7f1d1d; color: #fca5a5; padding: 2px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700; }
+        .badge-muted { background: #334155; color: #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 0.68rem; font-weight: 700; }
+        .live-stretch-row { margin-top: 5px; font-size: 0.7rem; }
+        .live-stretch-head { display: flex; justify-content: space-between; color: #cbd5e1; margin-bottom: 2px; }
+        .live-bar-bg { height: 6px; background: #1e293b; border-radius: 3px; overflow: hidden; }
+        .live-bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s ease; }
     </style>
 </head>
 <body>
@@ -253,12 +258,37 @@
                     <select id="profile-select" aria-label="Traffic Profile">
                         <option value="RUSH_HOUR">Profile: Rush Hour</option>
                         <option value="OFF_PEAK">Profile: Off-Peak</option>
+                        <option value="LIVE_MATCHED">Profile: Live Matched</option>
                     </select>
                     <span id="cal-badge" class="badge-ok">IN RANGE</span>
                 </div>
                 <div style="font-size: 0.72rem; color: #cbd5e1; line-height: 1.45;">
                     <div>Simulated: <strong id="cal-sim">0.0 km/h</strong> | Target: <strong id="cal-target">7–15 km/h</strong></div>
                     <div style="color: #94a3b8; margin-top: 2px;">Sources: IST / SCIRP (peak 7–10 km/h), BUET (off-peak 20–35 km/h)</div>
+                </div>
+            </details>
+
+            <details id="details-live" open>
+                <summary>Real-World Check (TomTom Live)</summary>
+                <div class="row" style="justify-content: space-between; margin-bottom: 5px;">
+                    <span id="live-status" style="font-size: 0.72rem; color: #94a3b8;">Checking live feed...</span>
+                    <span id="live-match-badge" class="badge-muted">--</span>
+                </div>
+                <div id="live-comparison" style="font-size: 0.72rem; color: #cbd5e1; line-height: 1.45; display: none;">
+                    <div>Live Avg: <strong id="live-corridor-speed">0.0 km/h</strong> | Sim Avg: <strong id="live-sim-speed">0.0 km/h</strong> (<span id="live-diff-pct">0%</span>)</div>
+                </div>
+                <div id="live-stretches"></div>
+                <div class="row" style="justify-content: space-between; margin-top: 7px; flex-wrap: wrap; gap: 5px;">
+                    <label class="toggle-label"><input id="chk-live-overlay" type="checkbox" /> Show live traffic</label>
+                    <label class="toggle-label"><input id="chk-auto-match" type="checkbox" /> Auto-match (10m)</label>
+                </div>
+                <div class="row" style="margin-top: 6px;">
+                    <button id="btn-live-match" type="button" style="width: 100%;">Match simulation to live traffic</button>
+                </div>
+                <div id="live-match-result" style="font-size: 0.69rem; color: #6ee7b7; margin-top: 4px; display: none;"></div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.66rem; color: #64748b; margin-top: 6px;">
+                    <span id="live-timestamp">Updated: --</span>
+                    <span>Traffic data &copy; TomTom (<span id="live-requests">0/2000</span>)</span>
                 </div>
             </details>
 

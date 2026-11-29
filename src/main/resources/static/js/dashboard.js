@@ -71,17 +71,25 @@
         chart.update("none");
     }
 
+    let latestSimSpeedKmh = 0;
+    let latestLiveData = null;
+
     function updateCalibration(state, metrics) {
         if (!metrics) return;
+        latestSimSpeedKmh = metrics.avgSpeedKmh;
         const profile = state.trafficProfile || "RUSH_HOUR";
         const isRush = profile === "RUSH_HOUR";
-        const minTarget = isRush ? 7.0 : 20.0;
-        const maxTarget = isRush ? 15.0 : 35.0;
+        const isLive = profile === "LIVE_MATCHED";
+        const liveTarget = latestLiveData && latestLiveData.configured ? latestLiveData.corridorAvgSpeedKmh : 12.0;
+        const minTarget = isLive ? Math.max(2.0, liveTarget - 3.0) : (isRush ? 7.0 : 20.0);
+        const maxTarget = isLive ? liveTarget + 3.0 : (isRush ? 15.0 : 35.0);
         const speed = metrics.avgSpeedKmh;
         const inRange = speed >= minTarget && speed <= maxTarget;
 
         document.getElementById("cal-sim").textContent = `${speed.toFixed(1)} km/h`;
-        document.getElementById("cal-target").textContent = isRush ? "7–15 km/h" : "20–35 km/h";
+        document.getElementById("cal-target").textContent = isLive
+            ? `${liveTarget.toFixed(1)} ± 3 km/h`
+            : (isRush ? "7–15 km/h" : "20–35 km/h");
         const badge = document.getElementById("cal-badge");
         badge.textContent = inRange ? "IN RANGE" : "OUT OF RANGE";
         badge.className = inRange ? "badge-ok" : "badge-warn";
@@ -89,6 +97,7 @@
         if (profileSelect && profileSelect.value !== profile) {
             profileSelect.value = profile;
         }
+        updateLiveComparison();
     }
 
     window.onSimStateUpdate = (state) => {
@@ -264,7 +273,132 @@
             body: JSON.stringify({ name })
         }).then(() => {
             if (input) input.value = "";
-            refreshConfigs();
+            // Live Traffic (Real-World Check) & Auto-Calibration
+    function congestionColor(ratio) {
+        if (ratio >= 0.60) return "#ef4444";
+        if (ratio >= 0.30) return "#facc15";
+        return "#22c55e";
+    }
+
+    function updateLiveComparison() {
+        const compEl = document.getElementById("live-comparison");
+        const badgeEl = document.getElementById("live-match-badge");
+        if (!latestLiveData || !latestLiveData.configured || latestLiveData.corridorAvgSpeedKmh <= 0) {
+            if (compEl) compEl.style.display = "none";
+            if (badgeEl) {
+                badgeEl.textContent = latestLiveData && !latestLiveData.configured ? "OFFLINE" : "--";
+                badgeEl.className = "badge-muted";
+            }
+            return;
+        }
+        if (compEl) compEl.style.display = "block";
+        const liveSpeed = latestLiveData.corridorAvgSpeedKmh;
+        const diffPct = liveSpeed > 0 ? ((latestSimSpeedKmh - liveSpeed) / liveSpeed) * 100 : 0;
+        document.getElementById("live-corridor-speed").textContent = `${liveSpeed.toFixed(1)} km/h`;
+        document.getElementById("live-sim-speed").textContent = `${latestSimSpeedKmh.toFixed(1)} km/h`;
+        document.getElementById("live-diff-pct").textContent = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(0)}%`;
+
+        if (badgeEl) {
+            const close = Math.abs(diffPct) <= 25;
+            badgeEl.textContent = close ? "MATCHED" : "DIVERGED";
+            badgeEl.className = close ? "badge-ok" : "badge-warn";
+        }
+    }
+
+    function renderLiveTraffic(data) {
+        latestLiveData = data;
+        window.latestLiveTraffic = data;
+        if (typeof window.onLiveTrafficUpdate === "function") {
+            window.onLiveTrafficUpdate(data);
+        }
+
+        const statusEl = document.getElementById("live-status");
+        const stretchesEl = document.getElementById("live-stretches");
+        const tsEl = document.getElementById("live-timestamp");
+        const reqEl = document.getElementById("live-requests");
+        const matchBtn = document.getElementById("btn-live-match");
+
+        if (!data.configured) {
+            if (statusEl) statusEl.textContent = data.status || "Live data not configured";
+            if (stretchesEl) stretchesEl.innerHTML = "";
+            if (tsEl) tsEl.textContent = "No API key";
+            if (reqEl) reqEl.textContent = "0/2000";
+            if (matchBtn) matchBtn.disabled = true;
+            updateLiveComparison();
+            return;
+        }
+
+        if (matchBtn) matchBtn.disabled = false;
+        if (statusEl) {
+            statusEl.textContent = data.error ? `Error: ${data.error}` : `TomTom Live (${data.status})`;
+        }
+        if (tsEl && data.timestamp) {
+            tsEl.textContent = `Updated: ${new Date(data.timestamp).toLocaleTimeString()}`;
+        }
+        if (reqEl) {
+            reqEl.textContent = `${data.requestsToday}/${data.dailyLimit}`;
+        }
+
+        if (stretchesEl) {
+            stretchesEl.innerHTML = (data.stretches || []).map((s) => {
+                const ff = s.freeFlowSpeedKmh > 0 ? s.freeFlowSpeedKmh : 50;
+                const ratio = Math.max(0, Math.min(1, 1 - s.currentSpeedKmh / ff));
+                const pct = Math.round(ratio * 100);
+                const color = congestionColor(ratio);
+                return `<div class="live-stretch-row">
+                    <div class="live-stretch-head">
+                        <span>${s.name}</span>
+                        <span><strong>${s.currentSpeedKmh.toFixed(0)}</strong> / ${ff.toFixed(0)} km/h</span>
+                    </div>
+                    <div class="live-bar-bg">
+                        <div class="live-bar-fill" style="width:${Math.max(8, pct)}%; background:${color};"></div>
+                    </div>
+                </div>`;
+            }).join("");
+        }
+        updateLiveComparison();
+    }
+
+    function fetchLiveTraffic() {
+        fetch("/api/live")
+            .then((res) => res.json())
+            .then(renderLiveTraffic)
+            .catch(() => {});
+    }
+
+    document.getElementById("btn-live-match")?.addEventListener("click", () => {
+        const resEl = document.getElementById("live-match-result");
+        if (resEl) {
+            resEl.style.display = "block";
+            resEl.style.color = "#94a3b8";
+            resEl.textContent = "Running headless auto-calibration...";
+        }
+        fetch("/api/live/match", { method: "POST" })
+            .then((res) => res.json())
+            .then((result) => {
+                if (resEl) {
+                    resEl.style.display = "block";
+                    resEl.style.color = result.success ? "#6ee7b7" : "#fca5a5";
+                    resEl.textContent = result.message;
+                }
+            })
+            .catch(() => {
+                if (resEl) {
+                    resEl.style.display = "block";
+                    resEl.style.color = "#fca5a5";
+                    resEl.textContent = "Calibration request failed";
+                }
+            });
+    });
+
+    document.getElementById("chk-auto-match")?.addEventListener("change", (e) => {
+        fetch(`/api/live/auto-match?enabled=${e.target.checked}`, { method: "POST" });
+    });
+
+    fetchLiveTraffic();
+    setInterval(fetchLiveTraffic, 30000);
+
+    refreshConfigs();
         });
     });
 
@@ -304,6 +438,131 @@
                 if (progressEl) progressEl.textContent = "Comparison failed";
             });
     });
+
+    // Live Traffic (Real-World Check) & Auto-Calibration
+    function congestionColor(ratio) {
+        if (ratio >= 0.60) return "#ef4444";
+        if (ratio >= 0.30) return "#facc15";
+        return "#22c55e";
+    }
+
+    function updateLiveComparison() {
+        const compEl = document.getElementById("live-comparison");
+        const badgeEl = document.getElementById("live-match-badge");
+        if (!latestLiveData || !latestLiveData.configured || latestLiveData.corridorAvgSpeedKmh <= 0) {
+            if (compEl) compEl.style.display = "none";
+            if (badgeEl) {
+                badgeEl.textContent = latestLiveData && !latestLiveData.configured ? "OFFLINE" : "--";
+                badgeEl.className = "badge-muted";
+            }
+            return;
+        }
+        if (compEl) compEl.style.display = "block";
+        const liveSpeed = latestLiveData.corridorAvgSpeedKmh;
+        const diffPct = liveSpeed > 0 ? ((latestSimSpeedKmh - liveSpeed) / liveSpeed) * 100 : 0;
+        document.getElementById("live-corridor-speed").textContent = `${liveSpeed.toFixed(1)} km/h`;
+        document.getElementById("live-sim-speed").textContent = `${latestSimSpeedKmh.toFixed(1)} km/h`;
+        document.getElementById("live-diff-pct").textContent = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(0)}%`;
+
+        if (badgeEl) {
+            const close = Math.abs(diffPct) <= 25;
+            badgeEl.textContent = close ? "MATCHED" : "DIVERGED";
+            badgeEl.className = close ? "badge-ok" : "badge-warn";
+        }
+    }
+
+    function renderLiveTraffic(data) {
+        latestLiveData = data;
+        window.latestLiveTraffic = data;
+        if (typeof window.onLiveTrafficUpdate === "function") {
+            window.onLiveTrafficUpdate(data);
+        }
+
+        const statusEl = document.getElementById("live-status");
+        const stretchesEl = document.getElementById("live-stretches");
+        const tsEl = document.getElementById("live-timestamp");
+        const reqEl = document.getElementById("live-requests");
+        const matchBtn = document.getElementById("btn-live-match");
+
+        if (!data.configured) {
+            if (statusEl) statusEl.textContent = data.status || "Live data not configured";
+            if (stretchesEl) stretchesEl.innerHTML = "";
+            if (tsEl) tsEl.textContent = "No API key";
+            if (reqEl) reqEl.textContent = "0/2000";
+            if (matchBtn) matchBtn.disabled = true;
+            updateLiveComparison();
+            return;
+        }
+
+        if (matchBtn) matchBtn.disabled = false;
+        if (statusEl) {
+            statusEl.textContent = data.error ? `Error: ${data.error}` : `TomTom Live (${data.status})`;
+        }
+        if (tsEl && data.timestamp) {
+            tsEl.textContent = `Updated: ${new Date(data.timestamp).toLocaleTimeString()}`;
+        }
+        if (reqEl) {
+            reqEl.textContent = `${data.requestsToday}/${data.dailyLimit}`;
+        }
+
+        if (stretchesEl) {
+            stretchesEl.innerHTML = (data.stretches || []).map((s) => {
+                const ff = s.freeFlowSpeedKmh > 0 ? s.freeFlowSpeedKmh : 50;
+                const ratio = Math.max(0, Math.min(1, 1 - s.currentSpeedKmh / ff));
+                const pct = Math.round(ratio * 100);
+                const color = congestionColor(ratio);
+                return `<div class="live-stretch-row">
+                    <div class="live-stretch-head">
+                        <span>${s.name}</span>
+                        <span><strong>${s.currentSpeedKmh.toFixed(0)}</strong> / ${ff.toFixed(0)} km/h</span>
+                    </div>
+                    <div class="live-bar-bg">
+                        <div class="live-bar-fill" style="width:${Math.max(8, pct)}%; background:${color};"></div>
+                    </div>
+                </div>`;
+            }).join("");
+        }
+        updateLiveComparison();
+    }
+
+    function fetchLiveTraffic() {
+        fetch("/api/live")
+            .then((res) => res.json())
+            .then(renderLiveTraffic)
+            .catch(() => {});
+    }
+
+    document.getElementById("btn-live-match")?.addEventListener("click", () => {
+        const resEl = document.getElementById("live-match-result");
+        if (resEl) {
+            resEl.style.display = "block";
+            resEl.style.color = "#94a3b8";
+            resEl.textContent = "Running headless auto-calibration...";
+        }
+        fetch("/api/live/match", { method: "POST" })
+            .then((res) => res.json())
+            .then((result) => {
+                if (resEl) {
+                    resEl.style.display = "block";
+                    resEl.style.color = result.success ? "#6ee7b7" : "#fca5a5";
+                    resEl.textContent = result.message;
+                }
+            })
+            .catch(() => {
+                if (resEl) {
+                    resEl.style.display = "block";
+                    resEl.style.color = "#fca5a5";
+                    resEl.textContent = "Calibration request failed";
+                }
+            });
+    });
+
+    document.getElementById("chk-auto-match")?.addEventListener("change", (e) => {
+        fetch(`/api/live/auto-match?enabled=${e.target.checked}`, { method: "POST" });
+    });
+
+    fetchLiveTraffic();
+    setInterval(fetchLiveTraffic, 30000);
 
     refreshConfigs();
 

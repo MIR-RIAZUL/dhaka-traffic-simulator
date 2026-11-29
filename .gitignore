@@ -52,3 +52,6 @@ out/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local secrets
+config/local.properties

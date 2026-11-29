@@ -1,0 +1,4 @@
+# TomTom Traffic Flow API key
+# Get a free key at https://developer.tomtom.com
+# This file is git-ignored. Copy it to local.properties and add your key.
+tomtom.api.key=YOUR_KEY_HERE

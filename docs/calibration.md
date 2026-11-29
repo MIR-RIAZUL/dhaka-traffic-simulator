@@ -18,3 +18,12 @@ This document records the tuned simulation parameters calibrated against [dhaka-
 | `MAX_VEHICLES` (`SimulationEngine`) | `550` | `550` | Caps active vehicles for smooth 30 Hz WebSocket/canvas performance. |
 | `chaosLevel` (`ChaosProfile` default) | `60` | `60` | Models Dhaka lane drift (`0.33 m`), motorbike/rickshaw gap squeezing, overtaking bonus (`+0.27`), and red-light creep (`13.2%`). |
 | `STOP_LINE_BUFFER_METERS` | `12.0 m` | `12.0 m` | Stop-line setback behind intersection zebra crossings. |
+
+## Live Real-World Check & Auto-Calibration (TomTom Traffic Flow)
+
+When a TomTom API key is provided (`TOMTOM_API_KEY` or `config/local.properties`), `LiveTrafficService` polls 6 corridor sample points (3 stretches × 2 directions: Farmgate–Karwan Bazar, Karwan Bazar–Bangla Motor, Bangla Motor–Shahbag) using the TomTom Flow Segment Data API:
+
+- **What is live:** Per-stretch `currentSpeed`, `freeFlowSpeed`, `currentTravelTime`, `freeFlowTravelTime`, `confidence`, and `roadClosure`, aggregated into a corridor average speed and congestion ratio.
+- **What remains assumed:** Vehicle mix percentages, per-intersection signal cycle lengths, driver chaos parameters (`ChaosProfile`), and side-arm demand remain modeled from research/assumptions.
+- **Update interval & rate limits:** Polls every **10 minutes** (`600,000 ms`, configurable via `live.traffic.poll.interval.ms`), consuming 6 API requests per cycle (864 requests/day at 10-min intervals), well below the hard **2,000 requests/day** safety cap. Only the latest snapshot is cached in memory (no historical TomTom data is stored).
+- **Auto-calibration (`AutoCalibrationService`):** Clicking **Match simulation to live traffic** (or enabling **Auto-match (10m)**) runs a headless parameter sweep across spawn rates (`1.4–10.0 veh/s`) and speed multipliers (`0.50–1.10×`) to find the `LIVE_MATCHED` configuration closest to the live corridor speed.

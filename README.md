@@ -10,6 +10,7 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 - **Chaos Slider & Driver Strategies:** `ChaosProfile` (`0–100`) layered over `Aggressive`, `Cautious`, and `RuleFollowing` driver strategies.
 - **Signals, Ambulance Priority & Scenarios:** `Fixed` vs. `Adaptive` signals with hybrid DMP police overrides, emergency ambulance lane yielding & signal preemption, plus 7 live-toggleable scenarios (`Normal`, `Rush Hour`, `Rain`, `Hartal`, `VIP Closure`, `Broken Bus`, `Waterlogging`).
 - **Live Dashboard, Calibration & What-If Comparison:** Real-time Chart.js speed/jam/queue charts, research calibration indicator, H2 Save/Load (`ScenarioConfig`), 120s headless Fixed vs. Adaptive comparison, vehicle click-to-follow camera, and 3-minute scripted **Demo Mode**.
+- **Real-World Live Check & Auto-Calibration (Optional):** Integrates with the **TomTom Traffic Flow Segment Data API** across 6 corridor sample points, compares simulated vs. live speeds, optionally overlays live congestion colors on the map, and auto-calibrates (`LIVE_MATCHED`) to match real-world corridor speeds.
 
 ## Tech Stack
 
@@ -29,11 +30,23 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 3. Open `http://localhost:8080` in your browser (port `8080`).
    - Health API: `http://localhost:8080/api/health`
    - Network API: `http://localhost:8080/api/network`
+   - Live Traffic API: `http://localhost:8080/api/live`
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
 4. Capture headless verification screenshots (while running):
    ```cmd
    verify-map.bat docs\screenshots\map.png corridor 15 satellite
    ```
+
+## Optional: Live Traffic Data (TomTom API)
+
+The simulator runs completely normally **without** an API key (all offline simulation, scenarios, charts, H2 persistence, and What-If comparisons work; the **Real-World Check** panel displays `"Live data not configured"`).
+
+To enable live real-world traffic checks and auto-calibration:
+1. Get a free API key from [developer.tomtom.com](https://developer.tomtom.com).
+2. Configure it using **either** method:
+   - Environment variable: `set TOMTOM_API_KEY=your_key_here`
+   - Local file (git-ignored): copy `config/local.properties.example` to `config/local.properties` and set `tomtom.api.key=your_key_here`
+3. Restart the app. It polls 6 corridor points every 10 minutes (capped at 2,000 requests/day, cached in memory only).
 
 ## Project Structure (`edu.uiu.aoop.traffic`)
 
@@ -46,6 +59,7 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 - `signal` — `TrafficSignal`, `SignalPhase`
 - `scenario` — `Scenario` interface & 7 Dhaka scenario implementations, `ScenarioModifiers`
 - `observer` — `SimulationListener`, `MetricsCollector`, `MetricsSnapshot`
+- `live` — `LiveTrafficService`, `LiveTrafficSnapshot`, `CorridorStretch`, `AutoCalibrationService`, `LiveTrafficController`
 - `simulation` — `SimulationEngine` (30 Hz loop & headless mode), `SimulationSnapshot`, `SimulationComparator`
 - `persistence` — `ScenarioConfig` JPA entity & `ScenarioConfigRepository`
 - `web` — `HealthController`, `NetworkController`, `SimulationController`, `ConfigController`, `WebSocketSimulationBroadcaster`
@@ -63,6 +77,7 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 ## Data Sources & Attributions
 
 - **Road Geometry:** OpenStreetMap contributors (`openstreetmap.org` / Overpass API)
+- **Live Traffic Data (optional):** Traffic data © TomTom (`developer.tomtom.com`)
 - **Satellite Tiles:** Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics
 - **Light Map Tiles:** © OpenStreetMap contributors © CARTO
 - **Frontend Libraries:** Leaflet (`leafletjs.com`) & Chart.js (`chartjs.org`)

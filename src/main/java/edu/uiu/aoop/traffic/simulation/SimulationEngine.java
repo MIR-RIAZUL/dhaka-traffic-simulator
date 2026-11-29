@@ -77,6 +77,7 @@ public class SimulationEngine {
     private Random random;
     private long randomSeed = 42L;
     private TrafficProfile trafficProfile = TrafficProfile.RUSH_HOUR;
+    private double customBaseSpeedMultiplier = -1.0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
@@ -208,8 +209,20 @@ public class SimulationEngine {
 
     public synchronized void setTrafficProfile(TrafficProfile profile) {
         this.trafficProfile = profile;
+        this.customBaseSpeedMultiplier = -1.0;
         spawner.setSpawnRatePerSecond(profile.getSpawnsPerSecond());
         logEvent("Traffic profile set to " + profile.name());
+    }
+
+    public synchronized void setBaseSpeedMultiplierOverride(double speedMultiplier) {
+        this.customBaseSpeedMultiplier = speedMultiplier;
+    }
+
+    public synchronized void applyLiveCalibration(double spawnRate, double speedMultiplier, String message) {
+        this.trafficProfile = TrafficProfile.LIVE_MATCHED;
+        this.customBaseSpeedMultiplier = speedMultiplier;
+        spawner.setSpawnRatePerSecond(spawnRate);
+        logEvent(message);
     }
 
     public synchronized void setChaosLevel(int level) {
@@ -384,7 +397,10 @@ public class SimulationEngine {
             }
 
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
-            double effectiveSpeedMult = trafficProfile.getBaseSpeedMultiplier() * modifiers.getSpeedMultiplier() * roadSpecificMult;
+            double baseSpeedMult = customBaseSpeedMultiplier >= 0.0
+                    ? customBaseSpeedMultiplier
+                    : trafficProfile.getBaseSpeedMultiplier();
+            double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 12.0);
             vehicle.reactToJam(queueDensity);
             vehicle.move(dt, road, ahead, signalRed, effectiveSpeedMult, modifiers.getBrakingFactor(), chaosProfile, random);
