@@ -1,10 +1,13 @@
 package edu.uiu.aoop.traffic.simulation;
 
+import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
+import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.state.VehicleStateType;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Immutable snapshot of simulation state broadcast to observers and REST/WebSocket clients. */
 public record SimulationSnapshot(
@@ -13,6 +16,9 @@ public record SimulationSnapshot(
         boolean running,
         int speedMultiplier,
         String strategyName,
+        Set<ScenarioType> activeScenarios,
+        List<String> eventLog,
+        MetricsSnapshot metrics,
         List<VehicleSnapshot> vehicles,
         List<SignalSnapshot> signals) {
 

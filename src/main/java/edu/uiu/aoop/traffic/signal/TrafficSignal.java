@@ -94,6 +94,16 @@ public final class TrafficSignal {
         this.strategy = strategy;
     }
 
+    /** Grants immediate green preemption to an approach when an ambulance is nearby. */
+    public void preemptForApproach(String roadId) {
+        boolean isMain = mainApproachIds.contains(roadId);
+        if (isMain && stage != CycleStage.MAIN_GREEN) {
+            transitionTo(CycleStage.MAIN_GREEN);
+        } else if (!isMain && crossApproachIds.contains(roadId) && stage != CycleStage.CROSS_GREEN) {
+            transitionTo(CycleStage.CROSS_GREEN);
+        }
+    }
+
     public SignalPhase getPhaseForApproach(String roadId) {
         return approachPhases.getOrDefault(roadId, SignalPhase.GREEN);
     }

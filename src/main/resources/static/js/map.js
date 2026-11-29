@@ -221,6 +221,13 @@
             if (v.type === "AMBULANCE") {
                 ctx.fillStyle = "#ef4444";
                 ctx.fillRect(-2, -wid / 2 + 0.5, 4, wid - 1);
+                if (Math.floor(Date.now() / 220) % 2 === 0) {
+                    ctx.strokeStyle = "#ef4444";
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, Math.max(len, wid) * 0.85, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
             }
             ctx.restore();
         }
@@ -355,9 +362,13 @@
 
     function updateTelemetry(state) {
         const telemetryEl = document.getElementById("telemetry");
-        if (!telemetryEl || !state) return;
-        const count = (state.vehicles || []).length;
-        telemetryEl.textContent = `t=${state.simTimeSeconds.toFixed(1)}s | Vehicles: ${count} | ${state.strategyName}`;
+        if (telemetryEl && state) {
+            const count = (state.vehicles || []).length;
+            telemetryEl.textContent = `t=${state.simTimeSeconds.toFixed(1)}s | Vehicles: ${count} | ${state.strategyName}`;
+        }
+        if (typeof window.onSimStateUpdate === "function" && state) {
+            window.onSimStateUpdate(state);
+        }
     }
 
     // Wire up control bar

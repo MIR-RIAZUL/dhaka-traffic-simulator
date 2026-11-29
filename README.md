@@ -43,10 +43,18 @@ Full geometry, traffic composition, vehicle characteristics, and cited sources a
 - **Builder (`RoadNetworkBuilder`):** Validates unique IDs, resolves node/road references, and computes segment lengths when constructing immutable `RoadNetwork` graphs.
 - **Factory (`VehicleFactory`):** Instantiates concrete vehicle subclasses (`Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`) by `VehicleType`.
 - **State (`VehicleState`):** Encapsulates vehicle lifecycle states (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`).
-- **Strategy (`DriverStyleStrategy`, `SignalStrategy`):**
+- **Strategy (`DriverStyleStrategy`, `SignalStrategy`, `Scenario`):**
   - Driver styles: `AggressiveDriverStrategy`, `CautiousDriverStrategy`, `RuleFollowingDriverStrategy`
-  - Signal controllers: `FixedTimeStrategy`, `AdaptiveStrategy` (with hybrid DMP police overrides in `TrafficSignal`)
-- **Observer (`SimulationListener`):** Decouples `SimulationEngine` ticks from consumers such as `WebSocketSimulationBroadcaster` (`/ws/simulation`).
+  - Signal controllers: `FixedTimeStrategy`, `AdaptiveStrategy` (with hybrid DMP police overrides and ambulance preemption in `TrafficSignal`)
+  - Scenarios: `NormalScenario`, `RushHourScenario`, `RainScenario`, `HartalScenario`, `VipClosureScenario`, `BrokenDownBusScenario`, `WaterloggingScenario`
+- **Observer (`SimulationListener`):** Decouples `SimulationEngine` ticks from `WebSocketSimulationBroadcaster` (`/ws/simulation`) and `MetricsCollector`.
+
+## User Guide
+
+1. Start the app with `run.bat` and open `http://localhost:8080`.
+2. Use the top bar to **Play / Pause / Reset**, switch speed (**1x / 2x / 5x**), toggle **Fixed / Adaptive** signal timing, or click **+ Ambulance** to dispatch an emergency vehicle with lane yielding and signal preemption.
+3. Toggle Dhaka scenarios (**Rush Hour, Rain, Hartal, VIP Closure, Broken Bus, Waterlogging**) in the right-hand dashboard and watch live speed, jam level, and per-intersection queue charts update in real time.
+4. Enter a name under **Save / Load Setup** to persist your current configuration (including random seed) to H2, or click **Compare Fixed vs Adaptive** to run a fast 120-second headless what-if comparison.
 
 ## Package Structure (`edu.uiu.aoop.traffic`)
 

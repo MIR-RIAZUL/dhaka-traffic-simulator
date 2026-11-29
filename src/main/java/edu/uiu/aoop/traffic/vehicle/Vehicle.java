@@ -36,6 +36,8 @@ public abstract class Vehicle {
     private double y;
     private double heading;
     private double stateTimerSeconds;
+    private double totalTravelSeconds;
+    private double totalWaitSeconds;
 
     protected Vehicle(
             String id,
@@ -66,7 +68,21 @@ public abstract class Vehicle {
 
     /** Advances the vehicle along its current road for one time step using car-following and signal rules. */
     public void move(double dt, Road currentRoad, Vehicle ahead, boolean signalRed, Random random) {
+        move(dt, currentRoad, ahead, signalRed, 1.0, 1.0, random);
+    }
+
+    /** Advances the vehicle with optional environmental speed and braking multipliers. */
+    public void move(
+            double dt,
+            Road currentRoad,
+            Vehicle ahead,
+            boolean signalRed,
+            double roadSpeedMultiplier,
+            double brakingFactor,
+            Random random) {
+        totalTravelSeconds += dt;
         if (state == BrokenDownState.INSTANCE || state == ParkedState.INSTANCE) {
+            totalWaitSeconds += dt;
             stateTimerSeconds -= dt;
             if (stateTimerSeconds <= 0) {
                 state = MovingState.INSTANCE;
@@ -77,8 +93,8 @@ public abstract class Vehicle {
             }
         }
 
-        double roadLimitMps = currentRoad.getSpeedLimitKmh() / 3.6;
-        double targetSpeed = Math.min(maxSpeed, roadLimitMps);
+        double roadLimitMps = (currentRoad.getSpeedLimitKmh() / 3.6) * roadSpeedMultiplier;
+        double targetSpeed = Math.min(maxSpeed * roadSpeedMultiplier, roadLimitMps);
         double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
 
         boolean mustStopForSignal = signalRed
@@ -119,7 +135,7 @@ public abstract class Vehicle {
         }
 
         double accelLimit = maxAcceleration * driverStyle.getAccelerationFactor();
-        double decelLimit = Math.max(3.5, maxAcceleration * 2.2);
+        double decelLimit = Math.max(3.5, maxAcceleration * 2.2) * brakingFactor;
 
         if (desiredSpeed > speed) {
             acceleration = Math.min(accelLimit, (desiredSpeed - speed) / Math.max(dt, 1e-3));
@@ -132,9 +148,33 @@ public abstract class Vehicle {
 
         if (speed < 0.15 && (mustStopForSignal || gapToAhead <= minGap + 1.0)) {
             state = WaitingState.INSTANCE;
+            totalWaitSeconds += dt;
         } else {
             state = MovingState.INSTANCE;
         }
+    }
+
+    /** Yields to an approaching ambulance by slowing and shifting to an adjacent lane if available. */
+    public void yieldForAmbulance(Road currentRoad, boolean canChangeLeft, boolean canChangeRight) {
+        speed = Math.min(speed, 2.0);
+        if (canChangeRight && lane < currentRoad.getLanes() - 1) {
+            lane++;
+        } else if (canChangeLeft && lane > 0) {
+            lane--;
+        }
+    }
+
+    /** Forces a timed breakdown stop (used by BrokenDownBusScenario). */
+    public void triggerBreakdown(double durationSeconds) {
+        startTimedStop(BrokenDownState.INSTANCE, durationSeconds);
+    }
+
+    public double getTotalTravelSeconds() {
+        return totalTravelSeconds;
+    }
+
+    public double getTotalWaitSeconds() {
+        return totalWaitSeconds;
     }
 
     /** Attempts a lane change or gap-filtering maneuver when blocked by a slower vehicle ahead. */

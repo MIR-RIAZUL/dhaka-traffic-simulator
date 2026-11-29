@@ -1,22 +1,31 @@
 package edu.uiu.aoop.traffic.web;
 
+import edu.uiu.aoop.traffic.scenario.ScenarioType;
+import edu.uiu.aoop.traffic.simulation.SimulationComparator;
+import edu.uiu.aoop.traffic.simulation.SimulationComparator.ComparisonResult;
 import edu.uiu.aoop.traffic.simulation.SimulationEngine;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot;
+import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
+import java.util.EnumSet;
+import java.util.Set;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** REST controller for controlling simulation playback, speed, and signal strategy. */
+/** REST controller for simulation playback, scenario toggles, ambulance dispatch, and what-if comparisons. */
 @RestController
 @RequestMapping("/api/sim")
 public class SimulationController {
 
     private final SimulationEngine engine;
+    private final SimulationComparator comparator;
 
-    public SimulationController(SimulationEngine engine) {
+    public SimulationController(SimulationEngine engine, SimulationComparator comparator) {
         this.engine = engine;
+        this.comparator = comparator;
     }
 
     @PostMapping("/start")
@@ -49,8 +58,54 @@ public class SimulationController {
         return engine.getSnapshot();
     }
 
+    @PostMapping("/scenarios/toggle")
+    public SimulationSnapshot toggleScenario(@RequestParam ScenarioType type) {
+        engine.toggleScenario(type);
+        return engine.getSnapshot();
+    }
+
+    @GetMapping("/scenarios")
+    public Set<ScenarioType> activeScenarios() {
+        return engine.getActiveScenarios();
+    }
+
+    @PostMapping("/ambulance")
+    public VehicleSnapshot spawnAmbulance() {
+        return engine.spawnAmbulance();
+    }
+
+    @PostMapping("/compare")
+    public ComparisonResult compare(@RequestBody(required = false) CompareRequest request) {
+        String strategyA = (request != null && request.strategyA() != null) ? request.strategyA() : "FIXED";
+        String strategyB = (request != null && request.strategyB() != null) ? request.strategyB() : "ADAPTIVE";
+        Set<ScenarioType> scenariosA = (request != null && request.scenariosA() != null)
+                ? request.scenariosA()
+                : EnumSet.of(ScenarioType.RUSH_HOUR);
+        Set<ScenarioType> scenariosB = (request != null && request.scenariosB() != null)
+                ? request.scenariosB()
+                : EnumSet.of(ScenarioType.RUSH_HOUR);
+        double duration = (request != null && request.durationSeconds() > 0)
+                ? Math.min(300.0, request.durationSeconds())
+                : 120.0;
+        long seed = (request != null && request.seed() != 0) ? request.seed() : 42L;
+
+        return comparator.compare(
+                strategyA + " Signals", strategyA, scenariosA,
+                strategyB + " Signals", strategyB, scenariosB,
+                duration, seed);
+    }
+
     @GetMapping("/state")
     public SimulationSnapshot state() {
         return engine.getSnapshot();
+    }
+
+    public record CompareRequest(
+            String strategyA,
+            String strategyB,
+            Set<ScenarioType> scenariosA,
+            Set<ScenarioType> scenariosB,
+            double durationSeconds,
+            long seed) {
     }
 }

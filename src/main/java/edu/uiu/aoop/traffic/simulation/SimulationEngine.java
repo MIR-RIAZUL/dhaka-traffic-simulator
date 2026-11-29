@@ -8,7 +8,18 @@ import edu.uiu.aoop.traffic.model.Intersection;
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
+import edu.uiu.aoop.traffic.observer.MetricsCollector;
 import edu.uiu.aoop.traffic.observer.SimulationListener;
+import edu.uiu.aoop.traffic.scenario.BrokenDownBusScenario;
+import edu.uiu.aoop.traffic.scenario.HartalScenario;
+import edu.uiu.aoop.traffic.scenario.NormalScenario;
+import edu.uiu.aoop.traffic.scenario.RainScenario;
+import edu.uiu.aoop.traffic.scenario.RushHourScenario;
+import edu.uiu.aoop.traffic.scenario.Scenario;
+import edu.uiu.aoop.traffic.scenario.ScenarioModifiers;
+import edu.uiu.aoop.traffic.scenario.ScenarioType;
+import edu.uiu.aoop.traffic.scenario.VipClosureScenario;
+import edu.uiu.aoop.traffic.scenario.WaterloggingScenario;
 import edu.uiu.aoop.traffic.signal.TrafficSignal;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.SignalSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
@@ -17,59 +28,108 @@ import edu.uiu.aoop.traffic.strategy.AdaptiveStrategy;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
+import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles, signals, and observers. */
+/** Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles, signals, scenarios, and observers. */
 @Service
 public class SimulationEngine {
 
     public static final double FIXED_DT_SECONDS = 1.0 / 30.0;
     private static final int MAX_VEHICLES = 180;
+    private static final int MAX_EVENT_LOG = 15;
 
     private final RoadNetwork network;
     private final CoordinateConverter coordinateConverter;
     private final VehicleSpawner spawner;
+    private final MetricsCollector metricsCollector;
     private final Map<String, TrafficSignal> signalsByRoadId = new HashMap<>();
     private final List<TrafficSignal> signals = new ArrayList<>();
     private final List<Vehicle> vehicles = new ArrayList<>();
     private final List<SimulationListener> listeners = new CopyOnWriteArrayList<>();
-    private final Random random = new Random(42L);
-    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread thread = new Thread(r, "sim-engine-loop");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final Map<ScenarioType, Scenario> scenarioRegistry = new EnumMap<>(ScenarioType.class);
+    private final Set<ScenarioType> activeScenarios = EnumSet.of(ScenarioType.NORMAL);
+    private final Deque<String> eventLog = new ArrayDeque<>();
+    private final boolean headless;
+    private final ScheduledExecutorService executor;
 
+    private Random random;
+    private long randomSeed = 42L;
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
     private volatile int speedMultiplier = 1;
     private long tickCount = 0;
     private double simTimeSeconds = 0.0;
 
+    @Autowired
     public SimulationEngine(RoadNetwork network, CoordinateConverter coordinateConverter) {
+        this(network, coordinateConverter, 42L, false);
+    }
+
+    private SimulationEngine(
+            RoadNetwork network,
+            CoordinateConverter coordinateConverter,
+            long seed,
+            boolean headless) {
         this.network = network;
         this.coordinateConverter = coordinateConverter;
+        this.randomSeed = seed;
+        this.random = new Random(seed);
+        this.headless = headless;
         this.spawner = new VehicleSpawner(network, TrafficProfile.RUSH_HOUR);
+        this.metricsCollector = new MetricsCollector(network);
+        this.listeners.add(this.metricsCollector);
+        this.executor = headless ? null : Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "sim-engine-loop");
+            thread.setDaemon(true);
+            return thread;
+        });
+        registerScenarios();
         initSignals();
+        logEvent("Simulation initialized (seed=" + seed + ")");
+    }
+
+    /** Creates an isolated headless engine for fast-forward What-If comparisons. */
+    public static SimulationEngine createHeadless(
+            RoadNetwork network,
+            CoordinateConverter coordinateConverter,
+            long seed,
+            String strategyName,
+            Set<ScenarioType> scenarios) {
+        SimulationEngine engine = new SimulationEngine(network, coordinateConverter, seed, true);
+        engine.setSignalStrategy(strategyName);
+        if (scenarios != null && !scenarios.isEmpty()) {
+            engine.activeScenarios.clear();
+            engine.activeScenarios.addAll(scenarios);
+        }
+        return engine;
     }
 
     @PostConstruct
     public void init() {
-        // Seed a few initial vehicles and start the loop so live view is active on page load.
+        if (headless) {
+            return;
+        }
         for (int i = 0; i < 6; i++) {
             step(FIXED_DT_SECONDS);
         }
@@ -79,7 +139,9 @@ public class SimulationEngine {
 
     @PreDestroy
     public void shutdown() {
-        executor.shutdownNow();
+        if (executor != null) {
+            executor.shutdownNow();
+        }
     }
 
     public void addListener(SimulationListener listener) {
@@ -99,11 +161,14 @@ public class SimulationEngine {
     public synchronized void reset() {
         vehicles.clear();
         spawner.reset();
+        metricsCollector.reset();
         signals.clear();
         signalsByRoadId.clear();
+        this.random = new Random(randomSeed);
         initSignals();
         tickCount = 0;
         simTimeSeconds = 0.0;
+        logEvent("Simulation reset (seed=" + randomSeed + ")");
         notifyListeners(buildSnapshot());
     }
 
@@ -122,10 +187,93 @@ public class SimulationEngine {
         for (TrafficSignal signal : signals) {
             signal.setStrategy(this.signalStrategy);
         }
+        logEvent("Signal strategy set to " + this.signalStrategy.getName());
+    }
+
+    public synchronized void setSpawnRate(double spawnRate) {
+        spawner.setSpawnRatePerSecond(spawnRate);
+    }
+
+    public synchronized double getSpawnRate() {
+        return spawner.getSpawnRatePerSecond();
+    }
+
+    public synchronized void setRandomSeed(long seed) {
+        this.randomSeed = seed;
+    }
+
+    public synchronized long getRandomSeed() {
+        return randomSeed;
+    }
+
+    public synchronized Set<ScenarioType> getActiveScenarios() {
+        return Set.copyOf(activeScenarios);
+    }
+
+    public synchronized void setScenarios(Set<ScenarioType> scenarios) {
+        activeScenarios.clear();
+        if (scenarios == null || scenarios.isEmpty()) {
+            activeScenarios.add(ScenarioType.NORMAL);
+        } else {
+            activeScenarios.addAll(scenarios);
+        }
+        logEvent("Scenarios loaded: " + activeScenarios);
+    }
+
+    public synchronized boolean toggleScenario(ScenarioType type) {
+        if (type == ScenarioType.NORMAL) {
+            activeScenarios.clear();
+            activeScenarios.add(ScenarioType.NORMAL);
+            logEvent("Reset to NORMAL scenario");
+            return true;
+        }
+        activeScenarios.remove(ScenarioType.NORMAL);
+        boolean enabled;
+        if (activeScenarios.contains(type)) {
+            activeScenarios.remove(type);
+            if (activeScenarios.isEmpty()) {
+                activeScenarios.add(ScenarioType.NORMAL);
+            }
+            enabled = false;
+            logEvent("Scenario disabled: " + type);
+        } else {
+            activeScenarios.add(type);
+            enabled = true;
+            logEvent("Scenario enabled: " + type);
+            if (type == ScenarioType.BROKEN_DOWN_BUS) {
+                triggerBrokenDownBus();
+            }
+        }
+        return enabled;
+    }
+
+    public synchronized VehicleSnapshot spawnAmbulance() {
+        Vehicle ambulance = spawner.spawnAmbulance(random);
+        if (ambulance == null) {
+            return null;
+        }
+        updateVehicleCoordinates(ambulance);
+        vehicles.add(ambulance);
+        logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
+        LatLon geo = coordinateConverter.toLatLon(ambulance.getX(), ambulance.getY());
+        return new VehicleSnapshot(
+                ambulance.getId(),
+                ambulance.getType(),
+                ambulance.getState().getType(),
+                geo.lat(),
+                geo.lon(),
+                ambulance.getHeading(),
+                ambulance.getSpeed() * 3.6,
+                ambulance.getCurrentRoadId(),
+                ambulance.getLane());
     }
 
     public synchronized SimulationSnapshot getSnapshot() {
         return buildSnapshot();
+    }
+
+    public MetricsCollector getMetricsCollector() {
+        return metricsCollector;
     }
 
     /** Executes one simulation step of duration dt seconds. */
@@ -133,19 +281,25 @@ public class SimulationEngine {
         tickCount++;
         simTimeSeconds += dt;
 
+        ScenarioModifiers modifiers = computeModifiers();
+
         // 1. Spawn new vehicles at corridor entry points
-        List<Vehicle> spawned = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES);
+        List<Vehicle> spawned = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES, modifiers);
         for (Vehicle v : spawned) {
             updateVehicleCoordinates(v);
             vehicles.add(v);
         }
 
-        // 2. Group vehicles by road+lane for car-following and queue counting
+        // 2. Group vehicles by road+lane for car-following, ambulance priority, and queue counting
         Map<String, List<Vehicle>> byRoadLane = new HashMap<>();
         Map<String, Integer> queuesByApproach = new HashMap<>();
+        List<Vehicle> ambulances = new ArrayList<>();
         for (Vehicle v : vehicles) {
             String key = v.getCurrentRoadId() + "#" + v.getLane();
             byRoadLane.computeIfAbsent(key, k -> new ArrayList<>()).add(v);
+            if (v.getType() == VehicleType.AMBULANCE) {
+                ambulances.add(v);
+            }
             if (v.getState() == WaitingState.INSTANCE) {
                 queuesByApproach.merge(v.getCurrentRoadId(), 1, Integer::sum);
             }
@@ -154,12 +308,36 @@ public class SimulationEngine {
             laneVehicles.sort(Comparator.comparingDouble(Vehicle::getPositionAlongRoad));
         }
 
-        // 3. Update traffic signals
+        // 3. Update traffic signals & apply ambulance preemption
         for (TrafficSignal signal : signals) {
             signal.update(dt, queuesByApproach, random);
         }
+        for (Vehicle ambulance : ambulances) {
+            Road road = network.getRoad(ambulance.getCurrentRoadId()).orElse(null);
+            if (road != null && road.getLengthMeters() - ambulance.getPositionAlongRoad() <= 90.0) {
+                TrafficSignal signal = signalsByRoadId.get(road.getId());
+                if (signal != null) {
+                    signal.preemptForApproach(road.getId());
+                }
+            }
+            // Nearby vehicles ahead of the ambulance yield (slow and shift lane)
+            List<Vehicle> sameLane = byRoadLane.getOrDefault(
+                    ambulance.getCurrentRoadId() + "#" + ambulance.getLane(), List.of());
+            for (Vehicle other : sameLane) {
+                if (other != ambulance
+                        && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()
+                        && other.getPositionAlongRoad() - ambulance.getPositionAlongRoad() < 35.0) {
+                    Road ambRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
+                    if (ambRoad != null) {
+                        boolean canLeft = isLaneClear(byRoadLane, ambRoad.getId(), other.getLane() - 1, other);
+                        boolean canRight = isLaneClear(byRoadLane, ambRoad.getId(), other.getLane() + 1, other);
+                        other.yieldForAmbulance(ambRoad, canLeft, canRight);
+                    }
+                }
+            }
+        }
 
-        // 4. Move vehicles, handle overtaking, and advance across intersections
+        // 4. Move vehicles, apply scenario modifiers, handle overtaking, and advance across intersections
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -173,7 +351,8 @@ public class SimulationEngine {
                     vehicle.getCurrentRoadId() + "#" + vehicle.getLane(), List.of());
             Vehicle ahead = findVehicleAhead(vehicle, laneVehicles);
             TrafficSignal signal = signalsByRoadId.get(road.getId());
-            boolean signalRed = signal != null && signal.isRedForApproach(road.getId());
+            boolean roadClosed = modifiers.getClosedRoadIds().contains(road.getId());
+            boolean signalRed = roadClosed || (signal != null && signal.isRedForApproach(road.getId()));
 
             if (ahead != null) {
                 double gap = (ahead.getPositionAlongRoad() - ahead.getLength()) - vehicle.getPositionAlongRoad();
@@ -184,18 +363,24 @@ public class SimulationEngine {
                 }
             }
 
+            double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
+            double effectiveSpeedMult = modifiers.getSpeedMultiplier() * roadSpecificMult;
             double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 12.0);
             vehicle.reactToJam(queueDensity);
-            vehicle.move(dt, road, ahead, signalRed, random);
+            vehicle.move(dt, road, ahead, signalRed, effectiveSpeedMult, modifiers.getBrakingFactor(), random);
 
             if (vehicle.getPositionAlongRoad() >= road.getLengthMeters()) {
                 int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
                 if (nextIdx <= 0 || nextIdx >= vehicle.getRoute().size()) {
+                    metricsCollector.recordVehicleCompleted(
+                            vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
                     continue;
                 }
                 Road nextRoad = network.getRoad(vehicle.getRoute().get(nextIdx)).orElse(null);
                 if (nextRoad == null || !vehicle.advanceToNextRoad(nextRoad)) {
+                    metricsCollector.recordVehicleCompleted(
+                            vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
                     continue;
                 }
@@ -204,6 +389,51 @@ public class SimulationEngine {
         }
 
         notifyListeners(buildSnapshot());
+    }
+
+    private void triggerBrokenDownBus() {
+        Vehicle bus = spawner.spawnBusOnRoad(
+                BrokenDownBusScenario.TARGET_ROAD_ID,
+                List.of("R_MAIN_SB_2", "R_MAIN_SB_3", "R_MAIN_SB_4"));
+        if (bus != null) {
+            bus.triggerBreakdown(25.0);
+            updateVehicleCoordinates(bus);
+            vehicles.add(bus);
+            logEvent("Broken-down bus blocking " + BrokenDownBusScenario.TARGET_ROAD_ID + " for 25s");
+        }
+    }
+
+    private ScenarioModifiers computeModifiers() {
+        ScenarioModifiers modifiers = new ScenarioModifiers();
+        for (ScenarioType type : activeScenarios) {
+            Scenario scenario = scenarioRegistry.get(type);
+            if (scenario != null) {
+                scenario.apply(modifiers);
+            }
+        }
+        return modifiers;
+    }
+
+    private void registerScenarios() {
+        registerScenario(new NormalScenario());
+        registerScenario(new RushHourScenario());
+        registerScenario(new RainScenario());
+        registerScenario(new HartalScenario());
+        registerScenario(new VipClosureScenario());
+        registerScenario(new BrokenDownBusScenario());
+        registerScenario(new WaterloggingScenario());
+    }
+
+    private void registerScenario(Scenario scenario) {
+        scenarioRegistry.put(scenario.getType(), scenario);
+    }
+
+    private void logEvent(String message) {
+        String entry = String.format("[t=%.1fs] %s", simTimeSeconds, message);
+        eventLog.addFirst(entry);
+        while (eventLog.size() > MAX_EVENT_LOG) {
+            eventLog.removeLast();
+        }
     }
 
     private void runTickSafe() {
@@ -303,6 +533,9 @@ public class SimulationEngine {
                 running,
                 speedMultiplier,
                 signalStrategy.getName(),
+                Set.copyOf(activeScenarios),
+                List.copyOf(eventLog),
+                metricsCollector.getLatest(),
                 List.copyOf(vehicleSnapshots),
                 List.copyOf(signalSnapshots));
     }

@@ -15,7 +15,7 @@
             font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
             background: #111827;
             color: #f9fafb;
-            padding: 12px 16px;
+            padding: 10px 14px;
         }
         header {
             display: flex;
@@ -28,49 +28,62 @@
         .title-group {
             display: flex;
             align-items: baseline;
-            gap: 14px;
+            gap: 12px;
         }
         h1 {
-            font-size: 1.2rem;
+            font-size: 1.15rem;
             font-weight: 600;
         }
         #status {
-            font-size: 0.85rem;
+            font-size: 0.82rem;
             color: #d1d5db;
         }
         .controls {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            gap: 8px;
+            gap: 6px;
         }
-        .controls button,
-        .controls select {
+        button, select, input {
             background: #1f2937;
             color: #f9fafb;
             border: 1px solid #374151;
             border-radius: 5px;
-            padding: 5px 10px;
-            font-size: 0.82rem;
+            padding: 5px 9px;
+            font-size: 0.8rem;
+        }
+        button, select {
             cursor: pointer;
         }
-        .controls button:hover,
-        .controls select:hover {
+        button:hover, select:hover {
             background: #374151;
         }
-        .controls button.active {
+        button.active {
             background: #2563eb;
             border-color: #3b82f6;
         }
+        button.danger {
+            background: #991b1b;
+            border-color: #dc2626;
+        }
+        button.danger:hover {
+            background: #b91c1c;
+        }
         .telemetry {
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             color: #93c5fd;
-            margin-left: 6px;
+            margin-left: 4px;
+        }
+        .workspace {
+            display: grid;
+            grid-template-columns: 1fr 430px;
+            gap: 12px;
+            height: calc(100vh - 64px);
         }
         #map-container {
             position: relative;
             width: 100%;
-            height: 82vh;
+            height: 100%;
             border: 1px solid #374151;
             border-radius: 6px;
             overflow: hidden;
@@ -87,6 +100,117 @@
             height: 100%;
             pointer-events: none;
             z-index: 450;
+        }
+        #dashboard-panel {
+            background: #1f2937;
+            border: 1px solid #374151;
+            border-radius: 6px;
+            padding: 10px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .section-title {
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #9ca3af;
+            margin-bottom: 6px;
+        }
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+        .card {
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 5px;
+            padding: 7px 8px;
+        }
+        .card-label {
+            font-size: 0.68rem;
+            color: #9ca3af;
+        }
+        .card-value {
+            font-size: 1rem;
+            font-weight: 700;
+            color: #f9fafb;
+            margin-top: 2px;
+        }
+        .chart-box {
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 5px;
+            padding: 6px;
+            height: 125px;
+        }
+        .scenario-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+        .scenario-btn.active {
+            background: #d97706;
+            border-color: #f59e0b;
+            color: #fff;
+        }
+        .event-log {
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 5px;
+            padding: 6px 8px;
+            font-size: 0.72rem;
+            color: #d1d5db;
+            max-height: 82px;
+            overflow-y: auto;
+            line-height: 1.4;
+        }
+        .row {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+        .row input {
+            flex: 1;
+        }
+        .saved-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 90px;
+            overflow-y: auto;
+            margin-top: 6px;
+        }
+        .saved-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 4px;
+            padding: 4px 8px;
+            font-size: 0.75rem;
+        }
+        .compare-summary {
+            font-size: 0.76rem;
+            color: #a7f3d0;
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 4px;
+            padding: 6px 8px;
+            margin-top: 6px;
+        }
+        @media (max-width: 1024px) {
+            .workspace {
+                grid-template-columns: 1fr;
+                height: auto;
+            }
+            #map-container {
+                height: 60vh;
+            }
         }
     </style>
 </head>
@@ -107,24 +231,80 @@
                 <option value="FIXED">Signal: Fixed</option>
                 <option value="ADAPTIVE">Signal: Adaptive</option>
             </select>
+            <button id="btn-ambulance" class="danger" type="button">+ Ambulance</button>
             <span id="telemetry" class="telemetry">t=0.0s | Vehicles: 0</span>
         </div>
     </header>
 
-    <div id="map-container">
-        <div id="leaflet-map"></div>
-        <canvas id="map"></canvas>
+    <div class="workspace">
+        <div id="map-container">
+            <div id="leaflet-map"></div>
+            <canvas id="map"></canvas>
+        </div>
+
+        <aside id="dashboard-panel">
+            <div>
+                <div class="section-title">Live Corridor Metrics</div>
+                <div class="cards">
+                    <div class="card"><div class="card-label">Avg Speed</div><div id="m-speed" class="card-value">0.0 km/h</div></div>
+                    <div class="card"><div class="card-label">Vehicles</div><div id="m-vehicles" class="card-value">0</div></div>
+                    <div class="card"><div class="card-label">Jam Level</div><div id="m-jam" class="card-value">0 / 100</div></div>
+                    <div class="card"><div class="card-label">Avg Wait</div><div id="m-wait" class="card-value">0.0 s</div></div>
+                    <div class="card"><div class="card-label">Completed</div><div id="m-completed" class="card-value">0</div></div>
+                    <div class="card"><div class="card-label">Ambulance</div><div id="m-ambulance" class="card-value">--</div></div>
+                </div>
+            </div>
+
+            <div class="chart-box"><canvas id="chart-speed"></canvas></div>
+            <div class="chart-box"><canvas id="chart-jam"></canvas></div>
+            <div class="chart-box"><canvas id="chart-queues"></canvas></div>
+
+            <div>
+                <div class="section-title">Scenarios (Toggle Live)</div>
+                <div class="scenario-grid">
+                    <button class="scenario-btn active" data-scenario="NORMAL" type="button">Normal</button>
+                    <button class="scenario-btn" data-scenario="RUSH_HOUR" type="button">Rush Hour</button>
+                    <button class="scenario-btn" data-scenario="RAIN" type="button">Rain</button>
+                    <button class="scenario-btn" data-scenario="HARTAL" type="button">Hartal</button>
+                    <button class="scenario-btn" data-scenario="VIP_CLOSURE" type="button">VIP Closure</button>
+                    <button class="scenario-btn" data-scenario="BROKEN_DOWN_BUS" type="button">Broken Bus</button>
+                    <button class="scenario-btn" data-scenario="WATERLOGGING" type="button">Waterlogging</button>
+                </div>
+            </div>
+
+            <div>
+                <div class="section-title">Event Log</div>
+                <div id="event-log" class="event-log">Waiting for events...</div>
+            </div>
+
+            <div>
+                <div class="section-title">Save / Load Setup (H2)</div>
+                <div class="row">
+                    <input id="config-name" type="text" placeholder="Setup name (e.g. Rain + Adaptive)" />
+                    <button id="btn-save-config" type="button">Save</button>
+                </div>
+                <div id="saved-configs" class="saved-list"></div>
+            </div>
+
+            <div>
+                <div class="section-title">What-If Comparison (120s Headless)</div>
+                <div class="row">
+                    <button id="btn-compare" type="button">Compare Fixed vs Adaptive</button>
+                    <span id="compare-progress" style="font-size: 0.75rem; color: #9ca3af;"></span>
+                </div>
+                <div id="compare-summary" class="compare-summary" style="display: none;"></div>
+                <div class="chart-box" style="margin-top: 6px; height: 130px;"><canvas id="chart-compare"></canvas></div>
+            </div>
+        </aside>
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <script>
         const statusEl = document.getElementById("status");
-
         fetch("/api/health")
             .then((response) => {
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`);
-                }
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 return response.json();
             })
             .then((data) => {
@@ -134,6 +314,7 @@
                 statusEl.textContent = `Backend: error (${err.message})`;
             });
     </script>
+    <script src="/js/dashboard.js"></script>
     <script src="/js/map.js"></script>
 </body>
 </html>
