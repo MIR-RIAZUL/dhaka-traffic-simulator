@@ -63,3 +63,15 @@ Initially, `SimulationComparator.runHeadlessForHour` ran `60.0 s` and took a sin
 | `23:00` | `0.18 → 0.16` | `0.98 → 1.00` | `21.2` | `27.9` | `20–35` (Published off-peak) |
 
 Result: **24 of 24 hours in range** (`24h` weekday average: `16.8 km/h`; morning peak `7.7–8.6 km/h`, evening peak `7.4–9.0 km/h`, off-peak `21.7–27.9 km/h`).
+
+## Realism Model Upgrade (IDM, Continuous Lateral, Pedestrians & `--validate`)
+
+After upgrading car-following to the **Intelligent Driver Model (IDM)** (`IdmParams`, `IdmModel`), continuous lateral gap-filtering, crossing/jaywalking pedestrians (`PedestrianManager`), bus stop dwell (`BUS_STOPS`), and curbside encroachment (`ENCROACHMENT`), parameters were re-calibrated and verified across 10 random seeds (`42–51`) via `ValidationRunner` (`--validate`):
+
+- **`TrafficProfile.RUSH_HOUR` & `OFF_PEAK`:** `RUSH_HOUR` `baseSpeedMultiplier` `0.68 → 0.74` (to keep 300s `seed=42` rush-hour average inside `7–10 km/h` with zero-overlap IDM); `OFF_PEAK` `spawnsPerSecond` `1.4 → 0.75 veh/s`, `baseSpeedMultiplier` `1.00 → 1.28`, and off-peak pedestrian demand multiplier `0.25` (**ASSUMPTION**) to keep off-peak speeds inside `20–35 km/h` alongside `11 km/h` rickshaws.
+- **Weekday peak `speedMultiplier` (`time-of-day.json`):** `08:00` (`0.40 → 0.44`), `09:00` (`0.38 → 0.43`), `10:00` (`0.42 → 0.45`), `17:00` (`0.40 → 0.44`), `18:00` (`0.36 → 0.41`), `19:00` (`0.38 → 0.43`), `20:00` (`0.38 → 0.43`).
+- **Labeled Model Assumptions:**
+  - IDM defaults per class (`IdmParams`): `RICKSHAW` (`11 km/h`, `T=1.1s`, `s0=0.8m`), `MOTORBIKE` (`45 km/h`, `T=0.9s`, `s0=0.9m`), `CNG` (`32 km/h`, `T=1.2s`, `s0=1.2m`), `CAR` (`40 km/h`, `T=1.5s`, `s0=1.8m`), `BUS` (`28 km/h`, `T=1.8s`, `s0=2.2m`), `AMBULANCE` (`55 km/h`, `T=1.0s`, `s0=1.5m`).
+  - Pedestrians (`PedestrianManager`): `1.2–1.4 m/s` walking speed, `12%` baseline jaywalking (scaled by `ChaosProfile`), `0.85x` speed in rain.
+  - Environment: Rain (`0.75x` speed, `1.25x` headway, `0.70` braking), Waterlogging (`0.40x` on 6 Karwan Bazar links), Night (`1.12x` headway for `20:00–05:59`), Bus Stops (`8–15s` dwell), Encroachment (`1.4–2.2 m` right-curb narrowing).
+- **10-Seed Validation (`docs/validation.md`):** Weekday Peak (`09:00`) `7.43 ± 0.41 km/h` (target `7.0–10.0 km/h`); Off-Peak (`04:00`) `23.32 ± 3.00 km/h` (target `20.0–35.0 km/h`); `0` bounding-box overlaps over 7,200 ticks (`550` max vehicles, `0.942 ms/tick`).

@@ -10,7 +10,12 @@ import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.observer.MetricsCollector;
 import edu.uiu.aoop.traffic.observer.SimulationListener;
+import edu.uiu.aoop.traffic.pedestrian.Pedestrian;
+import edu.uiu.aoop.traffic.pedestrian.PedestrianManager;
 import edu.uiu.aoop.traffic.scenario.BrokenDownBusScenario;
+import edu.uiu.aoop.traffic.scenario.BusStopsScenario;
+import edu.uiu.aoop.traffic.scenario.EncroachmentScenario;
+import edu.uiu.aoop.traffic.scenario.EncroachmentZone;
 import edu.uiu.aoop.traffic.scenario.HartalScenario;
 import edu.uiu.aoop.traffic.scenario.NormalScenario;
 import edu.uiu.aoop.traffic.scenario.RainScenario;
@@ -20,7 +25,9 @@ import edu.uiu.aoop.traffic.scenario.ScenarioModifiers;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.scenario.VipClosureScenario;
 import edu.uiu.aoop.traffic.scenario.WaterloggingScenario;
+import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.signal.TrafficSignal;
+import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.PedestrianSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.SignalSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
 import edu.uiu.aoop.traffic.state.WaitingState;
@@ -28,6 +35,7 @@ import edu.uiu.aoop.traffic.strategy.AdaptiveStrategy;
 import edu.uiu.aoop.traffic.strategy.ChaosProfile;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
+import edu.uiu.aoop.traffic.strategy.IdmModel;
 import edu.uiu.aoop.traffic.strategy.JsonTimeOfDayProfile;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
 import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
@@ -77,6 +85,8 @@ public class SimulationEngine {
     private final boolean headless;
     private final ScheduledExecutorService executor;
     private final TimeOfDayProfile timeOfDayProfile;
+    private final SpatialGrid spatialGrid = new SpatialGrid();
+    private final PedestrianManager pedestrianManager;
 
     private Random random;
     private long randomSeed = 42L;
@@ -116,6 +126,7 @@ public class SimulationEngine {
         this.random = new Random(seed);
         this.headless = headless;
         this.spawner = new VehicleSpawner(network, trafficProfile);
+        this.pedestrianManager = new PedestrianManager(network);
         this.metricsCollector = new MetricsCollector(network);
         this.listeners.add(this.metricsCollector);
         this.executor = headless ? null : Executors.newSingleThreadScheduledExecutor(r -> {
@@ -204,6 +215,8 @@ public class SimulationEngine {
 
     public synchronized void reset() {
         vehicles.clear();
+        pedestrianManager.reset();
+        spatialGrid.rebuild(vehicles);
         spawner.reset();
         metricsCollector.reset();
         signals.clear();
@@ -365,6 +378,18 @@ public class SimulationEngine {
         return metricsCollector;
     }
 
+    public SpatialGrid getSpatialGrid() {
+        return spatialGrid;
+    }
+
+    public PedestrianManager getPedestrianManager() {
+        return pedestrianManager;
+    }
+
+    public synchronized List<Vehicle> getVehiclesSnapshotInternal() {
+        return List.copyOf(vehicles);
+    }
+
     /** Executes one simulation step of duration dt seconds. */
     public synchronized void step(double dt) {
         tickCount++;
@@ -376,13 +401,11 @@ public class SimulationEngine {
 
         ScenarioModifiers modifiers = computeModifiers();
 
-        // 1. Group existing vehicles by road+lane to enforce spawn capacity & car-following
-        Map<String, List<Vehicle>> byRoadLane = new HashMap<>();
+        // 1. Rebuild spatial grid & per-road sorted index
+        spatialGrid.rebuild(vehicles);
         Map<String, Integer> queuesByApproach = new HashMap<>();
         List<Vehicle> ambulances = new ArrayList<>();
         for (Vehicle v : vehicles) {
-            String key = v.getCurrentRoadId() + "#" + v.getLane();
-            byRoadLane.computeIfAbsent(key, k -> new ArrayList<>()).add(v);
             if (v.getType() == VehicleType.AMBULANCE) {
                 ambulances.add(v);
             }
@@ -390,23 +413,29 @@ public class SimulationEngine {
                 queuesByApproach.merge(v.getCurrentRoadId(), 1, Integer::sum);
             }
         }
-        for (List<Vehicle> laneVehicles : byRoadLane.values()) {
-            laneVehicles.sort(Comparator.comparingDouble(Vehicle::getPositionAlongRoad));
-        }
 
-        // 2. Spawn new vehicles if entry lane has physical space (no impossible overlap)
+        // 2. Spawn new vehicles if entry envelope has physical space (no overlap)
         List<Vehicle> candidates = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES, modifiers);
         for (Vehicle v : candidates) {
-            if (hasSpawnClearance(byRoadLane, v)) {
+            Road spawnRoad = network.getRoad(v.getCurrentRoadId()).orElse(null);
+            v.ensureLateralInitialized(spawnRoad);
+            if (spatialGrid.hasSpawnClearance(v)) {
                 updateVehicleCoordinates(v);
                 vehicles.add(v);
-                byRoadLane.computeIfAbsent(v.getCurrentRoadId() + "#" + v.getLane(), k -> new ArrayList<>()).add(0, v);
+                spatialGrid.addOnRoad(v);
             }
         }
+        if (!candidates.isEmpty()) {
+            spatialGrid.rebuild(vehicles);
+        }
 
-        // 3. Update traffic signals & apply ambulance preemption
+        // 3. Update traffic signals (logging HYBRID police overrides) & ambulance preemption
         for (TrafficSignal signal : signals) {
+            boolean wasPolice = signal.isPoliceOverrideActive();
             signal.update(dt, queuesByApproach, random);
+            if (!wasPolice && signal.isPoliceOverrideActive()) {
+                logEvent("DMP police override active at " + signal.getIntersectionId());
+            }
         }
         for (Vehicle ambulance : ambulances) {
             Road road = network.getRoad(ambulance.getCurrentRoadId()).orElse(null);
@@ -416,23 +445,40 @@ public class SimulationEngine {
                     signal.preemptForApproach(road.getId());
                 }
             }
-            List<Vehicle> sameLane = byRoadLane.getOrDefault(
-                    ambulance.getCurrentRoadId() + "#" + ambulance.getLane(), List.of());
-            for (Vehicle other : sameLane) {
-                if (other != ambulance
-                        && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()
-                        && other.getPositionAlongRoad() - ambulance.getPositionAlongRoad() < 35.0) {
+            for (Vehicle other : spatialGrid.queryNearby(ambulance.getX(), ambulance.getY(), 32.0)) {
+                if (other != ambulance && other.getCurrentRoadId().equals(ambulance.getCurrentRoadId())
+                        && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()) {
                     Road ambRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
                     if (ambRoad != null) {
-                        boolean canLeft = isLaneClear(byRoadLane, ambRoad.getId(), other.getLane() - 1, other);
-                        boolean canRight = isLaneClear(byRoadLane, ambRoad.getId(), other.getLane() + 1, other);
-                        other.yieldForAmbulance(ambRoad, canLeft, canRight);
+                        other.yieldForAmbulance(ambRoad, other.getLane() > 0, other.getLane() < ambRoad.getLanes() - 1);
                     }
                 }
             }
         }
 
-        // 4. Move vehicles, apply profile/scenario/chaos modifiers, handle overtaking, and advance
+        // 4. Update pedestrian agents (hourly demand & rain crossing speed)
+        int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
+        int simHour = totalMins / 60;
+        int simMinute = totalMins % 60;
+        double pedDemandMult = trafficProfile == TrafficProfile.OFF_PEAK
+                ? 0.25
+                : timeOfDayProfile.getSpawnMultiplier(dayType, simHour, simMinute);
+        pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random);
+
+        double baseSpeedMult;
+        if (customBaseSpeedMultiplier >= 0.0) {
+            baseSpeedMult = customBaseSpeedMultiplier;
+        } else if (trafficProfile == TrafficProfile.TIME_OF_DAY) {
+            baseSpeedMult = timeOfDayProfile.getSpeedMultiplier(dayType, simHour, simMinute);
+        } else {
+            baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
+        }
+        double nightHeadwayMult = (simHour >= 20 || simHour < 6) ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
+        double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult;
+
+        Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
+
+        // 5. Move vehicles with IDM, continuous lateral filtering, junction rules, stops & pedestrians
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -442,58 +488,113 @@ public class SimulationEngine {
                 continue;
             }
 
-            List<Vehicle> laneVehicles = byRoadLane.getOrDefault(
-                    vehicle.getCurrentRoadId() + "#" + vehicle.getLane(), List.of());
-            Vehicle ahead = findVehicleAhead(vehicle, laneVehicles);
+            List<Vehicle> sameRoad = spatialGrid.getOnRoad(road.getId());
             TrafficSignal signal = signalsByRoadId.get(road.getId());
             boolean roadClosed = modifiers.getClosedRoadIds().contains(road.getId());
-            boolean signalRed = roadClosed || (signal != null && signal.isRedForApproach(road.getId()));
+            SignalPhase phase = roadClosed
+                    ? SignalPhase.RED
+                    : (signal != null ? signal.getPhaseForApproach(road.getId()) : SignalPhase.GREEN);
 
-            if (ahead != null) {
-                double gap = (ahead.getPositionAlongRoad() - ahead.getLength()) - vehicle.getPositionAlongRoad();
-                if (gap < 6.0 && ahead.getSpeed() < vehicle.getMaxSpeed() * 0.5) {
-                    boolean canLeft = isLaneClear(byRoadLane, road.getId(), vehicle.getLane() - 1, vehicle);
-                    boolean canRight = isLaneClear(byRoadLane, road.getId(), vehicle.getLane() + 1, vehicle);
-                    if (random.nextDouble() < chaosProfile.getOvertakeBonus() || true) {
-                        vehicle.overtake(road, canLeft, canRight, random);
+            // Karwan Bazar roundabout entry yielding when not under police override
+            if (phase == SignalPhase.GREEN && kbNode != null && signal != null
+                    && "I_KARWAN_BAZAR".equals(signal.getIntersectionId())
+                    && !signal.isPoliceOverrideActive()
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 24.0) {
+                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 15.0);
+                boolean circulating = false;
+                for (Vehicle other : nearKb) {
+                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId())) {
+                        circulating = true;
+                        break;
+                    }
+                }
+                if (circulating) {
+                    phase = SignalPhase.RED;
+                }
+            }
+
+            int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
+            String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
+                    ? vehicle.getRoute().get(nextIdx)
+                    : null;
+            boolean downstreamClear = nextRoadId == null || spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle);
+
+            // Bus stop dwell check
+            if (modifiers.isBusStopsEnabled()
+                    && vehicle.getType() == VehicleType.BUS
+                    && !vehicle.hasStoppedAtBusZone(road.getId())) {
+                for (EncroachmentZone stop : EncroachmentZone.BUS_STOP_ZONES) {
+                    if (stop.getRoadId().equals(road.getId()) && stop.contains(vehicle.getPositionAlongRoad())) {
+                        double dwell = BusStopsScenario.MIN_DWELL_SECONDS
+                                + random.nextDouble() * (BusStopsScenario.MAX_DWELL_SECONDS - BusStopsScenario.MIN_DWELL_SECONDS);
+                        vehicle.triggerBusDwell(road.getId(), dwell);
+                        break;
                     }
                 }
             }
 
-            double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
-            double baseSpeedMult;
-            if (customBaseSpeedMultiplier >= 0.0) {
-                baseSpeedMult = customBaseSpeedMultiplier;
-            } else if (trafficProfile == TrafficProfile.TIME_OF_DAY) {
-                int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
-                baseSpeedMult = timeOfDayProfile.getSpeedMultiplier(dayType, totalMins / 60, totalMins % 60);
-            } else {
-                baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
+            // Curbside encroachment width reduction
+            double rightCurbReduction = 0.0;
+            if (modifiers.isEncroachmentEnabled()) {
+                for (EncroachmentZone zone : EncroachmentZone.ENCROACHMENT_ZONES) {
+                    if (zone.getRoadId().equals(road.getId()) && zone.contains(vehicle.getPositionAlongRoad())) {
+                        rightCurbReduction = Math.max(rightCurbReduction, zone.getWidthReductionMeters());
+                    }
+                }
             }
+
+            double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road);
+            double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
-            double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 12.0);
+
+            double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 14.0);
             vehicle.reactToJam(queueDensity);
-            vehicle.move(dt, road, ahead, signalRed, effectiveSpeedMult, modifiers.getBrakingFactor(), chaosProfile, random);
+            vehicle.moveWithIdm(
+                    dt,
+                    road,
+                    sameRoad,
+                    phase,
+                    downstreamClear,
+                    pedDist,
+                    rightCurbReduction,
+                    effectiveSpeedMult,
+                    effectiveHeadwayMult,
+                    modifiers.getBrakingFactor(),
+                    chaosProfile,
+                    random);
 
             if (vehicle.getPositionAlongRoad() >= road.getLengthMeters()) {
-                int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
-                if (nextIdx <= 0 || nextIdx >= vehicle.getRoute().size()) {
+                if (nextRoadId == null) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
                     continue;
                 }
-                Road nextRoad = network.getRoad(vehicle.getRoute().get(nextIdx)).orElse(null);
-                if (nextRoad == null || !vehicle.advanceToNextRoad(nextRoad)) {
+                Road nextRoad = network.getRoad(nextRoadId).orElse(null);
+                if (nextRoad == null) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
                     continue;
+                }
+                if (!spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle)) {
+                    // Hold at exit until entry space clears (prevents cross-road overlap)
+                    vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
+                            rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
+                            modifiers.getBrakingFactor(), chaosProfile, random);
+                } else if (!vehicle.advanceToNextRoad(nextRoad)) {
+                    metricsCollector.recordVehicleCompleted(
+                            vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
+                    iterator.remove();
+                    continue;
+                } else {
+                    spatialGrid.addOnRoad(vehicle);
                 }
             }
             updateVehicleCoordinates(vehicle);
         }
 
+        spatialGrid.rebuild(vehicles);
         notifyListeners(buildSnapshot());
     }
 
@@ -537,6 +638,8 @@ public class SimulationEngine {
         registerScenario(new VipClosureScenario());
         registerScenario(new BrokenDownBusScenario());
         registerScenario(new WaterloggingScenario());
+        registerScenario(new BusStopsScenario());
+        registerScenario(new EncroachmentScenario());
     }
 
     private void registerScenario(Scenario scenario) {
@@ -650,6 +753,16 @@ public class SimulationEngine {
                     new LinkedHashMap<>(s.getApproachPhases())));
         }
 
+        List<PedestrianSnapshot> pedSnapshots = new ArrayList<>(pedestrianManager.getPedestrians().size());
+        for (Pedestrian p : pedestrianManager.getPedestrians()) {
+            LatLon geo = coordinateConverter.toLatLon(p.getX(), p.getY());
+            pedSnapshots.add(new PedestrianSnapshot(
+                    p.getId(),
+                    Math.round(geo.lat() * 1_000_000.0) / 1_000_000.0,
+                    Math.round(geo.lon() * 1_000_000.0) / 1_000_000.0,
+                    p.isJaywalking()));
+        }
+
         int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
         int simHour = totalMins / 60;
         int simMinute = totalMins % 60;
@@ -670,7 +783,8 @@ public class SimulationEngine {
                 List.copyOf(eventLog),
                 metricsCollector.getLatest(),
                 List.copyOf(vehicleSnapshots),
-                List.copyOf(signalSnapshots));
+                List.copyOf(signalSnapshots),
+                List.copyOf(pedSnapshots));
     }
 
     private void notifyListeners(SimulationSnapshot snapshot) {

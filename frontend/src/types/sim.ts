@@ -10,7 +10,9 @@ export type ScenarioType =
   | "HARTAL"
   | "VIP_CLOSURE"
   | "BROKEN_DOWN_BUS"
-  | "WATERLOGGING";
+  | "WATERLOGGING"
+  | "BUS_STOPS"
+  | "ENCROACHMENT";
 
 export interface VehicleSnapshot {
   id: string;
@@ -45,6 +47,14 @@ export interface MetricsSnapshot {
   queueLengthByIntersection: Record<string, number>;
   vehiclesCompleted: number;
   ambulanceTravelSeconds: number;
+  activePedestrians?: number;
+}
+
+export interface PedestrianSnapshot {
+  id: string;
+  lat: number;
+  lon: number;
+  jaywalking: boolean;
 }
 
 export interface SimulationSnapshot {
@@ -63,6 +73,7 @@ export interface SimulationSnapshot {
   metrics: MetricsSnapshot;
   vehicles: VehicleSnapshot[];
   signals: SignalSnapshot[];
+  pedestrians?: PedestrianSnapshot[];
 }
 
 export interface NetworkNode {

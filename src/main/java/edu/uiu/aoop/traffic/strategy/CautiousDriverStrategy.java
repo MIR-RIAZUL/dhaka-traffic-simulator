@@ -27,4 +27,24 @@ public final class CautiousDriverStrategy implements DriverStyleStrategy {
     public double getRedLightComplianceProbability() {
         return 1.0;
     }
+
+    @Override
+    public double getTimeHeadwayFactor() {
+        return 1.30; // ASSUMPTION: larger safety headway
+    }
+
+    @Override
+    public double getGapFactor() {
+        return 1.35; // ASSUMPTION
+    }
+
+    @Override
+    public double getComfortableDecelFactor() {
+        return 0.85; // ASSUMPTION: gentler braking
+    }
+
+    @Override
+    public double getDesiredSpeedFactor() {
+        return 0.90; // ASSUMPTION
+    }
 }

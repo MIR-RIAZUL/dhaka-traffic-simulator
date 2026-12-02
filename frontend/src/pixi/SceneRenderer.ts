@@ -91,6 +91,7 @@ export class SceneRenderer {
   private congestionLayer = new Graphics();
   private queueLabelsContainer = new Container();
   private signalsLayer = new Graphics();
+  private pedestriansLayer = new Graphics();
   private signalTimersContainer = new Container();
   private vehiclesContainer = new Container();
   private effectsLayer = new Container();
@@ -157,6 +158,7 @@ export class SceneRenderer {
         this.congestionLayer,
         this.queueLabelsContainer,
         this.signalsLayer,
+        this.pedestriansLayer,
         this.signalTimersContainer,
         this.vehiclesContainer
       );
@@ -886,6 +888,20 @@ export class SceneRenderer {
         lbl.scale.set(0.32);
         lbl.position.set(mid.x, mid.y);
         this.queueLabelsContainer.addChild(lbl);
+      }
+    }
+
+    // 3. Pedestrians (small crisp figures: cyan/white at zebra, amber if jaywalking)
+    this.pedestriansLayer.clear();
+    if (this.simState?.pedestrians) {
+      for (const ped of this.simState.pedestrians) {
+        const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
+        if (Math.hypot(x, y) > sr) continue;
+        this.pedestriansLayer.circle(x + 0.15, y + 0.15, 0.55).fill({ color: 0x0f172a, alpha: 0.35 });
+        this.pedestriansLayer
+          .circle(x, y, 0.52)
+          .fill(ped.jaywalking ? 0xf59e0b : 0x38bdf8)
+          .stroke({ width: 0.18, color: 0xf8fafc });
       }
     }
   }

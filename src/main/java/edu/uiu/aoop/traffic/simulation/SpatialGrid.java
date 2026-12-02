@@ -35,6 +35,10 @@ public final class SpatialGrid {
         return byRoad.getOrDefault(roadId, List.of());
     }
 
+    public void addOnRoad(Vehicle v) {
+        byRoad.computeIfAbsent(v.getCurrentRoadId(), k -> new ArrayList<>()).add(v);
+    }
+
     public List<Vehicle> queryNearby(double x, double y, double radiusMeters) {
         int minCx = (int) Math.floor((x - radiusMeters) / CELL_SIZE_METERS);
         int maxCx = (int) Math.floor((x + radiusMeters) / CELL_SIZE_METERS);

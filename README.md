@@ -8,8 +8,9 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 - **8 Focused Scene Views & Corridor Overview:** Switch between 4 junction scenes (`Farmgate`, `Karwan Bazar`, `Bangla Motor`, `Shahbag`) and 4 key stretch/approach scenes (`Farmgate–Karwan`, `Karwan–Bangla`, `Bangla–Shahbag`, `Panthapath`) defined in `src/main/resources/network/scenes.json`, complete with a schematic corridor overview strip, scene-locked bounds, and per-scene mini metrics while full-corridor simulation continues uninterrupted.
 - **Offline Vector Base Map & Realistic Roads:** Default offline GeoJSON base map (`src/main/resources/network/scenes/*.geojson`, © OpenStreetMap contributors (ODbL)) rendered in WebGL via PixiJS v8 (`SceneRenderer`) with muted buildings, parks, water, footways, non-simulated roads, and raised metro/flyover structures. Simulated roads feature textured asphalt, curbs, sidewalks, lane dividers, medians, zebra crossings, stop lines, 3-light signal heads on poles, and opt-in curb-strip congestion indicators.
 - **Heterogeneous Dhaka Vehicles (3× Procedural Sprites):** `Rickshaw`, `CNG`, `Bus` (Dhaka liveries), `Car` (muted real paint colors, mirrors, windows), `Motorbike` (rider + helmet), and `Ambulance` (red cross + flashing lightbar) with soft shadows, headlights, glowing brake lights, and smooth client interpolation.
-- **Chaos Slider & Driver Strategies:** `ChaosProfile` (`0–100`) layered over `Aggressive`, `Cautious`, and `RuleFollowing` driver strategies.
-- **Signals, Ambulance Priority & Scenarios:** `Fixed` vs. `Adaptive` signals with hybrid DMP police overrides, emergency ambulance lane yielding & signal preemption, plus 7 live-toggleable scenarios (`Normal`, `Rush Hour`, `Rain`, `Hartal`, `VIP Closure`, `Broken Bus`, `Waterlogging`).
+- **Intelligent Driver Model (IDM) & Continuous Lateral Filtering:** Per-vehicle-class IDM car-following (`IdmModel`, `IdmParams`) with continuous lateral positions inside road width, gap filtering for motorbikes/rickshaws/CNGs, lane centering for cars/buses, a `10 m × 10 m` `SpatialGrid` for `0.94 ms/tick` 30 Hz performance at 550 vehicles, and strict zero-overlap bounding-box guarantees.
+- **Chaos Slider & Driver Strategies:** `ChaosProfile` (`0–100`) layered over `Aggressive`, `Cautious`, and `RuleFollowing` driver strategies, including yellow-light dilemma behavior, once-per-approach red-light running, blocking-the-box queue spillback, and Karwan Bazar roundabout yielding.
+- **Signals, Pedestrians, Ambulance Priority & Scenarios:** `Fixed` vs. `Adaptive` signals with hybrid DMP police overrides, crossing/jaywalking `Pedestrian` agents (`PedestrianManager`), emergency ambulance lane yielding & signal preemption, plus 9 live-toggleable scenarios (`Normal`, `Rush Hour`, `Rain`, `Hartal`, `VIP Closure`, `Broken Bus`, `Waterlogging`, `Bus Stops`, `Encroachment`).
 - **Live Dashboard, Calibration & What-If Comparison:** Real-time Chart.js speed/jam/queue charts, research calibration indicator, H2 Save/Load (`ScenarioConfig`), 120s headless Fixed vs. Adaptive comparison, vehicle click-to-follow camera, and 3-minute scripted **Demo Mode**.
 - **Time-of-Day Model & 24-Hour Sweep:** Simulated clock (`00:00–23:59`) with `Weekday`, `Friday`, and `Weekend` hourly profiles loaded from `profiles/time-of-day.json`, plus a one-click headless 24-hour speed/jam sweep chart.
 - **Real-World Reference Check & Auto-Match (H2):** Enter observed corridor speeds (e.g., from Google Maps typical traffic) by day type and hour, compare against simulated speeds with Green/Yellow/Red indicators, and run **Auto-match** (`REAL_MATCHED`) via `SimulationComparator`.
@@ -39,11 +40,15 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
    - Scenes API: `http://localhost:8080/api/scenes`
    - Reference API: `http://localhost:8080/api/reference`
    - H2 Console: `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:dhakatraffic`, user: `sa`, empty password)
-5. Capture headless WebGL verification screenshots (while running):
+5. Run the headless model validation suite (writes `docs/validation.md` and charts in `docs/validation/`):
+   ```cmd
+   mvn spring-boot:run -Dspring-boot.run.arguments="--validate"
+   ```
+6. Capture headless WebGL verification screenshots (while running):
    ```cmd
    verify-map.bat docs\screenshots\pixi-farmgate.png farmgate
    ```
-6. Re-fetch offline OpenStreetMap vector GeoJSON for all 8 scenes (optional; pre-bundled in `src/main/resources/network/scenes/`):
+7. Re-fetch offline OpenStreetMap vector GeoJSON for all 8 scenes (optional; pre-bundled in `src/main/resources/network/scenes/`):
    ```cmd
    python tools/fetch_scenes_geojson.py
    ```
@@ -56,12 +61,13 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 - `vehicle` — `Vehicle` base class & `Rickshaw`, `CNG`, `Bus`, `Car`, `Motorbike`, `Ambulance`
 - `factory` — `VehicleFactory`, `VehicleSpawner`, `TrafficProfile`
 - `state` — `VehicleState` (`MovingState`, `WaitingState`, `BrokenDownState`, `ParkedState`)
-- `strategy` — `DriverStyleStrategy`, `ChaosProfile`, `SignalStrategy` (`FixedTimeStrategy`, `AdaptiveStrategy`)
+- `strategy` — `IdmParams`, `IdmModel`, `DriverStyleStrategy`, `ChaosProfile`, `SignalStrategy` (`FixedTimeStrategy`, `AdaptiveStrategy`), `TimeOfDayProfile`
 - `signal` — `TrafficSignal`, `SignalPhase`
-- `scenario` — `Scenario` interface & 7 Dhaka scenario implementations, `ScenarioModifiers`
+- `scenario` — `Scenario` interface & 9 Dhaka scenario implementations, `ScenarioModifiers`, `EncroachmentZone`
 - `observer` — `SimulationListener`, `MetricsCollector`, `MetricsSnapshot`
 - `reference` — `RealWorldObservation`, `RealWorldObservationRepository`, `RealWorldReferenceService`, `RealWorldReferenceController`
-- `simulation` — `SimulationEngine` (30 Hz loop & headless mode), `SimulationSnapshot`, `SimulationComparator`
+- `simulation` — `SimulationEngine` (30 Hz loop & headless mode), `SpatialGrid`, `Pedestrian`, `PedestrianManager`, `SimulationSnapshot`, `SimulationComparator`
+- `validation` — `ValidationRunner` (`--validate` headless verification suite & chart generator)
 - `persistence` — `ScenarioConfig` JPA entity & `ScenarioConfigRepository`
 - `web` — `HealthController`, `NetworkController`, `SimulationController`, `ConfigController`, `WebSocketSimulationBroadcaster`
 
@@ -77,7 +83,7 @@ A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Ave
 - [Final Presentation (PPTX)](docs/presentation/Final_Presentation.pptx)
 - [5-Minute Demo Script](docs/demo-script.md)
 - [OOP & Design Patterns Mapping](docs/oop-concepts.md)
-- [Calibration Notes](docs/calibration.md)
+- [Calibration Notes](docs/calibration.md) & [Headless Validation Report](docs/validation.md)
 - [Dhaka Corridor Research Data](docs/research/dhaka-corridor-data.md) & [Data Gaps](docs/research/data-gaps.md)
 - [UML Diagrams (Mermaid + PNG)](docs/uml/)
 

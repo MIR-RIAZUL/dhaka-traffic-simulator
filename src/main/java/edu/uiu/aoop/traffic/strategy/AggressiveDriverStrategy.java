@@ -27,4 +27,24 @@ public final class AggressiveDriverStrategy implements DriverStyleStrategy {
     public double getRedLightComplianceProbability() {
         return 0.85;
     }
+
+    @Override
+    public double getTimeHeadwayFactor() {
+        return 0.78; // ASSUMPTION: tight Dhaka aggressive headway
+    }
+
+    @Override
+    public double getGapFactor() {
+        return 0.75; // ASSUMPTION
+    }
+
+    @Override
+    public double getComfortableDecelFactor() {
+        return 1.25; // ASSUMPTION: harder late braking
+    }
+
+    @Override
+    public double getDesiredSpeedFactor() {
+        return 1.08; // ASSUMPTION
+    }
 }

@@ -36,6 +36,8 @@ const SCENARIO_BUTTONS: Array<{ type: ScenarioType; label: string }> = [
   { type: "VIP_CLOSURE", label: "VIP Closure" },
   { type: "BROKEN_DOWN_BUS", label: "Broken Bus" },
   { type: "WATERLOGGING", label: "Waterlogging" },
+  { type: "BUS_STOPS", label: "Bus Stops" },
+  { type: "ENCROACHMENT", label: "Encroachment" },
 ];
 
 function getPublishedBand(dayType: DayType): Array<[number, number]> {
@@ -258,7 +260,10 @@ export function DashboardPanel() {
           </div>
           <div className={styles.card}>
             <div className={styles.cardLabel}>Vehicles</div>
-            <div className={styles.cardValue}>{m?.vehiclesInSystem ?? 0}</div>
+            <div className={styles.cardValue}>
+              {m?.vehiclesInSystem ?? 0}
+              {m?.activePedestrians ? <span style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 400 }}> +{m.activePedestrians} ped</span> : null}
+            </div>
           </div>
           <div className={styles.card}>
             <div className={styles.cardLabel}>Jam Level</div>
