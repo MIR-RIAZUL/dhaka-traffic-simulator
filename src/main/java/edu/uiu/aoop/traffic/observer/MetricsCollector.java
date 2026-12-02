@@ -96,7 +96,8 @@ public final class MetricsCollector implements SimulationListener {
                 avgWait,
                 Map.copyOf(queues),
                 completedCount.get(),
-                lastAmbulanceTravelSeconds);
+                lastAmbulanceTravelSeconds,
+                snapshot.pedestrians() != null ? snapshot.pedestrians().size() : 0);
     }
 
     public MetricsSnapshot getLatest() {

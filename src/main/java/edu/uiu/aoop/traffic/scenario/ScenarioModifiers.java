@@ -10,11 +10,15 @@ public final class ScenarioModifiers {
 
     private double speedMultiplier = 1.0;
     private double brakingFactor = 1.0;
+    private double headwayMultiplier = 1.0;
+    private double pedestrianSpeedMultiplier = 1.0;
     private double spawnRateMultiplier = 1.0;
     private double motorbikeWeightFactor = 1.0;
     private double carWeightFactor = 1.0;
     private double busWeightFactor = 1.0;
     private double rickshawWeightFactor = 1.0;
+    private boolean busStopsEnabled = false;
+    private boolean encroachmentEnabled = false;
     private final Set<String> closedRoadIds = new HashSet<>();
     private final Map<String, Double> roadSpeedOverrides = new HashMap<>();
 
@@ -24,6 +28,22 @@ public final class ScenarioModifiers {
 
     public void multiplyBraking(double factor) {
         this.brakingFactor *= factor;
+    }
+
+    public void multiplyHeadway(double factor) {
+        this.headwayMultiplier *= factor;
+    }
+
+    public void multiplyPedestrianSpeed(double factor) {
+        this.pedestrianSpeedMultiplier *= factor;
+    }
+
+    public void setBusStopsEnabled(boolean enabled) {
+        this.busStopsEnabled = enabled;
+    }
+
+    public void setEncroachmentEnabled(boolean enabled) {
+        this.encroachmentEnabled = enabled;
     }
 
     public void multiplySpawnRate(double factor) {
@@ -60,6 +80,22 @@ public final class ScenarioModifiers {
 
     public double getBrakingFactor() {
         return brakingFactor;
+    }
+
+    public double getHeadwayMultiplier() {
+        return headwayMultiplier;
+    }
+
+    public double getPedestrianSpeedMultiplier() {
+        return pedestrianSpeedMultiplier;
+    }
+
+    public boolean isBusStopsEnabled() {
+        return busStopsEnabled;
+    }
+
+    public boolean isEncroachmentEnabled() {
+        return encroachmentEnabled;
     }
 
     public double getSpawnRateMultiplier() {

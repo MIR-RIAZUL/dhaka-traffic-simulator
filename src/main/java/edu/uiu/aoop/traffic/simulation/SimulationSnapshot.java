@@ -27,7 +27,29 @@ public record SimulationSnapshot(
         List<String> eventLog,
         MetricsSnapshot metrics,
         List<VehicleSnapshot> vehicles,
-        List<SignalSnapshot> signals) {
+        List<SignalSnapshot> signals,
+        List<PedestrianSnapshot> pedestrians) {
+
+    public SimulationSnapshot(
+            long tickCount,
+            double simTimeSeconds,
+            boolean running,
+            int speedMultiplier,
+            String strategyName,
+            TrafficProfile trafficProfile,
+            DayType dayType,
+            String simClock,
+            int simHour,
+            int chaosLevel,
+            Set<ScenarioType> activeScenarios,
+            List<String> eventLog,
+            MetricsSnapshot metrics,
+            List<VehicleSnapshot> vehicles,
+            List<SignalSnapshot> signals) {
+        this(tickCount, simTimeSeconds, running, speedMultiplier, strategyName, trafficProfile,
+                dayType, simClock, simHour, chaosLevel, activeScenarios, eventLog, metrics,
+                vehicles, signals, List.of());
+    }
 
     /** Compact per-vehicle state in geographic and road coordinates. */
     public record VehicleSnapshot(
@@ -53,5 +75,13 @@ public record SimulationSnapshot(
             String nodeId,
             boolean policeOverride,
             Map<String, SignalPhase> approachPhases) {
+    }
+
+    /** Compact pedestrian state in geographic coordinates. */
+    public record PedestrianSnapshot(
+            String id,
+            double lat,
+            double lon,
+            boolean jaywalking) {
     }
 }
