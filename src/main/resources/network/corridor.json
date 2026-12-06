@@ -1,59 +1,352 @@
 {
   "comment": "Real Dhaka corridor (Kazi Nazrul Islam Avenue: Farmgate -> Karwan Bazar -> Bangla Motor -> Shahbag) from docs/research/dhaka-corridor-data.md (OpenStreetMap + Dhaka transport studies). Note: Karwan Bazar (SAARC Fountain) is a roundabout in reality, modeled here as a single junction node.",
   "nodes": [
-    { "id": "N_FG_N", "name": "Kazi Nazrul Islam Ave North Approach", "lat": 23.75965, "lon": 90.38948 },
-    { "id": "N_FG", "name": "Farmgate Junction", "lat": 23.75847, "lon": 90.38994 },
-    { "id": "N_FG_W", "name": "Indira / Khamarbari Rd Stub", "lat": 23.75847, "lon": 90.38857 },
-    { "id": "N_FG_SW", "name": "Green Road Stub", "lat": 23.75735, "lon": 90.38933 },
-
-    { "id": "N_KB", "name": "Karwan Bazar (SAARC Fountain)", "lat": 23.74989, "lon": 90.39323 },
-    { "id": "N_KB_E", "name": "Karwan Bazar FDC Rd Stub", "lat": 23.74989, "lon": 90.39460 },
-    { "id": "N_KB_W", "name": "Panthapath Stub", "lat": 23.74989, "lon": 90.39186 },
-
-    { "id": "N_BM", "name": "Bangla Motor Junction", "lat": 23.74582, "lon": 90.39497 },
-    { "id": "N_BM_E", "name": "New Eskaton Rd Stub", "lat": 23.74582, "lon": 90.39634 },
-    { "id": "N_BM_W", "name": "Bir Uttam C.R. Datta Rd Stub", "lat": 23.74582, "lon": 90.39360 },
-
-    { "id": "N_SB", "name": "Shahbag Junction", "lat": 23.73818, "lon": 90.39590 },
-    { "id": "N_SB_E", "name": "Mawlana Bhashani Rd Stub", "lat": 23.73818, "lon": 90.39727 },
-    { "id": "N_SB_W", "name": "Shahbag Rd Stub", "lat": 23.73818, "lon": 90.39453 },
-    { "id": "N_SB_S", "name": "Kazi Nazrul Islam Ave South (TSC) Stub", "lat": 23.73692, "lon": 90.39590 }
+    {
+      "id": "N_FG_N",
+      "name": "Kazi Nazrul Islam Ave North Approach",
+      "lat": 23.761876,
+      "lon": 90.389304
+    },
+    {
+      "id": "N_FG",
+      "name": "Farmgate Junction",
+      "lat": 23.75847,
+      "lon": 90.38994
+    },
+    {
+      "id": "N_FG_W",
+      "name": "Indira / Khamarbari Rd Stub",
+      "lat": 23.758223,
+      "lon": 90.386218
+    },
+    {
+      "id": "N_FG_SW",
+      "name": "Green Road Stub",
+      "lat": 23.755422,
+      "lon": 90.388278
+    },
+    {
+      "id": "N_KB",
+      "name": "Karwan Bazar (SAARC Fountain)",
+      "lat": 23.74989,
+      "lon": 90.39323
+    },
+    {
+      "id": "N_KB_E",
+      "name": "Karwan Bazar FDC Rd Stub",
+      "lat": 23.751679,
+      "lon": 90.397827
+    },
+    {
+      "id": "N_KB_W",
+      "name": "Panthapath Stub",
+      "lat": 23.750995,
+      "lon": 90.387212
+    },
+    {
+      "id": "N_BM",
+      "name": "Bangla Motor Junction",
+      "lat": 23.74582,
+      "lon": 90.39497
+    },
+    {
+      "id": "N_BM_E",
+      "name": "New Eskaton Rd Stub",
+      "lat": 23.747209,
+      "lon": 90.399207
+    },
+    {
+      "id": "N_BM_W",
+      "name": "Bir Uttam C.R. Datta Rd Stub",
+      "lat": 23.746277,
+      "lon": 90.390874
+    },
+    {
+      "id": "N_SB",
+      "name": "Shahbag Junction",
+      "lat": 23.73818,
+      "lon": 90.3959
+    },
+    {
+      "id": "N_SB_E",
+      "name": "Mawlana Bhashani Rd Stub",
+      "lat": 23.737357,
+      "lon": 90.399353
+    },
+    {
+      "id": "N_SB_W",
+      "name": "Shahbag Rd Stub",
+      "lat": 23.738562,
+      "lon": 90.392231
+    },
+    {
+      "id": "N_SB_S",
+      "name": "Kazi Nazrul Islam Ave South (TSC) Stub",
+      "lat": 23.7349,
+      "lon": 90.395611
+    }
   ],
   "roads": [
-    { "id": "R_MAIN_SB_0", "name": "Kazi Nazrul Islam Ave SB (North Entry to Farmgate)", "fromNodeId": "N_FG_N", "toNodeId": "N_FG", "lanes": 4, "speedLimitKmh": 50, "oneWay": true, "assumed": true },
-    { "id": "R_MAIN_NB_0", "name": "Kazi Nazrul Islam Ave NB (Farmgate to North Exit)", "fromNodeId": "N_FG", "toNodeId": "N_FG_N", "lanes": 4, "speedLimitKmh": 50, "oneWay": true, "assumed": true },
-
-    { "id": "R_MAIN_SB_1", "name": "Kazi Nazrul Islam Ave SB (Farmgate to Karwan Bazar)", "fromNodeId": "N_FG", "toNodeId": "N_KB", "lanes": 4, "speedLimitKmh": 50, "oneWay": true, "assumed": true },
-    { "id": "R_MAIN_NB_1", "name": "Kazi Nazrul Islam Ave NB (Karwan Bazar to Farmgate)", "fromNodeId": "N_KB", "toNodeId": "N_FG", "lanes": 4, "speedLimitKmh": 50, "oneWay": true, "assumed": true },
-
-    { "id": "R_MAIN_SB_2", "name": "Kazi Nazrul Islam Ave SB (Karwan Bazar to Bangla Motor)", "fromNodeId": "N_KB", "toNodeId": "N_BM", "lanes": 3, "speedLimitKmh": 60, "oneWay": true, "assumed": false },
-    { "id": "R_MAIN_NB_2", "name": "Kazi Nazrul Islam Ave NB (Bangla Motor to Karwan Bazar)", "fromNodeId": "N_BM", "toNodeId": "N_KB", "lanes": 3, "speedLimitKmh": 60, "oneWay": true, "assumed": false },
-
-    { "id": "R_MAIN_SB_3", "name": "Kazi Nazrul Islam Ave SB (Bangla Motor to Shahbag)", "fromNodeId": "N_BM", "toNodeId": "N_SB", "lanes": 3, "speedLimitKmh": 60, "oneWay": true, "assumed": false },
-    { "id": "R_MAIN_NB_3", "name": "Kazi Nazrul Islam Ave NB (Shahbag to Bangla Motor)", "fromNodeId": "N_SB", "toNodeId": "N_BM", "lanes": 3, "speedLimitKmh": 60, "oneWay": true, "assumed": false },
-
-    { "id": "R_MAIN_SB_4", "name": "Kazi Nazrul Islam Ave SB (Shahbag to TSC)", "fromNodeId": "N_SB", "toNodeId": "N_SB_S", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-    { "id": "R_MAIN_NB_4", "name": "Kazi Nazrul Islam Ave NB (TSC to Shahbag)", "fromNodeId": "N_SB_S", "toNodeId": "N_SB", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-
-    { "id": "R_FG_W_IN", "name": "Khamarbari Rd EB (to Farmgate)", "fromNodeId": "N_FG_W", "toNodeId": "N_FG", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-    { "id": "R_FG_W_OUT", "name": "Indira Rd WB (from Farmgate)", "fromNodeId": "N_FG", "toNodeId": "N_FG_W", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-    { "id": "R_FG_SW_IN", "name": "Green Rd NB (to Farmgate)", "fromNodeId": "N_FG_SW", "toNodeId": "N_FG", "lanes": 1, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-    { "id": "R_FG_SW_OUT", "name": "Green Rd SB (from Farmgate)", "fromNodeId": "N_FG", "toNodeId": "N_FG_SW", "lanes": 1, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-
-    { "id": "R_KB_E_IN", "name": "Karwan Bazar FDC Rd WB (to Karwan Bazar)", "fromNodeId": "N_KB_E", "toNodeId": "N_KB", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-    { "id": "R_KB_E_OUT", "name": "Karwan Bazar FDC Rd EB (from Karwan Bazar)", "fromNodeId": "N_KB", "toNodeId": "N_KB_E", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-    { "id": "R_KB_W_IN", "name": "Panthapath EB (to Karwan Bazar)", "fromNodeId": "N_KB_W", "toNodeId": "N_KB", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-    { "id": "R_KB_W_OUT", "name": "Panthapath WB (from Karwan Bazar)", "fromNodeId": "N_KB", "toNodeId": "N_KB_W", "lanes": 2, "speedLimitKmh": 40, "oneWay": true, "assumed": true },
-
-    { "id": "R_BM_E_IN", "name": "New Eskaton Rd WB (to Bangla Motor)", "fromNodeId": "N_BM_E", "toNodeId": "N_BM", "lanes": 2, "speedLimitKmh": 50, "oneWay": true, "assumed": false },
-    { "id": "R_BM_E_OUT", "name": "New Eskaton Rd EB (from Bangla Motor)", "fromNodeId": "N_BM", "toNodeId": "N_BM_E", "lanes": 2, "speedLimitKmh": 50, "oneWay": true, "assumed": false },
-    { "id": "R_BM_W_IN", "name": "Bir Uttam C.R. Datta Rd EB (to Bangla Motor)", "fromNodeId": "N_BM_W", "toNodeId": "N_BM", "lanes": 2, "speedLimitKmh": 45, "oneWay": true, "assumed": false },
-    { "id": "R_BM_W_OUT", "name": "Bir Uttam C.R. Datta Rd WB (from Bangla Motor)", "fromNodeId": "N_BM", "toNodeId": "N_BM_W", "lanes": 2, "speedLimitKmh": 45, "oneWay": true, "assumed": false },
-
-    { "id": "R_SB_E_IN", "name": "Mawlana Bhashani Rd WB (to Shahbag)", "fromNodeId": "N_SB_E", "toNodeId": "N_SB", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-    { "id": "R_SB_E_OUT", "name": "Mawlana Bhashani Rd EB (from Shahbag)", "fromNodeId": "N_SB", "toNodeId": "N_SB_E", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-    { "id": "R_SB_W_IN", "name": "Shahbag Rd EB (to Shahbag)", "fromNodeId": "N_SB_W", "toNodeId": "N_SB", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": false },
-    { "id": "R_SB_W_OUT", "name": "Shahbag Rd WB (from Shahbag)", "fromNodeId": "N_SB", "toNodeId": "N_SB_W", "lanes": 3, "speedLimitKmh": 40, "oneWay": true, "assumed": false }
+    {
+      "id": "R_MAIN_SB_0",
+      "name": "Kazi Nazrul Islam Ave SB (North Entry to Farmgate)",
+      "fromNodeId": "N_FG_N",
+      "toNodeId": "N_FG",
+      "lanes": 4,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_NB_0",
+      "name": "Kazi Nazrul Islam Ave NB (Farmgate to North Exit)",
+      "fromNodeId": "N_FG",
+      "toNodeId": "N_FG_N",
+      "lanes": 4,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_SB_1",
+      "name": "Kazi Nazrul Islam Ave SB (Farmgate to Karwan Bazar)",
+      "fromNodeId": "N_FG",
+      "toNodeId": "N_KB",
+      "lanes": 4,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_MAIN_NB_1",
+      "name": "Kazi Nazrul Islam Ave NB (Karwan Bazar to Farmgate)",
+      "fromNodeId": "N_KB",
+      "toNodeId": "N_FG",
+      "lanes": 4,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_MAIN_SB_2",
+      "name": "Kazi Nazrul Islam Ave SB (Karwan Bazar to Bangla Motor)",
+      "fromNodeId": "N_KB",
+      "toNodeId": "N_BM",
+      "lanes": 3,
+      "speedLimitKmh": 60,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_NB_2",
+      "name": "Kazi Nazrul Islam Ave NB (Bangla Motor to Karwan Bazar)",
+      "fromNodeId": "N_BM",
+      "toNodeId": "N_KB",
+      "lanes": 3,
+      "speedLimitKmh": 60,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_SB_3",
+      "name": "Kazi Nazrul Islam Ave SB (Bangla Motor to Shahbag)",
+      "fromNodeId": "N_BM",
+      "toNodeId": "N_SB",
+      "lanes": 3,
+      "speedLimitKmh": 60,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_NB_3",
+      "name": "Kazi Nazrul Islam Ave NB (Shahbag to Bangla Motor)",
+      "fromNodeId": "N_SB",
+      "toNodeId": "N_BM",
+      "lanes": 3,
+      "speedLimitKmh": 60,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_SB_4",
+      "name": "Kazi Nazrul Islam Ave SB (Shahbag to TSC)",
+      "fromNodeId": "N_SB",
+      "toNodeId": "N_SB_S",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_MAIN_NB_4",
+      "name": "Kazi Nazrul Islam Ave NB (TSC to Shahbag)",
+      "fromNodeId": "N_SB_S",
+      "toNodeId": "N_SB",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_FG_W_IN",
+      "name": "Khamarbari Rd EB (to Farmgate)",
+      "fromNodeId": "N_FG_W",
+      "toNodeId": "N_FG",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_FG_W_OUT",
+      "name": "Indira Rd WB (from Farmgate)",
+      "fromNodeId": "N_FG",
+      "toNodeId": "N_FG_W",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_FG_SW_IN",
+      "name": "Green Rd NB (to Farmgate)",
+      "fromNodeId": "N_FG_SW",
+      "toNodeId": "N_FG",
+      "lanes": 1,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_FG_SW_OUT",
+      "name": "Green Rd SB (from Farmgate)",
+      "fromNodeId": "N_FG",
+      "toNodeId": "N_FG_SW",
+      "lanes": 1,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_KB_E_IN",
+      "name": "Karwan Bazar FDC Rd WB (to Karwan Bazar)",
+      "fromNodeId": "N_KB_E",
+      "toNodeId": "N_KB",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_KB_E_OUT",
+      "name": "Karwan Bazar FDC Rd EB (from Karwan Bazar)",
+      "fromNodeId": "N_KB",
+      "toNodeId": "N_KB_E",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_KB_W_IN",
+      "name": "Panthapath EB (to Karwan Bazar)",
+      "fromNodeId": "N_KB_W",
+      "toNodeId": "N_KB",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_KB_W_OUT",
+      "name": "Panthapath WB (from Karwan Bazar)",
+      "fromNodeId": "N_KB",
+      "toNodeId": "N_KB_W",
+      "lanes": 2,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_BM_E_IN",
+      "name": "New Eskaton Rd WB (to Bangla Motor)",
+      "fromNodeId": "N_BM_E",
+      "toNodeId": "N_BM",
+      "lanes": 2,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_BM_E_OUT",
+      "name": "New Eskaton Rd EB (from Bangla Motor)",
+      "fromNodeId": "N_BM",
+      "toNodeId": "N_BM_E",
+      "lanes": 2,
+      "speedLimitKmh": 50,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_BM_W_IN",
+      "name": "Bir Uttam C.R. Datta Rd EB (to Bangla Motor)",
+      "fromNodeId": "N_BM_W",
+      "toNodeId": "N_BM",
+      "lanes": 2,
+      "speedLimitKmh": 45,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_BM_W_OUT",
+      "name": "Bir Uttam C.R. Datta Rd WB (from Bangla Motor)",
+      "fromNodeId": "N_BM",
+      "toNodeId": "N_BM_W",
+      "lanes": 2,
+      "speedLimitKmh": 45,
+      "oneWay": true,
+      "assumed": true
+    },
+    {
+      "id": "R_SB_E_IN",
+      "name": "Mawlana Bhashani Rd WB (to Shahbag)",
+      "fromNodeId": "N_SB_E",
+      "toNodeId": "N_SB",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_SB_E_OUT",
+      "name": "Mawlana Bhashani Rd EB (from Shahbag)",
+      "fromNodeId": "N_SB",
+      "toNodeId": "N_SB_E",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_SB_W_IN",
+      "name": "Shahbag Rd EB (to Shahbag)",
+      "fromNodeId": "N_SB_W",
+      "toNodeId": "N_SB",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    },
+    {
+      "id": "R_SB_W_OUT",
+      "name": "Shahbag Rd WB (from Shahbag)",
+      "fromNodeId": "N_SB",
+      "toNodeId": "N_SB_W",
+      "lanes": 3,
+      "speedLimitKmh": 40,
+      "oneWay": true,
+      "assumed": false
+    }
   ],
   "intersections": [
     {
@@ -63,7 +356,12 @@
       "hasSignal": true,
       "controlType": "HYBRID",
       "dataConfidence": "MEDIUM",
-      "incomingRoadIds": ["R_MAIN_SB_0", "R_MAIN_NB_1", "R_FG_W_IN", "R_FG_SW_IN"]
+      "incomingRoadIds": [
+        "R_MAIN_SB_0",
+        "R_MAIN_NB_1",
+        "R_FG_W_IN",
+        "R_FG_SW_IN"
+      ]
     },
     {
       "id": "I2",
@@ -72,7 +370,12 @@
       "hasSignal": true,
       "controlType": "HYBRID",
       "dataConfidence": "MEDIUM",
-      "incomingRoadIds": ["R_MAIN_SB_1", "R_MAIN_NB_2", "R_KB_E_IN", "R_KB_W_IN"]
+      "incomingRoadIds": [
+        "R_MAIN_SB_1",
+        "R_MAIN_NB_2",
+        "R_KB_E_IN",
+        "R_KB_W_IN"
+      ]
     },
     {
       "id": "I3",
@@ -81,7 +384,12 @@
       "hasSignal": true,
       "controlType": "HYBRID",
       "dataConfidence": "MEDIUM",
-      "incomingRoadIds": ["R_MAIN_SB_2", "R_MAIN_NB_3", "R_BM_E_IN", "R_BM_W_IN"]
+      "incomingRoadIds": [
+        "R_MAIN_SB_2",
+        "R_MAIN_NB_3",
+        "R_BM_E_IN",
+        "R_BM_W_IN"
+      ]
     },
     {
       "id": "I4",
@@ -90,7 +398,12 @@
       "hasSignal": true,
       "controlType": "HYBRID",
       "dataConfidence": "MEDIUM",
-      "incomingRoadIds": ["R_MAIN_SB_3", "R_MAIN_NB_4", "R_SB_E_IN", "R_SB_W_IN"]
+      "incomingRoadIds": [
+        "R_MAIN_SB_3",
+        "R_MAIN_NB_4",
+        "R_SB_E_IN",
+        "R_SB_W_IN"
+      ]
     }
   ]
 }
