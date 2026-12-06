@@ -20,8 +20,8 @@ import java.util.Random;
 public abstract class Vehicle {
 
     public static final double LANE_WIDTH_METERS = 3.0;
-    protected static final double STOP_LINE_BUFFER_METERS = 16.0;
-    private static final double LATERAL_CLEARANCE_METERS = 0.28;
+    protected static final double STOP_LINE_BUFFER_METERS = 22.0;
+    private static final double LATERAL_CLEARANCE_METERS = 0.40;
     private static final double LONGITUDINAL_CLEARANCE_METERS = 0.35;
 
     private final String id;
@@ -172,6 +172,29 @@ public abstract class Vehicle {
             Random random,
             boolean turningApproach,
             MetricsCollector metrics) {
+        moveWithIdm(dt, currentRoad, sameRoadVehicles, signalPhase, downstreamClear,
+                pedestrianDistAhead, rightCurbReductionMeters, roadSpeedMultiplier,
+                headwayMultiplier, brakingFactor, chaos, random, turningApproach, metrics,
+                Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
+    }
+
+    public void moveWithIdm(
+            double dt,
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            SignalPhase signalPhase,
+            boolean downstreamClear,
+            double pedestrianDistAhead,
+            double rightCurbReductionMeters,
+            double roadSpeedMultiplier,
+            double headwayMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
+            Random random,
+            boolean turningApproach,
+            MetricsCollector metrics,
+            double crossSegmentGap,
+            double crossSegmentSpeed) {
         totalTravelSeconds += dt;
         ensureLateralInitialized(currentRoad);
         nearMissCooldown = Math.max(0.0, nearMissCooldown - dt);
@@ -200,18 +223,20 @@ public abstract class Vehicle {
         double maxLat = Math.max(minLat, halfRoadW - rightCurbReductionMeters - width / 2.0 - 0.1);
 
         // 1. Find closest longitudinal leader overlapping our lateral envelope
-        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
+        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, currentRoad.isConnector());
         double leaderGap = leader != null
                 ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                 : Double.POSITIVE_INFINITY;
         double leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
 
-        // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment / lane-drop centering)
-        if (lateralOffsetMeters > maxLat - 0.05) {
+        // 2. Continuous lateral filtering / passing on road links (hold steady on connectors and near boundaries)
+        boolean holdLateral = currentRoad.isConnector()
+                || (currentRoad.getLengthMeters() - positionAlongRoad < 40.0);
+        if (!holdLateral && lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -1.5 * dt, minLat, maxLat);
-        } else if (lateralOffsetMeters < minLat + 0.05) {
+        } else if (!holdLateral && lateralOffsetMeters < minLat + 0.05) {
             attemptLateralShift(sameRoadVehicles, 1.5 * dt, minLat, maxLat);
-        } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
+        } else if (!holdLateral && leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
             double chaosFactor = chaos.getChaosLevel() / 100.0;
             double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
                     ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
@@ -228,13 +253,13 @@ public abstract class Vehicle {
                     metrics.recordLateralSqueeze();
                     squeezeCooldown = 1.5;
                 }
-                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
+                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, currentRoad.isConnector());
                 leaderGap = leader != null
                         ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                         : Double.POSITIVE_INFINITY;
                 leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
             }
-        } else if (!canFilterThroughGaps()) {
+        } else if (!holdLateral && !canFilterThroughGaps()) {
             // Cars and buses gently re-center toward their lane center when clear (ASSUMPTION)
             double laneCenter = (lane - (currentRoad.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
             double clampedCenter = Math.max(minLat, Math.min(maxLat, laneCenter));
@@ -284,9 +309,14 @@ public abstract class Vehicle {
             }
         }
 
-        // 4. Effective gap combines physical leader, signal stop line, and crossing pedestrians
+        // 4. Effective gap combines physical leader, cross-segment leader, signal stop line, and crossing pedestrians
         double effectiveGap = leaderGap;
         double effectiveDeltaV = speed - leaderSpeed;
+
+        if (crossSegmentGap < effectiveGap) {
+            effectiveGap = Math.max(0.05, crossSegmentGap);
+            effectiveDeltaV = speed - (Double.isFinite(crossSegmentSpeed) ? crossSegmentSpeed : 0.0);
+        }
 
         if (mustStopForSignal && distToStop >= 0.0 && distToStop < effectiveGap) {
             effectiveGap = Math.max(0.05, distToStop);
@@ -316,7 +346,8 @@ public abstract class Vehicle {
             if (other == this) {
                 continue;
             }
-            if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + 0.30) {
+            double step6LatMargin = currentRoad.isConnector() ? Math.max(2.4, 0.28 * Math.max(length, other.length)) : 0.30;
+            if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + step6LatMargin) {
                 if (other.positionAlongRoad > positionAlongRoad
                         || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
                     double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.30;
@@ -328,6 +359,19 @@ public abstract class Vehicle {
                             acceleration = Math.min(acceleration, -1.0);
                         }
                     }
+                }
+            }
+        }
+
+        // 6b. Cross-segment invariant guard so front bumper never penetrates a leader across a junction boundary
+        if (Double.isFinite(crossSegmentGap)) {
+            double maxCrossPos = positionAlongRoad + crossSegmentGap - 0.30;
+            if (nextPos > maxCrossPos) {
+                nextPos = Math.max(positionAlongRoad, maxCrossPos);
+                nextSpeed = Math.min(nextSpeed, Math.max(0.0, Double.isFinite(crossSegmentSpeed) ? crossSegmentSpeed : 0.0));
+                if (nextPos <= positionAlongRoad + 0.01) {
+                    nextSpeed = 0.0;
+                    acceleration = Math.min(acceleration, -1.0);
                 }
             }
         }
@@ -353,15 +397,16 @@ public abstract class Vehicle {
         }
     }
 
-    private Vehicle findOverlappingLeader(List<Vehicle> sameRoadVehicles, double lat) {
+    private Vehicle findOverlappingLeader(List<Vehicle> sameRoadVehicles, double lat, boolean isConnector) {
         Vehicle best = null;
         double bestPos = Double.POSITIVE_INFINITY;
         for (Vehicle other : sameRoadVehicles) {
             if (other == this || other.positionAlongRoad <= positionAlongRoad) {
                 continue;
             }
+            double latMargin = isConnector ? Math.max(2.4, 0.28 * Math.max(length, other.length)) : LATERAL_CLEARANCE_METERS;
             double latDist = Math.abs(other.lateralOffsetMeters - lat);
-            if (latDist < (width + other.width) * 0.5 + LATERAL_CLEARANCE_METERS) {
+            if (latDist < (width + other.width) * 0.5 + latMargin) {
                 if (other.positionAlongRoad < bestPos) {
                     bestPos = other.positionAlongRoad;
                     best = other;
@@ -557,23 +602,29 @@ public abstract class Vehicle {
                     new edu.uiu.aoop.traffic.model.RoadPoint(toNode.getX(), toNode.getY(), toNode.getLat(), toNode.getLon()));
         }
 
-        double targetDist = Math.max(0.0, Math.min(road.getLengthMeters(), positionAlongRoad));
+        double targetDist = Math.min(road.getLengthMeters(), positionAlongRoad - length * 0.5);
         double walked = 0.0;
         int segIdx = Math.max(0, pts.size() - 2);
         double ratio = 1.0;
 
-        for (int i = 0; i < pts.size() - 1; i++) {
-            double ax = pts.get(i).x();
-            double ay = pts.get(i).y();
-            double bx = pts.get(i + 1).x();
-            double by = pts.get(i + 1).y();
-            double segLen = Math.hypot(bx - ax, by - ay);
-            if (walked + segLen >= targetDist || i == pts.size() - 2) {
-                segIdx = i;
-                ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetDist - walked) / segLen)) : 0.0;
-                break;
+        if (targetDist < 0.0) {
+            segIdx = 0;
+            double firstLen = Math.hypot(pts.get(1).x() - pts.get(0).x(), pts.get(1).y() - pts.get(0).y());
+            ratio = firstLen > 1e-6 ? targetDist / firstLen : 0.0;
+        } else {
+            for (int i = 0; i < pts.size() - 1; i++) {
+                double ax = pts.get(i).x();
+                double ay = pts.get(i).y();
+                double bx = pts.get(i + 1).x();
+                double by = pts.get(i + 1).y();
+                double segLen = Math.hypot(bx - ax, by - ay);
+                if (walked + segLen >= targetDist || i == pts.size() - 2) {
+                    segIdx = i;
+                    ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetDist - walked) / segLen)) : 0.0;
+                    break;
+                }
+                walked += segLen;
             }
-            walked += segLen;
         }
 
         double segX1 = pts.get(segIdx).x();
@@ -624,8 +675,9 @@ public abstract class Vehicle {
                 }
             }
         }
-        double tx = tx1 * (1.0 - ratio) + tx2 * ratio;
-        double ty = ty1 * (1.0 - ratio) + ty2 * ratio;
+        double ratioT = Math.max(0.0, Math.min(1.0, ratio));
+        double tx = tx1 * (1.0 - ratioT) + tx2 * ratioT;
+        double ty = ty1 * (1.0 - ratioT) + ty2 * ratioT;
         double tlen = Math.hypot(tx, ty);
         if (tlen > 1e-6) {
             tx /= tlen;

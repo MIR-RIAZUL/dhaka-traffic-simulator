@@ -83,6 +83,9 @@ public class SimulationEngine {
     private final List<TrafficSignal> signals = new ArrayList<>();
     private final List<Vehicle> vehicles = new ArrayList<>();
     private final List<SimulationListener> listeners = new CopyOnWriteArrayList<>();
+    private final Map<String, List<ConnectorConflict>> connectorConflicts = new HashMap<>();
+
+    private record ConnectorConflict(JunctionConnector other, double selfCrossDist, double otherCrossDist) {}
     private final Map<ScenarioType, Scenario> scenarioRegistry = new EnumMap<>(ScenarioType.class);
     private final Set<ScenarioType> activeScenarios = EnumSet.of(ScenarioType.NORMAL);
     private final Deque<String> eventLog = new ArrayDeque<>();
@@ -618,7 +621,7 @@ public class SimulationEngine {
                         && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()
                         && Math.abs(other.getLateralOffsetMeters() - ambulance.getLateralOffsetMeters()) < 2.2) {
                     Road ambRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-                    if (ambRoad != null) {
+                    if (ambRoad != null && ambRoad.getLengthMeters() - other.getPositionAlongRoad() >= 32.0) {
                         other.yieldForAmbulance(
                                 ambRoad,
                                 spatialGrid.getOnRoad(ambRoad.getId()),
@@ -691,12 +694,10 @@ public class SimulationEngine {
                 }
             }
 
-            // Conflict & gap-acceptance check before entering a junction connector
-            if (!road.isConnector() && phase == SignalPhase.GREEN && nextConn != null
-                    && road.getLengthMeters() - nextConn.getFromSetbackMeters() - vehicle.getPositionAlongRoad() <= 18.0) {
-                boolean needYield = nextConn.getMovement() == JunctionConnector.Movement.RIGHT
-                        || "I2".equals(nextConn.getIntersectionId());
-                if (needYield && hasConflictingConnectorTraffic(nextConn, vehicle)) {
+            // Conflict & gap-acceptance check before entering a junction connector (all junctions + roundabout ring)
+            if (!road.isConnector() && nextConn != null) {
+                double distToExit = Math.max(0.0, (road.getLengthMeters() - nextConn.getFromSetbackMeters()) - vehicle.getPositionAlongRoad());
+                if (distToExit <= 22.0 && phase == SignalPhase.GREEN && hasConflictingConnectorTraffic(nextConn, vehicle, distToExit)) {
                     phase = SignalPhase.RED;
                 }
             }
@@ -751,12 +752,14 @@ public class SimulationEngine {
             double prevPos = vehicle.getPositionAlongRoad();
 
             if (nextRoadObj != null && nextRoadObj.getLanes() < road.getLanes()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() < 60.0) {
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() < 75.0
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() > 40.0) {
                 vehicle.mergeTowardTargetLanes(road, sameRoad, nextRoadObj.getLanes(), dt);
             }
 
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
+            double[] crossLeader = findCrossSegmentLeader(vehicle, road, 45.0);
             vehicle.moveWithIdm(
                     dt,
                     road,
@@ -771,7 +774,9 @@ public class SimulationEngine {
                     chaosProfile,
                     random,
                     turningApproach,
-                    metricsCollector);
+                    metricsCollector,
+                    crossLeader[0],
+                    crossLeader[1]);
 
             double exitThreshold = nextConn != null
                     ? Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters())
@@ -790,11 +795,16 @@ public class SimulationEngine {
                     iterator.remove();
                     continue;
                 }
-                if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle)
+                boolean conflictHold = nextConn != null && hasConflictingConnectorTraffic(nextConn, vehicle, 0.0);
+                boolean pedHold = pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) >= 0.0
+                        && pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) <= 6.0;
+                if (conflictHold || pedHold
+                        || !spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle)
+                        || !spatialGrid.hasDownstreamOBBClearance(nextRoad, entryPosOnNext, vehicle)
                         || (nextConn != null && network.getRoad(nextConn.getTo())
                                 .map(er -> !spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
                                 .orElse(false))) {
-                    // Hold at stop line / exit until entry space clears (prevents cross-road overlap and overshoot)
+                    // Hold at stop line / exit until entry space & conflict zone clear
                     vehicle.setPositionAlongRoad(exitThreshold);
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
                             rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
@@ -808,24 +818,19 @@ public class SimulationEngine {
                     spatialGrid.addOnRoad(vehicle);
                 }
             }
-            if (!headlessFastMode || !ambulances.isEmpty() || "R_MAIN_SB_1".equals(vehicle.getCurrentRoadId())
-                    || "R_MAIN_NB_2".equals(vehicle.getCurrentRoadId())
-                    || "R_KB_W_IN".equals(vehicle.getCurrentRoadId())
-                    || "R_KB_E_IN".equals(vehicle.getCurrentRoadId())) {
-                updateVehicleCoordinates(vehicle);
-                if (!headlessFastMode) {
-                    double stepDist = Math.hypot(vehicle.getX() - prevX, vehicle.getY() - prevY);
-                    double maxAllowed = Math.max(1.5 * Math.max(prevSpeed, vehicle.getSpeed()) * dt, 1.0);
-                    if (stepDist > maxAllowed) {
-                        teleportCount++;
-                    }
+            updateVehicleCoordinates(vehicle);
+            if (!headlessFastMode) {
+                double stepDist = Math.hypot(vehicle.getX() - prevX, vehicle.getY() - prevY);
+                double maxAllowed = Math.max(1.5 * Math.max(prevSpeed, vehicle.getSpeed()) * dt, 1.0);
+                if (stepDist > maxAllowed) {
+                    teleportCount++;
                 }
             }
         }
 
         spatialGrid.rebuild(vehicles);
         if (tickCount % 15 == 0) {
-            metricsCollector.setLatestOverlapCount(spatialGrid.countOverlapsWithMargin(0.20));
+            metricsCollector.setLatestOverlapCount(spatialGrid.countWorldSpaceOverlaps(0.0, null, 0));
         }
         if (headlessFastMode) {
             if (tickCount % 15 == 0) {
@@ -930,26 +935,164 @@ public class SimulationEngine {
         }
     }
 
-    private boolean hasConflictingConnectorTraffic(JunctionConnector target, Vehicle self) {
-        for (JunctionConnector otherConn : network.connectorsAt(target.getIntersectionId())) {
-            if (otherConn.getId().equals(target.getId())) {
-                continue;
+    private double[] findCrossSegmentLeader(Vehicle self, Road currentRoad, double lookaheadMeters) {
+        double bestGap = Double.POSITIVE_INFINITY;
+        double bestSpeed = Double.POSITIVE_INFINITY;
+        List<String> route = self.getRoute();
+        int idx = route.indexOf(currentRoad.getId());
+        if (idx < 0 || idx + 1 >= route.size()) {
+            return new double[] { bestGap, bestSpeed };
+        }
+        String firstNextId = route.get(idx + 1);
+        JunctionConnector firstNextConn = network.getConnector(firstNextId).orElse(null);
+        double exitDist = firstNextConn != null
+                ? Math.max(4.0, currentRoad.getLengthMeters() - firstNextConn.getFromSetbackMeters())
+                : currentRoad.getLengthMeters();
+        double accumDist = Math.max(0.0, exitDist - self.getPositionAlongRoad());
+        Road prevRoad = currentRoad;
+
+        for (int i = idx + 1; i < route.size() && accumDist <= lookaheadMeters; i++) {
+            String segId = route.get(i);
+            Road segRoad = network.getRoad(segId).orElse(null);
+            if (segRoad == null) {
+                break;
             }
-            if (target.getMovement() == JunctionConnector.Movement.RIGHT
-                    && otherConn.getMovement() != JunctionConnector.Movement.THROUGH) {
-                continue;
-            }
-            for (Vehicle other : spatialGrid.getOnRoad(otherConn.getId())) {
+            JunctionConnector prevConn = prevRoad.isConnector() ? network.getConnector(prevRoad.getId()).orElse(null) : null;
+            double entryPos = prevConn != null ? prevConn.getToSetbackMeters() : 0.0;
+            double halfW = (segRoad.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
+            double maxLat = Math.max(0.0, halfW - self.getWidth() / 2.0 - 0.1);
+            double selfLat = Math.max(-maxLat, Math.min(maxLat, self.getLateralOffsetMeters()));
+
+            for (Vehicle other : spatialGrid.getOnRoad(segId)) {
                 if (other == self) {
                     continue;
                 }
-                double rem = otherConn.getLengthMeters() - other.getPositionAlongRoad();
-                if (rem > 2.0 && rem < 22.0) {
+                if (Math.abs(other.getLateralOffsetMeters() - selfLat)
+                        < (self.getWidth() + other.getWidth()) * 0.5 + 0.35) {
+                    double otherBackFromEntry = (other.getPositionAlongRoad() - other.getLength()) - entryPos;
+                    if (otherBackFromEntry >= -other.getLength() - 1.0) {
+                        double gap = Math.max(0.05, accumDist + otherBackFromEntry);
+                        if (gap < bestGap) {
+                            bestGap = gap;
+                            bestSpeed = other.getSpeed();
+                        }
+                    }
+                }
+            }
+            JunctionConnector nextConn = (i + 1 < route.size()) ? network.getConnector(route.get(i + 1)).orElse(null) : null;
+            double segEnd = nextConn != null
+                    ? Math.max(4.0, segRoad.getLengthMeters() - nextConn.getFromSetbackMeters())
+                    : segRoad.getLengthMeters();
+            accumDist += Math.max(0.0, segEnd - entryPos);
+            prevRoad = segRoad;
+        }
+        // World-space forward-corridor check across any crossing/adjacent segment
+        double cosH = Math.cos(self.getHeading());
+        double sinH = Math.sin(self.getHeading());
+        double halfSelfL = self.getLength() * 0.5;
+        for (Vehicle other : spatialGrid.queryNearby(self.getX(), self.getY(), 18.0)) {
+            if (other == self || other.getCurrentRoadId().equals(currentRoad.getId())) {
+                continue;
+            }
+            double dx = other.getX() - self.getX();
+            double dy = other.getY() - self.getY();
+            double fwd = dx * cosH + dy * sinH;
+            double lat = -dx * sinH + dy * cosH;
+            double halfOtherL = other.getLength() * 0.5;
+            double latGuard = (currentRoad.isConnector() || other.getCurrentRoadId().startsWith("C_")) ? 1.65 : 0.65;
+            if (fwd > -0.5 && Math.abs(lat) < (self.getWidth() + other.getWidth()) * 0.5 + latGuard) {
+                double gap = Math.max(0.05, fwd - halfSelfL - halfOtherL);
+                if (gap < bestGap) {
+                    bestGap = gap;
+                    bestSpeed = Math.max(0.0, other.getSpeed() * (Math.cos(other.getHeading()) * cosH + Math.sin(other.getHeading()) * sinH));
+                }
+            }
+        }
+        return new double[] { bestGap, bestSpeed };
+    }
+
+    private boolean hasConflictingConnectorTraffic(JunctionConnector target, Vehicle self, double distToExit) {
+        List<ConnectorConflict> conflicts = getConnectorConflicts(target);
+        for (ConnectorConflict c : conflicts) {
+            for (Vehicle other : spatialGrid.getOnRoad(c.other.getId())) {
+                if (other == self) {
+                    continue;
+                }
+                double otherPos = other.getPositionAlongRoad();
+                if (otherPos > c.otherCrossDist + other.getLength() + 4.5) {
+                    continue;
+                }
+                if (otherPos >= c.otherCrossDist - 8.0) {
+                    return true;
+                }
+                double tSelf = (distToExit + c.selfCrossDist) / Math.max(2.0, self.getSpeed());
+                double tOther = Math.max(0.0, (c.otherCrossDist - otherPos) / Math.max(1.5, other.getSpeed()));
+                if (tOther <= tSelf + 1.8) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private List<ConnectorConflict> getConnectorConflicts(JunctionConnector target) {
+        if (connectorConflicts.isEmpty()) {
+            for (Intersection inter : network.getIntersections()) {
+                List<JunctionConnector> conns = network.connectorsAt(inter.getId());
+                for (JunctionConnector a : conns) {
+                    List<ConnectorConflict> list = new ArrayList<>();
+                    for (JunctionConnector b : conns) {
+                        if (a == b) {
+                            continue;
+                        }
+                        double[] cross = findClosestApproach(a.getPoints(), b.getPoints());
+                        if (a.getTo().equals(b.getTo())) {
+                            if (cross != null && cross[2] < 4.5) {
+                                list.add(new ConnectorConflict(b, cross[0], cross[1]));
+                            } else {
+                                list.add(new ConnectorConflict(b, a.getLengthMeters(), b.getLengthMeters()));
+                            }
+                            continue;
+                        }
+                        if (cross != null && cross[2] < 4.8) {
+                            list.add(new ConnectorConflict(b, cross[0], cross[1]));
+                        }
+                    }
+                    connectorConflicts.put(a.getId(), list);
+                }
+            }
+        }
+        return connectorConflicts.getOrDefault(target.getId(), List.of());
+    }
+
+    private static double[] findClosestApproach(
+            List<edu.uiu.aoop.traffic.model.RoadPoint> pa,
+            List<edu.uiu.aoop.traffic.model.RoadPoint> pb) {
+        if (pa.size() < 2 || pb.size() < 2) {
+            return null;
+        }
+        double minDist = Double.POSITIVE_INFINITY;
+        double bestSa = 0.0;
+        double bestSb = 0.0;
+        double sa = 0.0;
+        for (int i = 0; i < pa.size(); i++) {
+            if (i > 0) {
+                sa += Math.hypot(pa.get(i).x() - pa.get(i - 1).x(), pa.get(i).y() - pa.get(i - 1).y());
+            }
+            double sb = 0.0;
+            for (int j = 0; j < pb.size(); j++) {
+                if (j > 0) {
+                    sb += Math.hypot(pb.get(j).x() - pb.get(j - 1).x(), pb.get(j).y() - pb.get(j - 1).y());
+                }
+                double d = Math.hypot(pa.get(i).x() - pb.get(j).x(), pa.get(i).y() - pb.get(j).y());
+                if (d < minDist) {
+                    minDist = d;
+                    bestSa = sa;
+                    bestSb = sb;
+                }
+            }
+        }
+        return new double[] { bestSa, bestSb, minDist };
     }
 
     private static Vehicle findVehicleAhead(Vehicle self, List<Vehicle> sortedLaneVehicles) {

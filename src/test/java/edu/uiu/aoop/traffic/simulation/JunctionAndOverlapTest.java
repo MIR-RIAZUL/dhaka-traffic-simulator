@@ -80,6 +80,7 @@ class JunctionAndOverlapTest {
         int maxOverlapSeen = 0;
         int maxTeleportSeen = 0;
 
+        List<String> loggedPairs = new java.util.ArrayList<>();
         for (int chaos : chaosLevels) {
             for (long seed : seeds) {
                 SimulationEngine engine = SimulationEngine.createHeadless(
@@ -90,28 +91,18 @@ class JunctionAndOverlapTest {
                     engine.step(SimulationEngine.FIXED_DT_SECONDS);
                     if ((t + 1) % 15 == 0) {
                         int ov = engine.getMetricsCollector().getLatest().overlapCount();
-                        if (ov > 0 && maxOverlapSeen == 0) {
-                            System.out.println("FIRST OVERLAP at chaos=" + chaos + " seed=" + seed + " tick=" + (t + 1));
-                            for (var r : roadNetwork.getRoads()) {
-                                var list = engine.getSpatialGrid().getOnRoad(r.getId());
-                                for (int i = 0; i < list.size(); i++) {
-                                    for (int j = i + 1; j < list.size(); j++) {
-                                        var a = list.get(i);
-                                        var b = list.get(j);
-                                        boolean lon = a.getPositionAlongRoad() + 0.2 > b.getPositionAlongRoad() - b.getLength()
-                                                && b.getPositionAlongRoad() + 0.2 > a.getPositionAlongRoad() - a.getLength();
-                                        boolean lat = Math.abs(a.getLateralOffsetMeters() - b.getLateralOffsetMeters())
-                                                < (a.getWidth() + b.getWidth()) * 0.5 + 0.2;
-                                        if (lon && lat) {
-                                            System.out.printf("  PAIR road=%s A(%s pos=%.2f len=%.2f lat=%.2f w=%.2f) B(%s pos=%.2f len=%.2f lat=%.2f w=%.2f)%n",
-                                                    r.getId(), a.getId(), a.getPositionAlongRoad(), a.getLength(), a.getLateralOffsetMeters(), a.getWidth(),
-                                                    b.getId(), b.getPositionAlongRoad(), b.getLength(), b.getLateralOffsetMeters(), b.getWidth());
-                                        }
-                                    }
-                                }
-                            }
+                        if (ov > 0 && loggedPairs.size() < 10) {
+                            engine.getSpatialGrid().countWorldSpaceOverlaps(0.0, loggedPairs, 10);
                         }
                         maxOverlapSeen = Math.max(maxOverlapSeen, ov);
+                    }
+                }
+                if (!loggedPairs.isEmpty()) {
+                    try {
+                        java.nio.file.Path logPath = java.nio.file.Path.of("logs", "overlaps-before-fix.log");
+                        java.nio.file.Files.createDirectories(logPath.getParent());
+                        java.nio.file.Files.write(logPath, loggedPairs);
+                    } catch (Exception ignored) {
                     }
                 }
                 maxTeleportSeen = Math.max(maxTeleportSeen, engine.getTeleportCount());

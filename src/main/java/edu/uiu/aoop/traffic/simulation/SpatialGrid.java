@@ -126,6 +126,70 @@ public final class SpatialGrid {
         return true;
     }
 
+    /** World-space OBB clearance check at the entry of nextRoad against all nearby vehicles across all segments. */
+    public boolean hasDownstreamOBBClearance(Road nextRoad, double entryPosMeters, Vehicle candidate) {
+        if (nextRoad == null || nextRoad.getShapePoints().size() < 2) {
+            return true;
+        }
+        var pts = nextRoad.getShapePoints();
+        double targetDist = Math.min(nextRoad.getLengthMeters(), entryPosMeters - candidate.getLength() * 0.5);
+        int segIdx = 0;
+        double ratio = 0.0;
+        if (targetDist < 0.0) {
+            double firstLen = Math.hypot(pts.get(1).x() - pts.get(0).x(), pts.get(1).y() - pts.get(0).y());
+            ratio = firstLen > 1e-6 ? targetDist / firstLen : 0.0;
+        } else {
+            double walked = 0.0;
+            for (int i = 0; i < pts.size() - 1; i++) {
+                double segLen = Math.hypot(pts.get(i + 1).x() - pts.get(i).x(), pts.get(i + 1).y() - pts.get(i).y());
+                if (walked + segLen >= targetDist || i == pts.size() - 2) {
+                    segIdx = i;
+                    ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetDist - walked) / segLen)) : 0.0;
+                    break;
+                }
+                walked += segLen;
+            }
+        }
+        double dx = pts.get(segIdx + 1).x() - pts.get(segIdx).x();
+        double dy = pts.get(segIdx + 1).y() - pts.get(segIdx).y();
+        double len = Math.max(1e-6, Math.hypot(dx, dy));
+        double ux = dx / len;
+        double uy = dy / len;
+        double nextHalfW = (nextRoad.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
+        double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
+        double lat = Math.max(-maxLat, Math.min(maxLat, candidate.getLateralOffsetMeters()));
+        double cx = pts.get(segIdx).x() + dx * ratio + uy * lat;
+        double cy = pts.get(segIdx).y() + dy * ratio - ux * lat;
+        double ch = Math.atan2(uy, ux);
+        double aCos = Math.cos(ch);
+        double aSin = Math.sin(ch);
+        double aHl = candidate.getLength() * 0.5 + 0.15;
+        double aHw = candidate.getWidth() * 0.5 + 0.15;
+
+        for (Vehicle other : queryNearby(cx, cy, candidate.getLength() + 12.0)) {
+            if (other == candidate) {
+                continue;
+            }
+            double odx = other.getX() - cx;
+            double ody = other.getY() - cy;
+            double maxR = aHl + other.getLength() * 0.5 + 0.15;
+            if (odx * odx + ody * ody > maxR * maxR) {
+                continue;
+            }
+            double bCos = Math.cos(other.getHeading());
+            double bSin = Math.sin(other.getHeading());
+            double bHl = other.getLength() * 0.5 + 0.15;
+            double bHw = other.getWidth() * 0.5 + 0.15;
+            if (!separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, aCos, aSin)
+                    && !separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, -aSin, aCos)
+                    && !separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, bCos, bSin)
+                    && !separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, -bSin, bCos)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public boolean hasNoOverlapAtPosition(Vehicle candidate) {
         List<Vehicle> onRoad = byRoad.get(candidate.getCurrentRoadId());
         if (onRoad == null || onRoad.isEmpty()) {
@@ -144,36 +208,93 @@ public final class SpatialGrid {
         return true;
     }
 
-    /** Counts any same-road pairs whose road-frame bounding boxes intersect. */
+    /** Counts any vehicle pairs in nearby grid cells whose world-space oriented bounding boxes intersect. */
     public int countOverlaps() {
-        return countOverlapsWithMargin(0.0);
+        return countWorldSpaceOverlaps(0.0, null, 0);
     }
 
-    /** Counts any same-road pairs whose bounding boxes overlap within the given safety margin (m). */
+    /** Counts any vehicle pairs in nearby grid cells whose world-space OBBs overlap within marginMeters. */
     public int countOverlapsWithMargin(double marginMeters) {
+        return countWorldSpaceOverlaps(marginMeters, null, 0);
+    }
+
+    /**
+     * World-space Separating Axis Theorem (SAT) overlap check over all vehicle pairs in nearby grid cells,
+     * independent of road, connector, or ring id. Optionally logs up to maxLog overlapping pairs.
+     */
+    public int countWorldSpaceOverlaps(double marginMeters, List<String> outLog, int maxLog) {
         int overlaps = 0;
-        for (List<Vehicle> list : byRoad.values()) {
-            for (int i = 0; i < list.size(); i++) {
-                Vehicle a = list.get(i);
-                double aBack = a.getPositionAlongRoad() - a.getLength();
-                double aFront = a.getPositionAlongRoad();
-                for (int j = i + 1; j < list.size(); j++) {
-                    Vehicle b = list.get(j);
-                    double bBack = b.getPositionAlongRoad() - b.getLength();
-                    if (bBack >= aFront + marginMeters - 1e-4) {
-                        break; // sorted by positionAlongRoad
-                    }
-                    double bFront = b.getPositionAlongRoad();
-                    boolean lonOverlap = aFront + marginMeters > bBack + 1e-4 && bFront + marginMeters > aBack + 1e-4;
-                    boolean latOverlap = Math.abs(a.getLateralOffsetMeters() - b.getLateralOffsetMeters())
-                            < (a.getWidth() + b.getWidth()) * 0.5 + marginMeters - 1e-4;
-                    if (lonOverlap && latOverlap) {
-                        overlaps++;
+        for (Map.Entry<Long, List<Vehicle>> entry : cells.entrySet()) {
+            List<Vehicle> bucket = entry.getValue();
+            if (bucket.isEmpty()) {
+                continue;
+            }
+            for (Vehicle a : bucket) {
+                int cx = (int) Math.floor(a.getX() / CELL_SIZE_METERS);
+                int cy = (int) Math.floor(a.getY() / CELL_SIZE_METERS);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        List<Vehicle> neighbors = cells.get(pack(cx + dx, cy + dy));
+                        if (neighbors == null || neighbors.isEmpty()) {
+                            continue;
+                        }
+                        for (Vehicle b : neighbors) {
+                            if (a == b || a.getId().compareTo(b.getId()) >= 0) {
+                                continue;
+                            }
+                            if (obbIntersects(a, b, marginMeters)) {
+                                overlaps++;
+                                if (outLog != null && outLog.size() < maxLog) {
+                                    outLog.add(String.format(
+                                            "%s[%s pos=%.2f (%.2f,%.2f) h=%.2f %.2fx%.2f] <-> %s[%s pos=%.2f (%.2f,%.2f) h=%.2f %.2fx%.2f]",
+                                            a.getId(), a.getCurrentRoadId(), a.getPositionAlongRoad(),
+                                            a.getX(), a.getY(), a.getHeading(), a.getLength(), a.getWidth(),
+                                            b.getId(), b.getCurrentRoadId(), b.getPositionAlongRoad(),
+                                            b.getX(), b.getY(), b.getHeading(), b.getLength(), b.getWidth()));
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         return overlaps;
+    }
+
+    public static boolean obbIntersects(Vehicle a, Vehicle b, double margin) {
+        double dx = b.getX() - a.getX();
+        double dy = b.getY() - a.getY();
+        double maxR = 0.5 * (a.getLength() + b.getLength()) + margin;
+        if (dx * dx + dy * dy > maxR * maxR) {
+            return false;
+        }
+        double aCos = Math.cos(a.getHeading());
+        double aSin = Math.sin(a.getHeading());
+        double bCos = Math.cos(b.getHeading());
+        double bSin = Math.sin(b.getHeading());
+
+        double aHl = a.getLength() * 0.5 + margin * 0.5;
+        double aHw = a.getWidth() * 0.5 + margin * 0.5;
+        double bHl = b.getLength() * 0.5 + margin * 0.5;
+        double bHw = b.getWidth() * 0.5 + margin * 0.5;
+
+        // 4 separating axes: a's forward/left and b's forward/left
+        if (separatedOnAxis(dx, dy, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, aCos, aSin)) return false;
+        if (separatedOnAxis(dx, dy, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, -aSin, aCos)) return false;
+        if (separatedOnAxis(dx, dy, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, bCos, bSin)) return false;
+        if (separatedOnAxis(dx, dy, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, -bSin, bCos)) return false;
+        return true;
+    }
+
+    private static boolean separatedOnAxis(
+            double dx, double dy,
+            double aCos, double aSin, double aHl, double aHw,
+            double bCos, double bSin, double bHl, double bHw,
+            double ax, double ay) {
+        double dist = Math.abs(dx * ax + dy * ay);
+        double projA = aHl * Math.abs(aCos * ax + aSin * ay) + aHw * Math.abs(-aSin * ax + aCos * ay);
+        double projB = bHl * Math.abs(bCos * ax + bSin * ay) + bHw * Math.abs(-bSin * ax + bCos * ay);
+        return dist >= projA + projB - 1e-4;
     }
 
     private static long cellKey(double x, double y) {

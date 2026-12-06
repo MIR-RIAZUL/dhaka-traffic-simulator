@@ -195,6 +195,9 @@ public final class RoadNetworkBuilder {
                     points));
         }
 
+        // Separate shared-centerline two-way opposing arms onto left-hand carriageways (Bangladesh LHT)
+        builtRoads = separateSharedTwoWayCarriageways(builtRoads);
+
         List<Intersection> builtIntersections = new ArrayList<>(intersections.size());
         for (IntersectionSpec spec : intersections.values()) {
             if (!nodes.containsKey(spec.nodeId)) {
@@ -235,6 +238,61 @@ public final class RoadNetworkBuilder {
                 roundaboutRing);
     }
 
+    private static List<Road> separateSharedTwoWayCarriageways(List<Road> roads) {
+        List<Road> out = new ArrayList<>(roads);
+        for (int i = 0; i < out.size(); i++) {
+            Road a = out.get(i);
+            for (int j = i + 1; j < out.size(); j++) {
+                Road b = out.get(j);
+                if (!a.getFromNodeId().equals(b.getToNodeId()) || !a.getToNodeId().equals(b.getFromNodeId())) {
+                    continue;
+                }
+                List<RoadPoint> pa = a.getShapePoints();
+                List<RoadPoint> pb = b.getShapePoints();
+                if (pa.size() < 2 || pb.size() < 2) {
+                    continue;
+                }
+                double axMid = 0.5 * (pa.get(0).x() + pa.get(pa.size() - 1).x());
+                double ayMid = 0.5 * (pa.get(0).y() + pa.get(pa.size() - 1).y());
+                double bxMid = 0.5 * (pb.get(0).x() + pb.get(pb.size() - 1).x());
+                double byMid = 0.5 * (pb.get(0).y() + pb.get(pb.size() - 1).y());
+                if (Math.hypot(axMid - bxMid, ayMid - byMid) > 3.5) {
+                    continue;
+                }
+                double offsetA = a.getLanes() * 1.5 + 0.85;
+                double offsetB = b.getLanes() * 1.5 + 0.85;
+                List<RoadPoint> shiftedA = offsetPointsLeft(pa, offsetA);
+                List<RoadPoint> shiftedB = offsetPointsLeft(pb, offsetB);
+                out.set(i, new Road(a.getId(), a.getName(), a.getFromNodeId(), a.getToNodeId(),
+                        a.getLanes(), computePolylineLength(shiftedA), a.getSpeedLimitKmh(),
+                        a.isOneWay(), a.isAssumed(), a.isConnector(), shiftedA));
+                out.set(j, new Road(b.getId(), b.getName(), b.getFromNodeId(), b.getToNodeId(),
+                        b.getLanes(), computePolylineLength(shiftedB), b.getSpeedLimitKmh(),
+                        b.isOneWay(), b.isAssumed(), b.isConnector(), shiftedB));
+            }
+        }
+        return out;
+    }
+
+    private static List<RoadPoint> offsetPointsLeft(List<RoadPoint> pts, double leftMeters) {
+        List<RoadPoint> out = new ArrayList<>(pts.size());
+        double earthR = 6_371_000.0;
+        for (int i = 0; i < pts.size(); i++) {
+            RoadPoint p = pts.get(i);
+            double dx = i < pts.size() - 1 ? pts.get(i + 1).x() - p.x() : p.x() - pts.get(i - 1).x();
+            double dy = i < pts.size() - 1 ? pts.get(i + 1).y() - p.y() : p.y() - pts.get(i - 1).y();
+            double len = Math.max(1e-6, Math.hypot(dx, dy));
+            // Left normal in (+x East, +y South) coordinates is (ty, -tx)
+            double lx = (dy / len) * leftMeters;
+            double ly = (-dx / len) * leftMeters;
+            double dLat = -Math.toDegrees(ly / earthR);
+            double cosLat = Math.max(0.1, Math.cos(Math.toRadians(p.lat())));
+            double dLon = Math.toDegrees(lx / (earthR * cosLat));
+            out.add(new RoadPoint(p.x() + lx, p.y() + ly, p.lat() + dLat, p.lon() + dLon));
+        }
+        return out;
+    }
+
     private static List<JunctionConnector> buildConnectors(
             List<Road> roads,
             List<Intersection> intersections,
@@ -259,8 +317,8 @@ public final class RoadNetworkBuilder {
                         continue;
                     }
                     boolean sameOppositeArm = inRoad.getFromNodeId().equals(outRoad.getToNodeId());
-                    double inSetback = Math.min(isRoundabout ? 24.0 : 14.0, inRoad.getLengthMeters() * 0.35);
-                    double outSetback = Math.min(isRoundabout ? 24.0 : 14.0, outRoad.getLengthMeters() * 0.35);
+                    double inSetback = Math.min(isRoundabout ? 36.0 : 22.0, inRoad.getLengthMeters() * 0.35);
+                    double outSetback = Math.min(isRoundabout ? 36.0 : 22.0, outRoad.getLengthMeters() * 0.35);
                     SampledPoint start = sampleRoad(inRoad, Math.max(0.0, inRoad.getLengthMeters() - inSetback));
                     SampledPoint end = sampleRoad(outRoad, Math.min(outRoad.getLengthMeters(), outSetback));
 
@@ -395,7 +453,7 @@ public final class RoadNetworkBuilder {
 
     private static List<RoadPoint> buildBezierCurve(SampledPoint start, SampledPoint end) {
         double chord = Math.hypot(end.pt.x() - start.pt.x(), end.pt.y() - start.pt.y());
-        double handle = Math.max(4.0, chord * 0.55);
+        double handle = Math.max(3.0, chord * 0.35);
         double c1x = start.pt.x() + start.dx * handle;
         double c1y = start.pt.y() + start.dy * handle;
         double c2x = end.pt.x() - end.dx * handle;
@@ -437,31 +495,68 @@ public final class RoadNetworkBuilder {
             RoadPoint b = ringPts.get((i + 1) % n);
             area += (a.x() * b.y() - b.x() * a.y());
         }
-        int stepDir = area < 0 ? 1 : -1;
+        int stepDir = area > 0 ? 1 : -1; // Clockwise in (+x East, +y South) coordinates (Bangladesh LHT)
 
         int startIdx = nearestIdx(ringPts, n, start);
         int endIdx = nearestIdx(ringPts, n, end);
-        List<RoadPoint> out = new ArrayList<>();
-        out.add(start);
-        // Tangent-align entry segment with incoming road
-        out.add(new RoadPoint(start.x() + startSample.dx() * 4.0, start.y() + startSample.dy() * 4.0, start.lat(), start.lon()));
+        // Advance startIdx if it lies behind the entry point along the entry tangent
+        RoadPoint sPt = ringPts.get(startIdx);
+        if ((sPt.x() - start.x()) * startSample.dx() + (sPt.y() - start.y()) * startSample.dy() < 0.0) {
+            startIdx = (startIdx + stepDir + n) % n;
+        }
+        // Step endIdx back if it lies ahead of the exit point along the exit tangent
+        RoadPoint ePt = ringPts.get(endIdx);
+        if ((ePt.x() - end.x()) * endSample.dx() + (ePt.y() - end.y()) * endSample.dy() > 0.0) {
+            endIdx = (endIdx - stepDir + n) % n;
+        }
+        List<RoadPoint> ringArc = new ArrayList<>();
+        List<Integer> ringIndices = new ArrayList<>();
         int idx = startIdx;
         for (int k = 0; k < n; k++) {
             RoadPoint rp = ringPts.get(idx);
             double dStart = Math.hypot(rp.x() - start.x(), rp.y() - start.y());
             double dEnd = Math.hypot(rp.x() - end.x(), rp.y() - end.y());
-            if (dStart > 10.0 && dEnd > 10.0
-                    && Math.hypot(rp.x() - out.get(out.size() - 1).x(), rp.y() - out.get(out.size() - 1).y()) > 1.5) {
-                out.add(rp);
+            if (dStart > 16.0 && dEnd > 16.0
+                    && (ringArc.isEmpty() || Math.hypot(rp.x() - ringArc.get(ringArc.size() - 1).x(), rp.y() - ringArc.get(ringArc.size() - 1).y()) > 1.5)) {
+                ringArc.add(rp);
+                ringIndices.add(idx);
             }
             if (idx == endIdx) {
                 break;
             }
             idx = Math.floorMod(idx + stepDir, n);
         }
-        // Tangent-align exit segment with outgoing road
-        out.add(new RoadPoint(end.x() - endSample.dx() * 4.0, end.y() - endSample.dy() * 4.0, end.lat(), end.lon()));
-        out.add(end);
+        if (ringArc.isEmpty()) {
+            return buildBezierCurve(startSample, endSample);
+        }
+        int firstRingIdx = ringIndices.get(0);
+        int firstNextIdx = Math.floorMod(firstRingIdx + stepDir, n);
+        double edx = ringPts.get(firstNextIdx).x() - ringArc.get(0).x();
+        double edy = ringPts.get(firstNextIdx).y() - ringArc.get(0).y();
+        double elen = Math.max(1e-6, Math.hypot(edx, edy));
+        SampledPoint ringEntrySample = new SampledPoint(ringArc.get(0), edx / elen, edy / elen);
+
+        int lastRingIdx = ringIndices.get(ringIndices.size() - 1);
+        int lastPrevIdx = Math.floorMod(lastRingIdx - stepDir, n);
+        double xdx = ringArc.get(ringArc.size() - 1).x() - ringPts.get(lastPrevIdx).x();
+        double xdy = ringArc.get(ringArc.size() - 1).y() - ringPts.get(lastPrevIdx).y();
+        double xlen = Math.max(1e-6, Math.hypot(xdx, xdy));
+        SampledPoint ringExitSample = new SampledPoint(ringArc.get(ringArc.size() - 1), xdx / xlen, xdy / xlen);
+
+        List<RoadPoint> out = new ArrayList<>();
+        List<RoadPoint> entryBezier = buildBezierCurve(startSample, ringEntrySample);
+        out.addAll(entryBezier);
+        for (int i = 1; i < ringArc.size() - 1; i++) {
+            out.add(ringArc.get(i));
+        }
+        List<RoadPoint> exitBezier = buildBezierCurve(ringExitSample, endSample);
+        if (ringArc.size() > 1) {
+            out.addAll(exitBezier);
+        } else {
+            for (int i = 1; i < exitBezier.size(); i++) {
+                out.add(exitBezier.get(i));
+            }
+        }
         return out;
     }
 
