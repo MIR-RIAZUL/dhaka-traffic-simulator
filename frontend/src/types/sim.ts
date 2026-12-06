@@ -114,10 +114,35 @@ export interface NetworkIntersection {
   incomingRoadIds: string[];
 }
 
+export interface JunctionConnector {
+  id: string;
+  from: string;
+  to: string;
+  intersectionId: string;
+  movement: "THROUGH" | "LEFT" | "RIGHT" | "U_TURN";
+  fromSetbackMeters: number;
+  toSetbackMeters: number;
+  lengthMeters: number;
+  lanes: number;
+  speedLimitKmh: number;
+  points: NetworkPoint[];
+}
+
+export interface RoundaboutRing {
+  id: string;
+  intersectionId: string;
+  name?: string;
+  lanes: number;
+  lengthMeters: number;
+  points: NetworkPoint[];
+}
+
 export interface RoadNetwork {
   nodes: NetworkNode[];
   roads: NetworkRoad[];
   intersections: NetworkIntersection[];
+  connectors?: JunctionConnector[];
+  roundaboutRing?: RoundaboutRing | null;
 }
 
 export interface SceneDef {
