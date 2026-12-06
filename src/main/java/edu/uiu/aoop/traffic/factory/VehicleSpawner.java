@@ -47,13 +47,37 @@ public final class VehicleSpawner {
 
     public VehicleSpawner(RoadNetwork network, TrafficProfile profile) {
         this.network = network;
-        this.throughRoutes = buildThroughRoutes(network);
-        this.crossTurnRoutes = buildCrossTurnRoutes(network);
+        this.throughRoutes = expandAll(buildThroughRoutes(network));
+        this.crossTurnRoutes = expandAll(buildCrossTurnRoutes(network));
         indexRoutesByEntry();
         loadDemandProfile();
         double sumPerSec = entryArms.stream().mapToDouble(a -> a.peakVehiclesPerHour() / 3600.0).sum();
         this.baselineTotalPerSec = sumPerSec > 0.0 ? sumPerSec : profile.getSpawnsPerSecond();
         this.spawnRatePerSecond = profile.getSpawnsPerSecond();
+    }
+
+    public List<String> expandRouteWithConnectors(List<String> route) {
+        if (route == null || route.size() < 2) {
+            return route;
+        }
+        List<String> expanded = new ArrayList<>(route.size() * 2);
+        for (int i = 0; i < route.size(); i++) {
+            String cur = route.get(i);
+            expanded.add(cur);
+            if (i + 1 < route.size()) {
+                String next = route.get(i + 1);
+                network.getConnectorBetween(cur, next).ifPresent(c -> expanded.add(c.getId()));
+            }
+        }
+        return List.copyOf(expanded);
+    }
+
+    private List<List<String>> expandAll(List<List<String>> routes) {
+        List<List<String>> out = new ArrayList<>(routes.size());
+        for (List<String> r : routes) {
+            out.add(expandRouteWithConnectors(r));
+        }
+        return List.copyOf(out);
     }
 
     private void indexRoutesByEntry() {
@@ -154,7 +178,7 @@ public final class VehicleSpawner {
             return null;
         }
         String id = "BUS-STALL-" + sequence.getAndIncrement();
-        return factory.create(id, VehicleType.BUS, new RuleFollowingDriverStrategy(), route, 0);
+        return factory.create(id, VehicleType.BUS, new RuleFollowingDriverStrategy(), expandRouteWithConnectors(route), 0);
     }
 
     public Vehicle spawnSpecificVehicleOnRoad(String roadId, List<String> route, int lane, double posAlongRoad) {
@@ -163,7 +187,7 @@ public final class VehicleSpawner {
             return null;
         }
         String id = "V-" + sequence.getAndIncrement();
-        Vehicle v = factory.create(id, VehicleType.CAR, new RuleFollowingDriverStrategy(), route, lane);
+        Vehicle v = factory.create(id, VehicleType.CAR, new RuleFollowingDriverStrategy(), expandRouteWithConnectors(route), lane);
         v.setPositionAlongRoad(posAlongRoad);
         return v;
     }

@@ -92,10 +92,15 @@ public final class SpatialGrid {
     }
 
     public boolean hasDownstreamEntryClearance(Road nextRoad, Vehicle candidate) {
-        return hasDownstreamEntryClearance(nextRoad.getId(), nextRoad.getLanes(), candidate);
+        return hasDownstreamEntryClearance(nextRoad, 0.0, candidate);
     }
 
-    private boolean hasDownstreamEntryClearance(String nextRoadId, int nextLanes, Vehicle candidate) {
+    public boolean hasDownstreamEntryClearance(Road nextRoad, double entryPosMeters, Vehicle candidate) {
+        return hasDownstreamEntryClearance(nextRoad.getId(), nextRoad.getLanes(), entryPosMeters, candidate);
+    }
+
+    private boolean hasDownstreamEntryClearance(
+            String nextRoadId, int nextLanes, double entryPosMeters, Vehicle candidate) {
         List<Vehicle> onNext = byRoad.get(nextRoadId);
         if (onNext == null || onNext.isEmpty()) {
             return true;
@@ -106,11 +111,14 @@ public final class SpatialGrid {
             double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
-        double needed = candidate.getLength() + 1.8;
+        double entryFront = entryPosMeters + candidate.getLength() + 1.8;
+        double entryBack = entryPosMeters - 1.0;
         for (Vehicle other : onNext) {
             if (Math.abs(other.getLateralOffsetMeters() - targetLat)
-                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.20) {
-                if ((other.getPositionAlongRoad() - other.getLength()) < needed) {
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.25) {
+                double otherBack = other.getPositionAlongRoad() - other.getLength();
+                double otherFront = other.getPositionAlongRoad();
+                if (otherBack < entryFront && otherFront > entryBack) {
                     return false;
                 }
             }

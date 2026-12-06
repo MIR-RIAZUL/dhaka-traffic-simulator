@@ -11,6 +11,12 @@ public final class RoadNetworkBuilder {
     private final Map<String, Node> nodes = new LinkedHashMap<>();
     private final Map<String, RoadSpec> roads = new LinkedHashMap<>();
     private final Map<String, IntersectionSpec> intersections = new LinkedHashMap<>();
+    private RoundaboutRing roundaboutRing;
+
+    public RoadNetworkBuilder setRoundaboutRing(RoundaboutRing roundaboutRing) {
+        this.roundaboutRing = roundaboutRing;
+        return this;
+    }
 
     public RoadNetworkBuilder addNode(Node node) {
         if (node == null) {
@@ -220,7 +226,215 @@ public final class RoadNetworkBuilder {
                     incoming));
         }
 
-        return new RoadNetwork(List.copyOf(nodes.values()), builtRoads, builtIntersections);
+        List<JunctionConnector> builtConnectors = buildConnectors(builtRoads, builtIntersections, roundaboutRing);
+        return new RoadNetwork(
+                List.copyOf(nodes.values()),
+                builtRoads,
+                builtIntersections,
+                builtConnectors,
+                roundaboutRing);
+    }
+
+    private static List<JunctionConnector> buildConnectors(
+            List<Road> roads,
+            List<Intersection> intersections,
+            RoundaboutRing ring) {
+        List<JunctionConnector> result = new ArrayList<>();
+        Map<String, Road> byId = new LinkedHashMap<>();
+        Map<String, List<Road>> fromNode = new LinkedHashMap<>();
+        for (Road r : roads) {
+            byId.put(r.getId(), r);
+            fromNode.computeIfAbsent(r.getFromNodeId(), k -> new ArrayList<>()).add(r);
+        }
+        for (Intersection inter : intersections) {
+            boolean isRoundabout = ring != null && inter.getId().equals(ring.getIntersectionId());
+            List<Road> outgoing = fromNode.getOrDefault(inter.getNodeId(), List.of());
+            for (String inId : inter.getIncomingRoadIds()) {
+                Road inRoad = byId.get(inId);
+                if (inRoad == null) {
+                    continue;
+                }
+                for (Road outRoad : outgoing) {
+                    if (inRoad.getId().equals(outRoad.getId())) {
+                        continue;
+                    }
+                    boolean sameOppositeArm = inRoad.getFromNodeId().equals(outRoad.getToNodeId());
+                    double inSetback = Math.min(isRoundabout ? 24.0 : 14.0, inRoad.getLengthMeters() * 0.35);
+                    double outSetback = Math.min(isRoundabout ? 24.0 : 14.0, outRoad.getLengthMeters() * 0.35);
+                    SampledPoint start = sampleRoad(inRoad, Math.max(0.0, inRoad.getLengthMeters() - inSetback));
+                    SampledPoint end = sampleRoad(outRoad, Math.min(outRoad.getLengthMeters(), outSetback));
+
+                    double turnAngle = normalizeAngle(Math.atan2(end.dy, end.dx) - Math.atan2(start.dy, start.dx));
+                    JunctionConnector.Movement movement;
+                    if (sameOppositeArm || Math.abs(turnAngle) > 2.45) {
+                        movement = JunctionConnector.Movement.U_TURN;
+                    } else if (Math.abs(turnAngle) < 0.48) {
+                        movement = JunctionConnector.Movement.THROUGH;
+                    } else if (turnAngle > 0) {
+                        movement = JunctionConnector.Movement.LEFT;
+                    } else {
+                        movement = JunctionConnector.Movement.RIGHT;
+                    }
+
+                    // U-turns are only allowed at Karwan Bazar roundabout (I2), not at signalized medians
+                    if (movement == JunctionConnector.Movement.U_TURN && !isRoundabout) {
+                        continue;
+                    }
+
+                    List<RoadPoint> curve = isRoundabout
+                            ? buildRoundaboutArc(start.pt, end.pt, ring)
+                            : buildBezierCurve(start, end);
+                    double len = Math.max(4.0, computePolylineLength(curve));
+                    int lanes = Math.max(1, Math.min(inRoad.getLanes(), outRoad.getLanes()));
+                    int minLimit = Math.min(inRoad.getSpeedLimitKmh(), outRoad.getSpeedLimitKmh());
+                    int speedLimitKmh;
+                    if (movement == JunctionConnector.Movement.THROUGH) {
+                        speedLimitKmh = minLimit;
+                    } else {
+                        double rEff = len / Math.max(0.35, Math.abs(turnAngle));
+                        double vMps = Math.sqrt(0.35 * 9.81 * rEff);
+                        speedLimitKmh = Math.max(18, Math.min(minLimit, (int) Math.round(vMps * 3.6)));
+                    }
+
+                    String cid = "C_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();
+                    result.add(new JunctionConnector(
+                            cid,
+                            inRoad.getId(),
+                            outRoad.getId(),
+                            inter.getId(),
+                            movement,
+                            inSetback,
+                            outSetback,
+                            len,
+                            lanes,
+                            speedLimitKmh,
+                            curve));
+                }
+            }
+        }
+        return result;
+    }
+
+    private record SampledPoint(RoadPoint pt, double dx, double dy) {}
+
+    private static SampledPoint sampleRoad(Road road, double distAlong) {
+        List<RoadPoint> pts = road.getShapePoints();
+        if (pts.size() < 2) {
+            return new SampledPoint(new RoadPoint(0, 0), 1, 0);
+        }
+        double target = Math.max(0.0, Math.min(road.getLengthMeters(), distAlong));
+        double walked = 0.0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            RoadPoint a = pts.get(i);
+            RoadPoint b = pts.get(i + 1);
+            double segLen = Math.hypot(b.x() - a.x(), b.y() - a.y());
+            if (walked + segLen >= target || i == pts.size() - 2) {
+                double ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (target - walked) / segLen)) : 0.0;
+                double x = a.x() + (b.x() - a.x()) * ratio;
+                double y = a.y() + (b.y() - a.y()) * ratio;
+                double lat = a.lat() + (b.lat() - a.lat()) * ratio;
+                double lon = a.lon() + (b.lon() - a.lon()) * ratio;
+                double len = Math.max(1e-6, segLen);
+                return new SampledPoint(
+                        new RoadPoint(x, y, lat, lon),
+                        (b.x() - a.x()) / len,
+                        (b.y() - a.y()) / len);
+            }
+            walked += segLen;
+        }
+        RoadPoint last = pts.get(pts.size() - 1);
+        return new SampledPoint(last, 1, 0);
+    }
+
+    private static List<RoadPoint> buildBezierCurve(SampledPoint start, SampledPoint end) {
+        double chord = Math.hypot(end.pt.x() - start.pt.x(), end.pt.y() - start.pt.y());
+        double handle = Math.max(4.0, chord * 0.42);
+        double c1x = start.pt.x() + start.dx * handle;
+        double c1y = start.pt.y() + start.dy * handle;
+        double c2x = end.pt.x() - end.dx * handle;
+        double c2y = end.pt.y() - end.dy * handle;
+
+        int steps = 8;
+        List<RoadPoint> out = new ArrayList<>(steps + 1);
+        for (int i = 0; i <= steps; i++) {
+            double t = (double) i / steps;
+            double u = 1.0 - t;
+            double b0 = u * u * u;
+            double b1 = 3 * u * u * t;
+            double b2 = 3 * u * t * t;
+            double b3 = t * t * t;
+            double x = b0 * start.pt.x() + b1 * c1x + b2 * c2x + b3 * end.pt.x();
+            double y = b0 * start.pt.y() + b1 * c1y + b2 * c2y + b3 * end.pt.y();
+            double lat = start.pt.lat() + (end.pt.lat() - start.pt.lat()) * t;
+            double lon = start.pt.lon() + (end.pt.lon() - start.pt.lon()) * t;
+            out.add(new RoadPoint(x, y, lat, lon));
+        }
+        return out;
+    }
+
+    private static List<RoadPoint> buildRoundaboutArc(RoadPoint start, RoadPoint end, RoundaboutRing ring) {
+        List<RoadPoint> ringPts = ring.getPoints();
+        int n = ringPts.size() > 1 && Math.hypot(
+                ringPts.get(0).x() - ringPts.get(ringPts.size() - 1).x(),
+                ringPts.get(0).y() - ringPts.get(ringPts.size() - 1).y()) < 1.0
+                ? ringPts.size() - 1
+                : ringPts.size();
+        if (n < 3) {
+            return List.of(start, end);
+        }
+        // Determine winding direction: Bangladesh LHT circulates clockwise (signed area < 0)
+        double area = 0.0;
+        for (int i = 0; i < n; i++) {
+            RoadPoint a = ringPts.get(i);
+            RoadPoint b = ringPts.get((i + 1) % n);
+            area += (a.x() * b.y() - b.x() * a.y());
+        }
+        int stepDir = area < 0 ? 1 : -1;
+
+        int startIdx = nearestIdx(ringPts, n, start);
+        int endIdx = nearestIdx(ringPts, n, end);
+        List<RoadPoint> out = new ArrayList<>();
+        out.add(start);
+        int idx = startIdx;
+        for (int k = 0; k < n; k++) {
+            RoadPoint rp = ringPts.get(idx);
+            if (Math.hypot(rp.x() - out.get(out.size() - 1).x(), rp.y() - out.get(out.size() - 1).y()) > 1.5) {
+                out.add(rp);
+            }
+            if (idx == endIdx) {
+                break;
+            }
+            idx = Math.floorMod(idx + stepDir, n);
+        }
+        if (Math.hypot(end.x() - out.get(out.size() - 1).x(), end.y() - out.get(out.size() - 1).y()) > 0.5) {
+            out.add(end);
+        } else {
+            out.set(out.size() - 1, end);
+        }
+        return out;
+    }
+
+    private static int nearestIdx(List<RoadPoint> pts, int n, RoadPoint target) {
+        int best = 0;
+        double bestD = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < n; i++) {
+            double d = Math.hypot(pts.get(i).x() - target.x(), pts.get(i).y() - target.y());
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static double normalizeAngle(double a) {
+        while (a > Math.PI) {
+            a -= 2.0 * Math.PI;
+        }
+        while (a < -Math.PI) {
+            a += 2.0 * Math.PI;
+        }
+        return a;
     }
 
     private static double computePolylineLength(List<RoadPoint> points) {

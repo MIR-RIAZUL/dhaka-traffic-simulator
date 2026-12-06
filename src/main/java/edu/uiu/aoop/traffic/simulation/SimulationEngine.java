@@ -5,6 +5,7 @@ import edu.uiu.aoop.traffic.config.CoordinateConverter.LatLon;
 import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.factory.VehicleSpawner;
 import edu.uiu.aoop.traffic.model.Intersection;
+import edu.uiu.aoop.traffic.model.JunctionConnector;
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
@@ -665,34 +666,33 @@ public class SimulationEngine {
                     ? SignalPhase.RED
                     : (signal != null ? signal.getPhaseForApproach(road.getId()) : SignalPhase.GREEN);
 
-            // Karwan Bazar roundabout entry yielding when not under police override
-            if (phase == SignalPhase.GREEN && kbNode != null && signal != null
-                    && "I_KARWAN_BAZAR".equals(signal.getIntersectionId())
-                    && !signal.isPoliceOverrideActive()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 24.0) {
-                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 15.0);
-                boolean circulating = false;
-                for (Vehicle other : nearKb) {
-                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.5) {
-                        Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-                        if (otherRoad != null && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 14.0) {
-                            circulating = true;
-                            break;
-                        }
-                    }
-                }
-                if (circulating) {
-                    phase = SignalPhase.RED;
-                }
-            }
-
             int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
             String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
                     ? vehicle.getRoute().get(nextIdx)
                     : null;
+            JunctionConnector nextConn = nextRoadId != null ? network.getConnector(nextRoadId).orElse(null) : null;
+            JunctionConnector currConn = road.isConnector() ? network.getConnector(road.getId()).orElse(null) : null;
             Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
+
+            double entryPosOnNext = currConn != null ? currConn.getToSetbackMeters() : 0.0;
             boolean downstreamClear = nextRoadObj == null
-                    || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
+                    || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, entryPosOnNext, vehicle);
+            if (downstreamClear && nextConn != null) {
+                Road exitRoad = network.getRoad(nextConn.getTo()).orElse(null);
+                if (exitRoad != null && !spatialGrid.hasDownstreamEntryClearance(exitRoad, nextConn.getToSetbackMeters(), vehicle)) {
+                    downstreamClear = false;
+                }
+            }
+
+            // Conflict & gap-acceptance check before entering a junction connector
+            if (!road.isConnector() && phase == SignalPhase.GREEN && nextConn != null
+                    && road.getLengthMeters() - nextConn.getFromSetbackMeters() - vehicle.getPositionAlongRoad() <= 18.0) {
+                boolean needYield = nextConn.getMovement() == JunctionConnector.Movement.RIGHT
+                        || "I2".equals(nextConn.getIntersectionId());
+                if (needYield && hasConflictingConnectorTraffic(nextConn, vehicle)) {
+                    phase = SignalPhase.RED;
+                }
+            }
 
             // Bus stop dwell check (baseline 35% chance 5-10s; BUS_STOPS scenario intensifies to 100% 8-15s)
             if (vehicle.getType() == VehicleType.BUS && !vehicle.hasStoppedAtBusZone(road.getId())) {
@@ -755,7 +755,10 @@ public class SimulationEngine {
                     turningApproach,
                     metricsCollector);
 
-            if (vehicle.getPositionAlongRoad() >= road.getLengthMeters()) {
+            double exitThreshold = nextConn != null
+                    ? Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters())
+                    : road.getLengthMeters();
+            if (vehicle.getPositionAlongRoad() >= exitThreshold) {
                 if (nextRoadId == null) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
@@ -769,12 +772,15 @@ public class SimulationEngine {
                     iterator.remove();
                     continue;
                 }
-                if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, vehicle)) {
-                    // Hold at exit until entry space clears (prevents cross-road overlap)
+                if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle)
+                        || (nextConn != null && network.getRoad(nextConn.getTo())
+                                .map(er -> !spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
+                                .orElse(false))) {
+                    // Hold at stop line / exit until entry space clears (prevents cross-road overlap)
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
                             rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
                             modifiers.getBrakingFactor(), chaosProfile, random);
-                } else if (!vehicle.advanceToNextRoad(nextRoad)) {
+                } else if (!vehicle.advanceToNextRoad(nextRoad, entryPosOnNext)) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
@@ -890,9 +896,31 @@ public class SimulationEngine {
         }
         Node from = network.getNode(road.getFromNodeId()).orElse(null);
         Node to = network.getNode(road.getToNodeId()).orElse(null);
-        if (from != null && to != null) {
+        if (road.getShapePoints().size() >= 2 || (from != null && to != null)) {
             vehicle.updateSpatialPosition(from, to, road);
         }
+    }
+
+    private boolean hasConflictingConnectorTraffic(JunctionConnector target, Vehicle self) {
+        for (JunctionConnector otherConn : network.connectorsAt(target.getIntersectionId())) {
+            if (otherConn.getId().equals(target.getId())) {
+                continue;
+            }
+            if (target.getMovement() == JunctionConnector.Movement.RIGHT
+                    && otherConn.getMovement() != JunctionConnector.Movement.THROUGH) {
+                continue;
+            }
+            for (Vehicle other : spatialGrid.getOnRoad(otherConn.getId())) {
+                if (other == self) {
+                    continue;
+                }
+                double rem = otherConn.getLengthMeters() - other.getPositionAlongRoad();
+                if (rem > 2.0 && rem < 22.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static Vehicle findVehicleAhead(Vehicle self, List<Vehicle> sortedLaneVehicles) {

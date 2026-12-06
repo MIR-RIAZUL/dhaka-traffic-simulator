@@ -12,16 +12,33 @@ public final class RoadNetwork {
     private final List<Node> nodes;
     private final List<Road> roads;
     private final List<Intersection> intersections;
+    private final List<JunctionConnector> connectors;
+    private final RoundaboutRing roundaboutRing;
     private final Map<String, Node> nodesById;
     private final Map<String, Road> roadsById;
+    private final Map<String, Road> connectorRoadsById;
+    private final Map<String, JunctionConnector> connectorsById;
+    private final Map<String, JunctionConnector> connectorByFromTo;
+    private final Map<String, List<JunctionConnector>> connectorsByIntersection;
     private final Map<String, Intersection> intersectionsById;
     private final Map<String, List<Road>> roadsFromNode;
     private final Map<String, List<Road>> roadsToNode;
 
     RoadNetwork(List<Node> nodes, List<Road> roads, List<Intersection> intersections) {
+        this(nodes, roads, intersections, List.of(), null);
+    }
+
+    RoadNetwork(
+            List<Node> nodes,
+            List<Road> roads,
+            List<Intersection> intersections,
+            List<JunctionConnector> connectors,
+            RoundaboutRing roundaboutRing) {
         this.nodes = List.copyOf(nodes);
         this.roads = List.copyOf(roads);
         this.intersections = List.copyOf(intersections);
+        this.connectors = connectors == null ? List.of() : List.copyOf(connectors);
+        this.roundaboutRing = roundaboutRing;
 
         Map<String, Node> nodeMap = new LinkedHashMap<>();
         for (Node node : this.nodes) {
@@ -46,6 +63,25 @@ public final class RoadNetwork {
             intersectionMap.put(intersection.getId(), intersection);
         }
         this.intersectionsById = Map.copyOf(intersectionMap);
+
+        Map<String, Road> connRoadMap = new LinkedHashMap<>();
+        Map<String, JunctionConnector> connMap = new LinkedHashMap<>();
+        Map<String, JunctionConnector> fromToMap = new LinkedHashMap<>();
+        Map<String, List<JunctionConnector>> byInter = new LinkedHashMap<>();
+        for (JunctionConnector c : this.connectors) {
+            connMap.put(c.getId(), c);
+            connRoadMap.put(c.getId(), c.asRoad());
+            fromToMap.put(c.getFrom() + "->" + c.getTo(), c);
+            byInter.computeIfAbsent(c.getIntersectionId(), k -> new ArrayList<>()).add(c);
+        }
+        this.connectorRoadsById = Map.copyOf(connRoadMap);
+        this.connectorsById = Map.copyOf(connMap);
+        this.connectorByFromTo = Map.copyOf(fromToMap);
+        Map<String, List<JunctionConnector>> frozenByInter = new LinkedHashMap<>();
+        for (Map.Entry<String, List<JunctionConnector>> e : byInter.entrySet()) {
+            frozenByInter.put(e.getKey(), List.copyOf(e.getValue()));
+        }
+        this.connectorsByIntersection = Map.copyOf(frozenByInter);
     }
 
     public static RoadNetworkBuilder builder() {
@@ -64,6 +100,29 @@ public final class RoadNetwork {
         return intersections;
     }
 
+    public List<JunctionConnector> getConnectors() {
+        return connectors;
+    }
+
+    public RoundaboutRing getRoundaboutRing() {
+        return roundaboutRing;
+    }
+
+    public Optional<JunctionConnector> getConnector(String connectorId) {
+        return connectorId == null ? Optional.empty() : Optional.ofNullable(connectorsById.get(connectorId));
+    }
+
+    public Optional<JunctionConnector> getConnectorBetween(String fromRoadId, String toRoadId) {
+        if (fromRoadId == null || toRoadId == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(connectorByFromTo.get(fromRoadId + "->" + toRoadId));
+    }
+
+    public List<JunctionConnector> connectorsAt(String intersectionId) {
+        return intersectionId == null ? List.of() : connectorsByIntersection.getOrDefault(intersectionId, List.of());
+    }
+
     public Optional<Node> getNode(String nodeId) {
         if (nodeId == null) {
             return Optional.empty();
@@ -75,7 +134,8 @@ public final class RoadNetwork {
         if (roadId == null) {
             return Optional.empty();
         }
-        return Optional.ofNullable(roadsById.get(roadId));
+        Road r = roadsById.get(roadId);
+        return r != null ? Optional.of(r) : Optional.ofNullable(connectorRoadsById.get(roadId));
     }
 
     public Optional<Intersection> getIntersection(String intersectionId) {

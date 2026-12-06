@@ -245,17 +245,19 @@ public abstract class Vehicle {
         }
 
         // 3. Signal compliance, yellow-light dilemma, and blocking-the-box prevention
-        double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
+        double stopLinePos = currentRoad.isConnector()
+                ? Double.POSITIVE_INFINITY
+                : Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
         double distToStop = stopLinePos - positionAlongRoad;
         boolean mustStopForSignal = false;
 
-        if (!currentRoad.getId().equals(decidedSignalRoadId)) {
+        if (!currentRoad.isConnector() && !currentRoad.getId().equals(decidedSignalRoadId)) {
             decidedSignalRoadId = currentRoad.getId();
             double compliance = Math.max(0.35, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance());
             decidedRunRedLight = random.nextDouble() > compliance;
         }
 
-        if (distToStop >= -1.0 && distToStop <= 55.0) {
+        if (!currentRoad.isConnector() && distToStop >= -1.0 && distToStop <= 55.0) {
             if (signalPhase == SignalPhase.RED) {
                 mustStopForSignal = !decidedRunRedLight;
             } else if (signalPhase == SignalPhase.YELLOW) {
@@ -495,12 +497,17 @@ public abstract class Vehicle {
 
     /** Advances to the next road in the route; returns false if the vehicle has finished its route. */
     public boolean advanceToNextRoad(Road nextRoad) {
+        return advanceToNextRoad(nextRoad, 0.0);
+    }
+
+    /** Advances to the next road at a specified longitudinal offset (e.g. connector exit setback). */
+    public boolean advanceToNextRoad(Road nextRoad, double initialPositionMeters) {
         if (routeIndex + 1 >= route.size()) {
             return false;
         }
         routeIndex++;
         currentRoadId = route.get(routeIndex);
-        positionAlongRoad = 0.0;
+        positionAlongRoad = Math.max(0.0, Math.min(nextRoad.getLengthMeters(), initialPositionMeters));
         double nextHalfW = (nextRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         double maxLat = Math.max(0.0, nextHalfW - width / 2.0 - 0.1);
         lateralOffsetMeters = Math.max(-maxLat, Math.min(maxLat, lateralOffsetMeters));
