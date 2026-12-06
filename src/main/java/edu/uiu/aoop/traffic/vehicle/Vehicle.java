@@ -58,6 +58,13 @@ public abstract class Vehicle {
     private double hardBrakeCooldown = 0.0;
     private double squeezeCooldown = 0.0;
     private double blockCooldown = 0.0;
+    private double rearX;
+    private double rearY;
+    private double prevPathX;
+    private double prevPathY;
+    private boolean bicycleInitialized;
+    private String indicator = "NONE";
+    private double turningSpeedCapMps = Double.POSITIVE_INFINITY;
 
     protected Vehicle(
             String id,
@@ -327,10 +334,11 @@ public abstract class Vehicle {
             effectiveDeltaV = speed;
         }
 
-        // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
+        // 5. Compute IDM acceleration and integrate kinematics (with curvature-based turning speed cap)
         double targetDesiredSpeed = idm.desiredSpeedMps();
-        if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
-            targetDesiredSpeed = Math.min(targetDesiredSpeed, 5.6); // ASSUMPTION: 20.2 km/h turning speed
+        if (turningApproach && distToStop >= 0.0 && distToStop <= 24.0) {
+            double cap = Double.isFinite(turningSpeedCapMps) ? turningSpeedCapMps : 4.5;
+            targetDesiredSpeed = Math.min(targetDesiredSpeed, cap);
         }
         acceleration = IdmModel.computeAcceleration(speed, effectiveDeltaV, effectiveGap, idm);
         if (acceleration < -3.0 && metrics != null && hardBrakeCooldown <= 0.0) {
@@ -555,6 +563,73 @@ public abstract class Vehicle {
         return false;
     }
 
+    /** Smoothly shifts vehicle toward leftmost (LEFT/U_TURN) or rightmost (RIGHT) lane 40-60 m before stop line. */
+    public void prepareTurnLane(
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            edu.uiu.aoop.traffic.model.JunctionConnector.Movement movement,
+            double dt) {
+        if (currentRoad.getLanes() <= 1 || movement == edu.uiu.aoop.traffic.model.JunctionConnector.Movement.THROUGH) {
+            return;
+        }
+        double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double minLat = -halfRoadW + width / 2.0 + 0.1;
+        double maxLat = Math.max(minLat, halfRoadW - width / 2.0 - 0.1);
+        double targetLat = (movement == edu.uiu.aoop.traffic.model.JunctionConnector.Movement.LEFT
+                || movement == edu.uiu.aoop.traffic.model.JunctionConnector.Movement.U_TURN)
+                ? minLat + 0.35
+                : maxLat - 0.35;
+        double diff = targetLat - lateralOffsetMeters;
+        if (Math.abs(diff) > 0.15) {
+            double step = Math.signum(diff) * Math.min(Math.abs(diff), 1.35 * dt);
+            attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+        }
+    }
+
+    /** Wheelbase (m) per vehicle type for kinematic bicycle off-tracking (ASSUMPTION). */
+    public double getWheelbaseMeters() {
+        return switch (type) {
+            case BUS -> 5.4;
+            case AMBULANCE -> 3.1;
+            case CAR -> 2.65;
+            case CNG -> 1.95;
+            case RICKSHAW -> 1.55;
+            case MOTORBIKE -> 1.30;
+        };
+    }
+
+    /** Front-axle steering limit (rad) per vehicle type (ASSUMPTION: buses wider radius, bikes/rickshaws tighter). */
+    public double getMaxSteerRad() {
+        return switch (type) {
+            case BUS -> 0.52;
+            case AMBULANCE -> 0.58;
+            case CAR -> 0.62;
+            case CNG -> 0.72;
+            case RICKSHAW -> 0.78;
+            case MOTORBIKE -> 0.82;
+        };
+    }
+
+    public double getRearX() {
+        return bicycleInitialized ? rearX : x;
+    }
+
+    public double getRearY() {
+        return bicycleInitialized ? rearY : y;
+    }
+
+    public String getIndicator() {
+        return indicator;
+    }
+
+    public void setIndicator(String indicator) {
+        this.indicator = indicator == null ? "NONE" : indicator;
+    }
+
+    public void setTurningSpeedCapMps(double turningSpeedCapMps) {
+        this.turningSpeedCapMps = turningSpeedCapMps;
+    }
+
     /** Smoothly merges lateralOffsetMeters inward when approaching a road with fewer lanes. */
     public void mergeTowardTargetLanes(Road currentRoad, List<Vehicle> sameRoadVehicles, int targetLanes, double dt) {
         if (targetLanes <= 0 || targetLanes >= currentRoad.getLanes()) {
@@ -687,14 +762,67 @@ public abstract class Vehicle {
             ty = curUy;
         }
 
-        this.heading = Math.atan2(ty, tx);
+        double pathHeading = Math.atan2(ty, tx);
         ensureLateralInitialized(road);
         double laneOffset = lateralOffsetMeters + lateralDriftMeters;
         double nx = ty;
         double ny = -tx;
 
-        this.x = segX1 + dx * ratio + nx * laneOffset;
-        this.y = segY1 + dy * ratio + ny * laneOffset;
+        double pathX = segX1 + dx * ratio + nx * laneOffset;
+        double pathY = segY1 + dy * ratio + ny * laneOffset;
+
+        double wb = getWheelbaseMeters();
+        if (!bicycleInitialized) {
+            this.heading = pathHeading;
+            this.rearX = pathX - Math.cos(pathHeading) * (wb * 0.5);
+            this.rearY = pathY - Math.sin(pathHeading) * (wb * 0.5);
+            this.prevPathX = pathX;
+            this.prevPathY = pathY;
+            this.x = pathX;
+            this.y = pathY;
+            this.bicycleInitialized = true;
+            return;
+        }
+
+        double ds = Math.hypot(pathX - prevPathX, pathY - prevPathY);
+        this.prevPathX = pathX;
+        this.prevPathY = pathY;
+
+        if (ds > 1e-5) {
+            double frontTargetX = pathX + Math.cos(pathHeading) * (wb * 0.5);
+            double frontTargetY = pathY + Math.sin(pathHeading) * (wb * 0.5);
+            double ld = Math.max(1.2, Math.hypot(frontTargetX - rearX, frontTargetY - rearY));
+            double alpha = normalizeAngleRad(Math.atan2(frontTargetY - rearY, frontTargetX - rearX) - this.heading);
+            double rawSteer = Math.atan2(2.0 * wb * Math.sin(alpha), ld);
+            double maxSteer = getMaxSteerRad();
+            double steer = Math.max(-maxSteer, Math.min(maxSteer, rawSteer));
+
+            double stepDs = Math.min(ds, Math.max(0.4, speed * 0.06 + 0.15));
+            this.rearX += Math.cos(this.heading) * stepDs;
+            this.rearY += Math.sin(this.heading) * stepDs;
+            this.heading = normalizeAngleRad(this.heading + (stepDs / wb) * Math.tan(steer));
+        }
+
+        double midX = this.rearX + Math.cos(this.heading) * (wb * 0.5);
+        double midY = this.rearY + Math.sin(this.heading) * (wb * 0.5);
+        double err = Math.hypot(pathX - midX, pathY - midY);
+        if (err > 1.25) {
+            double pull = Math.min(0.25, (err - 1.25) * 0.35);
+            double uxErr = (pathX - midX) / err;
+            double uyErr = (pathY - midY) / err;
+            this.rearX += uxErr * pull;
+            this.rearY += uyErr * pull;
+            midX = this.rearX + Math.cos(this.heading) * (wb * 0.5);
+            midY = this.rearY + Math.sin(this.heading) * (wb * 0.5);
+        }
+        this.x = midX;
+        this.y = midY;
+    }
+
+    private static double normalizeAngleRad(double a) {
+        while (a > Math.PI) a -= 2.0 * Math.PI;
+        while (a < -Math.PI) a += 2.0 * Math.PI;
+        return a;
     }
 
     protected void startTimedStop(VehicleState stopState, double durationSeconds) {

@@ -66,7 +66,16 @@ public record SimulationSnapshot(
             boolean braking,
             String roadId,
             int lane,
-            double waitSeconds) {
+            double waitSeconds,
+            String indicator) {
+        public VehicleSnapshot(
+                String id, VehicleType type, VehicleStateType state, String driverStyle,
+                double lat, double lon, double heading, double speedKmh,
+                double length, double width, boolean braking, String roadId,
+                int lane, double waitSeconds) {
+            this(id, type, state, driverStyle, lat, lon, heading, speedKmh,
+                    length, width, braking, roadId, lane, waitSeconds, "NONE");
+        }
     }
 
     /** Per-intersection signal state with approach phases and police override status. */

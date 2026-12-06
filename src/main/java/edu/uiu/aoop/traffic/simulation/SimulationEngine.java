@@ -741,8 +741,40 @@ public class SimulationEngine {
                 }
             }
 
-            boolean turningApproach = nextRoadId != null
-                    && (road.getId().startsWith("R_MAIN_") != nextRoadId.startsWith("R_MAIN_"));
+            boolean turningApproach = nextConn != null
+                    && nextConn.getMovement() != JunctionConnector.Movement.THROUGH;
+            if (!road.isConnector() && nextConn != null) {
+                double distToStop = Math.max(0.0, (road.getLengthMeters() - nextConn.getFromSetbackMeters()) - vehicle.getPositionAlongRoad());
+                vehicle.setTurningSpeedCapMps(nextConn.getSpeedLimitKmh() / 3.6);
+                if (distToStop <= 65.0) {
+                    if (nextConn.getMovement() == JunctionConnector.Movement.LEFT
+                            || nextConn.getMovement() == JunctionConnector.Movement.U_TURN) {
+                        vehicle.setIndicator("LEFT");
+                    } else if (nextConn.getMovement() == JunctionConnector.Movement.RIGHT) {
+                        vehicle.setIndicator("RIGHT");
+                    } else {
+                        vehicle.setIndicator("NONE");
+                    }
+                } else {
+                    vehicle.setIndicator("NONE");
+                }
+                if (distToStop >= 38.0 && distToStop <= 64.0) {
+                    vehicle.prepareTurnLane(road, sameRoad, nextConn.getMovement(), dt);
+                }
+            } else if (currConn != null) {
+                vehicle.setTurningSpeedCapMps(currConn.getSpeedLimitKmh() / 3.6);
+                if (currConn.getMovement() == JunctionConnector.Movement.LEFT
+                        || currConn.getMovement() == JunctionConnector.Movement.U_TURN) {
+                    vehicle.setIndicator("LEFT");
+                } else if (currConn.getMovement() == JunctionConnector.Movement.RIGHT) {
+                    vehicle.setIndicator("RIGHT");
+                } else {
+                    vehicle.setIndicator("NONE");
+                }
+            } else {
+                vehicle.setIndicator("NONE");
+                vehicle.setTurningSpeedCapMps(Double.POSITIVE_INFINITY);
+            }
 
             double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road, phase);
             double prevX = vehicle.getX();
@@ -1138,7 +1170,8 @@ public class SimulationEngine {
                 v.getAcceleration() < -0.5 || v.getState() == WaitingState.INSTANCE,
                 v.getCurrentRoadId(),
                 v.getLane(),
-                Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0);
+                Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0,
+                v.getIndicator());
     }
 
     private SimulationSnapshot buildSnapshot() {

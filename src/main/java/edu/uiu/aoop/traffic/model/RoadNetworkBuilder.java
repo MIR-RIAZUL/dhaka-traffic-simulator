@@ -324,11 +324,12 @@ public final class RoadNetworkBuilder {
 
                     double turnAngle = normalizeAngle(Math.atan2(end.dy, end.dx) - Math.atan2(start.dy, start.dx));
                     JunctionConnector.Movement movement;
+                    // In (+x East, +y South) coordinates, negative turnAngle is LEFT and positive turnAngle is RIGHT
                     if (sameOppositeArm || Math.abs(turnAngle) > 2.45) {
                         movement = JunctionConnector.Movement.U_TURN;
                     } else if (Math.abs(turnAngle) < 0.48) {
                         movement = JunctionConnector.Movement.THROUGH;
-                    } else if (turnAngle > 0) {
+                    } else if (turnAngle < 0) {
                         movement = JunctionConnector.Movement.LEFT;
                     } else {
                         movement = JunctionConnector.Movement.RIGHT;

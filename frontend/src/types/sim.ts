@@ -29,6 +29,7 @@ export interface VehicleSnapshot {
   roadId: string;
   lane: number;
   waitSeconds: number;
+  indicator?: "NONE" | "LEFT" | "RIGHT";
 }
 
 export interface SignalSnapshot {

@@ -1217,6 +1217,14 @@ export class SceneRenderer {
         item.blRight.position.set(x - cos * halfL - sin * halfW, y - sin * halfL + cos * halfW);
       }
 
+      // Turn indicator blinker (LEFT / RIGHT)
+      if ((item.data.indicator === "LEFT" || item.data.indicator === "RIGHT") && Math.floor(now / 320) % 2 === 0) {
+        const indLat = item.data.indicator === "LEFT" ? -item.data.width * 0.44 : item.data.width * 0.44;
+        const ix = x + cos * (halfL * 0.92) - sin * indLat;
+        const iy = y + sin * (halfL * 0.92) + cos * indLat;
+        this.selectionRing.circle(ix, iy, 0.28).fill(0xf59e0b);
+      }
+
       if (item.flasher && this.textures) {
         item.flasher.position.set(x + cos * (halfL * 0.25), y + sin * (halfL * 0.25));
         item.flasher.texture = flashRed ? this.textures.flashRed : this.textures.flashBlue;
