@@ -112,10 +112,10 @@ public final class SpatialGrid {
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
         double entryFront = entryPosMeters + candidate.getLength() + 1.8;
-        double entryBack = entryPosMeters - candidate.getLength() - 0.35;
+        double entryBack = entryPosMeters - candidate.getLength() - 0.55;
         for (Vehicle other : onNext) {
             if (Math.abs(other.getLateralOffsetMeters() - targetLat)
-                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.30) {
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.55) {
                 double otherBack = other.getPositionAlongRoad() - other.getLength();
                 double otherFront = other.getPositionAlongRoad();
                 if (otherBack < entryFront && otherFront > entryBack) {
@@ -163,8 +163,8 @@ public final class SpatialGrid {
         double ch = Math.atan2(uy, ux);
         double aCos = Math.cos(ch);
         double aSin = Math.sin(ch);
-        double aHl = candidate.getLength() * 0.5 + 0.15;
-        double aHw = candidate.getWidth() * 0.5 + 0.15;
+        double aHl = candidate.getLength() * 0.5 + 0.45;
+        double aHw = candidate.getWidth() * 0.5 + 0.45;
 
         for (Vehicle other : queryNearby(cx, cy, candidate.getLength() + 12.0)) {
             if (other == candidate) {
@@ -172,14 +172,14 @@ public final class SpatialGrid {
             }
             double odx = other.getX() - cx;
             double ody = other.getY() - cy;
-            double maxR = aHl + other.getLength() * 0.5 + 0.15;
+            double maxR = aHl + other.getLength() * 0.5 + 0.45;
             if (odx * odx + ody * ody > maxR * maxR) {
                 continue;
             }
             double bCos = Math.cos(other.getHeading());
             double bSin = Math.sin(other.getHeading());
-            double bHl = other.getLength() * 0.5 + 0.15;
-            double bHw = other.getWidth() * 0.5 + 0.15;
+            double bHl = other.getLength() * 0.5 + 0.45;
+            double bHw = other.getWidth() * 0.5 + 0.45;
             if (!separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, aCos, aSin)
                     && !separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, -aSin, aCos)
                     && !separatedOnAxis(odx, ody, aCos, aSin, aHl, aHw, bCos, bSin, bHl, bHw, bCos, bSin)

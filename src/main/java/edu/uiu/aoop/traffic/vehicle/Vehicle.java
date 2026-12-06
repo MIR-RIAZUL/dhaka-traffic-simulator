@@ -21,7 +21,7 @@ public abstract class Vehicle {
 
     public static final double LANE_WIDTH_METERS = 3.0;
     protected static final double STOP_LINE_BUFFER_METERS = 22.0;
-    private static final double LATERAL_CLEARANCE_METERS = 0.40;
+    private static final double LATERAL_CLEARANCE_METERS = 0.55;
     private static final double LONGITUDINAL_CLEARANCE_METERS = 0.35;
 
     private final String id;
@@ -230,7 +230,11 @@ public abstract class Vehicle {
         double maxLat = Math.max(minLat, halfRoadW - rightCurbReductionMeters - width / 2.0 - 0.1);
 
         // 1. Find closest longitudinal leader overlapping our lateral envelope
-        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, currentRoad.isConnector());
+        boolean curvedConnLeader = currentRoad.isConnector()
+                && (currentRoad.getId().startsWith("C_I2_")
+                        || currentRoad.getName() == null
+                        || !currentRoad.getName().contains("THROUGH"));
+        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader);
         double leaderGap = leader != null
                 ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                 : Double.POSITIVE_INFINITY;
@@ -260,7 +264,7 @@ public abstract class Vehicle {
                     metrics.recordLateralSqueeze();
                     squeezeCooldown = 1.5;
                 }
-                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, currentRoad.isConnector());
+                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader);
                 leaderGap = leader != null
                         ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                         : Double.POSITIVE_INFINITY;
@@ -350,15 +354,22 @@ public abstract class Vehicle {
         double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
 
         // 6. Strict no-overlap bounding-box invariant guard against all same-road vehicles
+        boolean curvedConn = currentRoad.isConnector()
+                && (currentRoad.getId().startsWith("C_I2_")
+                        || currentRoad.getName() == null
+                        || !currentRoad.getName().contains("THROUGH"));
+        double step6LonMargin = curvedConn ? 4.2 : 0.45;
         for (Vehicle other : sameRoadVehicles) {
             if (other == this) {
                 continue;
             }
-            double step6LatMargin = currentRoad.isConnector() ? Math.max(2.4, 0.28 * Math.max(length, other.length)) : 0.30;
+            double step6LatMargin = curvedConn
+                    ? 10.0
+                    : Math.max(0.35, 0.09 * Math.max(length, other.length));
             if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + step6LatMargin) {
                 if (other.positionAlongRoad > positionAlongRoad
                         || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
-                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.30;
+                    double maxAllowedPos = (other.positionAlongRoad - other.length) - step6LonMargin;
                     if (nextPos > maxAllowedPos) {
                         nextPos = Math.max(positionAlongRoad, maxAllowedPos);
                         nextSpeed = Math.min(nextSpeed, Math.max(0.0, other.speed));
@@ -412,7 +423,9 @@ public abstract class Vehicle {
             if (other == this || other.positionAlongRoad <= positionAlongRoad) {
                 continue;
             }
-            double latMargin = isConnector ? Math.max(2.4, 0.28 * Math.max(length, other.length)) : LATERAL_CLEARANCE_METERS;
+            double latMargin = isConnector
+                    ? 10.0
+                    : LATERAL_CLEARANCE_METERS;
             double latDist = Math.abs(other.lateralOffsetMeters - lat);
             if (latDist < (width + other.width) * 0.5 + latMargin) {
                 if (other.positionAlongRoad < bestPos) {
@@ -784,30 +797,35 @@ public abstract class Vehicle {
             return;
         }
 
-        double ds = Math.hypot(pathX - prevPathX, pathY - prevPathY);
+        double dpx = pathX - prevPathX;
+        double dpy = pathY - prevPathY;
+        double maxDs = Math.max(0.35, speed * 0.05 + 0.25);
+        double ds = Math.min(maxDs, Math.max(0.0, dpx * Math.cos(pathHeading) + dpy * Math.sin(pathHeading)));
         this.prevPathX = pathX;
         this.prevPathY = pathY;
 
         if (ds > 1e-5) {
-            double frontTargetX = pathX + Math.cos(pathHeading) * (wb * 0.5);
-            double frontTargetY = pathY + Math.sin(pathHeading) * (wb * 0.5);
-            double ld = Math.max(1.2, Math.hypot(frontTargetX - rearX, frontTargetY - rearY));
+            double lookahead = Math.max(wb * 1.5, 3.5);
+            double frontTargetX = pathX + Math.cos(pathHeading) * lookahead;
+            double frontTargetY = pathY + Math.sin(pathHeading) * lookahead;
+            double ld = Math.max(1.5, Math.hypot(frontTargetX - rearX, frontTargetY - rearY));
             double alpha = normalizeAngleRad(Math.atan2(frontTargetY - rearY, frontTargetX - rearX) - this.heading);
             double rawSteer = Math.atan2(2.0 * wb * Math.sin(alpha), ld);
             double maxSteer = getMaxSteerRad();
             double steer = Math.max(-maxSteer, Math.min(maxSteer, rawSteer));
 
-            double stepDs = Math.min(ds, Math.max(0.4, speed * 0.06 + 0.15));
-            this.rearX += Math.cos(this.heading) * stepDs;
-            this.rearY += Math.sin(this.heading) * stepDs;
-            this.heading = normalizeAngleRad(this.heading + (stepDs / wb) * Math.tan(steer));
+            this.rearX += Math.cos(this.heading) * ds;
+            this.rearY += Math.sin(this.heading) * ds;
+            this.heading = normalizeAngleRad(this.heading + (ds / wb) * Math.tan(steer));
         }
 
         double midX = this.rearX + Math.cos(this.heading) * (wb * 0.5);
         double midY = this.rearY + Math.sin(this.heading) * (wb * 0.5);
         double err = Math.hypot(pathX - midX, pathY - midY);
-        if (err > 1.25) {
-            double pull = Math.min(0.25, (err - 1.25) * 0.35);
+        boolean isTurning = Math.abs(normalizeAngleRad(pathHeading - this.heading)) > 0.08;
+        double maxOffTrack = isTurning ? 0.85 : 0.10;
+        if (err > maxOffTrack) {
+            double pull = isTurning ? Math.min(0.25, (err - maxOffTrack) * 0.65) : Math.min(0.25, err - maxOffTrack);
             double uxErr = (pathX - midX) / err;
             double uyErr = (pathY - midY) / err;
             this.rearX += uxErr * pull;

@@ -326,6 +326,8 @@ public final class VehicleSpawner {
         addIfValid(network, routes, List.of("R_SB_E_IN", "R_MAIN_NB_3", "R_BM_W_OUT"));
         addIfValid(network, routes, List.of("R_MAIN_SB_0", "R_MAIN_SB_1", "R_KB_W_OUT"));
         addIfValid(network, routes, List.of("R_MAIN_NB_4", "R_MAIN_NB_3", "R_BM_E_OUT"));
+        addIfValid(network, routes, List.of("R_KB_W_IN", "R_KB_W_OUT"));
+        addIfValid(network, routes, List.of("R_MAIN_SB_1", "R_MAIN_NB_1", "R_MAIN_NB_0"));
         return routes;
     }
 

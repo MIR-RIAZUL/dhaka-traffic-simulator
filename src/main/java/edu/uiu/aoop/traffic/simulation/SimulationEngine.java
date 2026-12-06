@@ -694,10 +694,14 @@ public class SimulationEngine {
                 }
             }
 
-            // Conflict & gap-acceptance check before entering a junction connector (all junctions + roundabout ring)
+            // Conflict & gap-acceptance check before entering a junction connector (right turns, U-turns, roundabout)
             if (!road.isConnector() && nextConn != null) {
+                boolean needYield = nextConn.getMovement() == JunctionConnector.Movement.RIGHT
+                        || nextConn.getMovement() == JunctionConnector.Movement.U_TURN
+                        || "I2".equals(nextConn.getIntersectionId());
                 double distToExit = Math.max(0.0, (road.getLengthMeters() - nextConn.getFromSetbackMeters()) - vehicle.getPositionAlongRoad());
-                if (distToExit <= 22.0 && phase == SignalPhase.GREEN && hasConflictingConnectorTraffic(nextConn, vehicle, distToExit)) {
+                if (needYield && distToExit <= 22.0 && phase == SignalPhase.GREEN
+                        && hasConflictingConnectorTraffic(nextConn, vehicle, distToExit)) {
                     phase = SignalPhase.RED;
                 }
             }
@@ -1018,25 +1022,41 @@ public class SimulationEngine {
             accumDist += Math.max(0.0, segEnd - entryPos);
             prevRoad = segRoad;
         }
-        // World-space forward-corridor check across any crossing/adjacent segment
-        double cosH = Math.cos(self.getHeading());
-        double sinH = Math.sin(self.getHeading());
-        double halfSelfL = self.getLength() * 0.5;
-        for (Vehicle other : spatialGrid.queryNearby(self.getX(), self.getY(), 18.0)) {
-            if (other == self || other.getCurrentRoadId().equals(currentRoad.getId())) {
-                continue;
-            }
-            double dx = other.getX() - self.getX();
-            double dy = other.getY() - self.getY();
-            double fwd = dx * cosH + dy * sinH;
-            double lat = -dx * sinH + dy * cosH;
-            double halfOtherL = other.getLength() * 0.5;
-            double latGuard = (currentRoad.isConnector() || other.getCurrentRoadId().startsWith("C_")) ? 1.65 : 0.65;
-            if (fwd > -0.5 && Math.abs(lat) < (self.getWidth() + other.getWidth()) * 0.5 + latGuard) {
-                double gap = Math.max(0.05, fwd - halfSelfL - halfOtherL);
-                if (gap < bestGap) {
-                    bestGap = gap;
-                    bestSpeed = Math.max(0.0, other.getSpeed() * (Math.cos(other.getHeading()) * cosH + Math.sin(other.getHeading()) * sinH));
+        // World-space forward-corridor check when inside a junction or within 12 m of junction entry
+        boolean nearExit = exitDist - self.getPositionAlongRoad() <= 12.0;
+        if (currentRoad.isConnector() || nearExit) {
+            double cosH = Math.cos(self.getHeading());
+            double sinH = Math.sin(self.getHeading());
+            double halfSelfL = self.getLength() * 0.5;
+            double searchRadius = currentRoad.isConnector() ? 16.0 : 12.0;
+            for (Vehicle other : spatialGrid.queryNearby(self.getX(), self.getY(), searchRadius)) {
+                if (other == self) {
+                    continue;
+                }
+                double headingDot = Math.cos(other.getHeading()) * cosH + Math.sin(other.getHeading()) * sinH;
+                if (other.getCurrentRoadId().equals(currentRoad.getId()) && headingDot >= 0.3) {
+                    continue;
+                }
+                if (!currentRoad.isConnector() && headingDot < 0.5) {
+                    continue;
+                }
+                double dx = other.getX() - self.getX();
+                double dy = other.getY() - self.getY();
+                double fwd = dx * cosH + dy * sinH;
+                double lat = -dx * sinH + dy * cosH;
+                double halfOtherL = other.getLength() * 0.5;
+                double halfOtherW = other.getWidth() * 0.5;
+                double relSin = Math.abs(Math.sin(other.getHeading() - self.getHeading()));
+                double relCos = Math.abs(headingDot);
+                double otherProjFwd = relCos * halfOtherL + relSin * halfOtherW;
+                double otherProjLat = relSin * halfOtherL + relCos * halfOtherW;
+                double latBuf = currentRoad.isConnector() ? 0.55 : 0.45;
+                if (fwd > -otherProjFwd && Math.abs(lat) < self.getWidth() * 0.5 + otherProjLat + latBuf) {
+                    double gap = Math.max(0.05, fwd - halfSelfL - otherProjFwd);
+                    if (gap < bestGap) {
+                        bestGap = gap;
+                        bestSpeed = Math.max(0.0, other.getSpeed() * headingDot);
+                    }
                 }
             }
         }
@@ -1051,15 +1071,19 @@ public class SimulationEngine {
                     continue;
                 }
                 double otherPos = other.getPositionAlongRoad();
-                if (otherPos > c.otherCrossDist + other.getLength() + 4.5) {
+                if (otherPos > c.otherCrossDist + other.getLength() + 1.5) {
                     continue;
                 }
-                if (otherPos >= c.otherCrossDist - 8.0) {
+                if (otherPos >= c.otherCrossDist - 3.5) {
                     return true;
+                }
+                if (target.getMovement() == JunctionConnector.Movement.THROUGH
+                        && !"I2".equals(target.getIntersectionId())) {
+                    continue;
                 }
                 double tSelf = (distToExit + c.selfCrossDist) / Math.max(2.0, self.getSpeed());
                 double tOther = Math.max(0.0, (c.otherCrossDist - otherPos) / Math.max(1.5, other.getSpeed()));
-                if (tOther <= tSelf + 1.8) {
+                if (tOther <= tSelf + 0.9) {
                     return true;
                 }
             }

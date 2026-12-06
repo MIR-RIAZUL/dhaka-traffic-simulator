@@ -348,11 +348,11 @@ public final class RoadNetworkBuilder {
                     int minLimit = Math.min(inRoad.getSpeedLimitKmh(), outRoad.getSpeedLimitKmh());
                     int speedLimitKmh;
                     if (movement == JunctionConnector.Movement.THROUGH) {
-                        speedLimitKmh = Math.min(30, minLimit);
+                        speedLimitKmh = isRoundabout ? Math.min(35, minLimit) : minLimit;
                     } else {
                         double rEff = len / Math.max(0.35, Math.abs(turnAngle));
-                        double vMps = Math.sqrt(0.25 * 9.81 * rEff);
-                        speedLimitKmh = Math.max(12, Math.min(16, (int) Math.round(vMps * 3.6)));
+                        double vMps = Math.sqrt(0.32 * 9.81 * rEff);
+                        speedLimitKmh = Math.max(16, Math.min(22, (int) Math.round(vMps * 3.6)));
                     }
 
                     String cid = "C_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();

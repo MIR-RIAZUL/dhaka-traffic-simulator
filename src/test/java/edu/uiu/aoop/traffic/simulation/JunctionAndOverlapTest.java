@@ -8,10 +8,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.uiu.aoop.traffic.config.CoordinateConverter;
 import edu.uiu.aoop.traffic.factory.TrafficProfile;
+import edu.uiu.aoop.traffic.model.JunctionConnector;
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
+import edu.uiu.aoop.traffic.model.RoadPoint;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
+import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import java.io.InputStream;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -79,41 +83,76 @@ class JunctionAndOverlapTest {
         long[] seeds = {42L, 43L, 44L};
         int maxOverlapSeen = 0;
         int maxTeleportSeen = 0;
+        double maxStandardRearDev = 0.0;
+        double maxHeavyRearDev = 0.0;
+        Set<JunctionConnector.Movement> usedMovements = EnumSet.noneOf(JunctionConnector.Movement.class);
 
-        List<String> loggedPairs = new java.util.ArrayList<>();
         for (int chaos : chaosLevels) {
             for (long seed : seeds) {
                 SimulationEngine engine = SimulationEngine.createHeadless(
                         roadNetwork, coordinateConverter, seed, "FIXED",
                         Set.of(ScenarioType.RUSH_HOUR), TrafficProfile.RUSH_HOUR);
                 engine.setChaosLevel(chaos);
-                for (int t = 0; t < 9000; t++) { // 5 simulated minutes at 30 Hz
+                for (int t = 0; t < 18000; t++) { // 10 simulated minutes at 30 Hz
                     engine.step(SimulationEngine.FIXED_DT_SECONDS);
                     if ((t + 1) % 15 == 0) {
                         int ov = engine.getMetricsCollector().getLatest().overlapCount();
-                        if (ov > 0 && loggedPairs.size() < 10) {
-                            engine.getSpatialGrid().countWorldSpaceOverlaps(0.0, loggedPairs, 10);
-                        }
                         maxOverlapSeen = Math.max(maxOverlapSeen, ov);
-                    }
-                }
-                if (!loggedPairs.isEmpty()) {
-                    try {
-                        java.nio.file.Path logPath = java.nio.file.Path.of("logs", "overlaps-before-fix.log");
-                        java.nio.file.Files.createDirectories(logPath.getParent());
-                        java.nio.file.Files.write(logPath, loggedPairs);
-                    } catch (Exception ignored) {
+                        for (JunctionConnector conn : roadNetwork.getConnectors()) {
+                            for (Vehicle v : engine.getSpatialGrid().getOnRoad(conn.getId())) {
+                                usedMovements.add(conn.getMovement());
+                                if (conn.getMovement() != JunctionConnector.Movement.THROUGH
+                                        && v.getPositionAlongRoad() >= v.getLength()
+                                        && v.getPositionAlongRoad() <= conn.getLengthMeters() - 1.0) {
+                                    // Measure rear-axle off-tracking relative to vehicle center on the connector
+                                    double rearDist = pointToPolylineDist(v.getRearX(), v.getRearY(), conn.getPoints());
+                                    double centerDist = pointToPolylineDist(v.getX(), v.getY(), conn.getPoints());
+                                    double dev = Math.abs(rearDist - centerDist);
+                                    if (v.getLength() > 6.0) {
+                                        maxHeavyRearDev = Math.max(maxHeavyRearDev, dev);
+                                    } else {
+                                        maxStandardRearDev = Math.max(maxStandardRearDev, dev);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 maxTeleportSeen = Math.max(maxTeleportSeen, engine.getTeleportCount());
                 assertEquals(0, maxOverlapSeen,
-                        "Non-zero overlapCount at chaos=" + chaos + ", seed=" + seed);
+                        "Non-zero world-space overlapCount at chaos=" + chaos + ", seed=" + seed);
                 assertEquals(0, maxTeleportSeen,
                         "Non-zero teleports at chaos=" + chaos + ", seed=" + seed);
             }
         }
-        System.out.printf("JUNCTION_OVERLAP_TELEPORT_RESULT maxOverlap=%d maxTeleport=%d%n",
-                maxOverlapSeen, maxTeleportSeen);
+        assertTrue(maxStandardRearDev < 1.5,
+                "Standard-vehicle turning rear-axle deviation exceeded 1.5 m: " + maxStandardRearDev);
+        assertTrue(maxHeavyRearDev < 2.6,
+                "Heavy-vehicle (bus/truck) turning rear-axle off-tracking exceeded 2.6 m: " + maxHeavyRearDev);
+        for (JunctionConnector.Movement m : JunctionConnector.Movement.values()) {
+            assertTrue(usedMovements.contains(m), "Turn type not used by any vehicle: " + m);
+        }
+        System.out.printf("JUNCTION_OVERLAP_TELEPORT_RESULT maxOverlap=%d maxTeleport=%d stdRearDev=%.3fm heavyRearDev=%.3fm movements=%s%n",
+                maxOverlapSeen, maxTeleportSeen, maxStandardRearDev, maxHeavyRearDev, usedMovements);
+    }
+
+    private static double pointToPolylineDist(double px, double py, List<RoadPoint> pts) {
+        double best = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            double ax = pts.get(i).x();
+            double ay = pts.get(i).y();
+            double bx = pts.get(i + 1).x();
+            double by = pts.get(i + 1).y();
+            double dx = bx - ax;
+            double dy = by - ay;
+            double lenSq = dx * dx + dy * dy;
+            double t = lenSq > 1e-9 ? Math.max(0.0, Math.min(1.0, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0.0;
+            double d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+            if (d < best) {
+                best = d;
+            }
+        }
+        return best;
     }
 
     private static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
