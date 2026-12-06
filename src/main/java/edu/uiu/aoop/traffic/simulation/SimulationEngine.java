@@ -63,7 +63,10 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles, signals, scenarios, chaos, and observers. */
+/**
+ * Fixed-timestep (~30 ticks/s) traffic simulation engine coordinating vehicles,
+ * signals, scenarios, chaos, and observers.
+ */
 @Service
 public class SimulationEngine {
 
@@ -94,6 +97,10 @@ public class SimulationEngine {
     private DayType dayType = DayType.WEEKDAY;
     private double clockMinutesOfDay = 9 * 60.0;
     private double customBaseSpeedMultiplier = -1.0;
+    private double speedScaleMultiplierOverride = 1.0;
+    private double headwayMultiplierOverride = 1.0;
+    private double pedestrianDemandMultiplierOverride = 1.0;
+    private double spawnRateMultiplierOverride = 1.0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
@@ -139,7 +146,10 @@ public class SimulationEngine {
         logEvent("Simulation initialized (seed=" + seed + ")");
     }
 
-    /** Creates an isolated headless engine for fast-forward What-If comparisons and calibration. */
+    /**
+     * Creates an isolated headless engine for fast-forward What-If comparisons and
+     * calibration.
+     */
     public static SimulationEngine createHeadless(
             RoadNetwork network,
             CoordinateConverter coordinateConverter,
@@ -160,7 +170,10 @@ public class SimulationEngine {
         return createHeadless(network, coordinateConverter, null, seed, strategyName, scenarios, profile);
     }
 
-    /** Creates an isolated headless engine with explicit TimeOfDayProfile and TrafficProfile. */
+    /**
+     * Creates an isolated headless engine with explicit TimeOfDayProfile and
+     * TrafficProfile.
+     */
     public static SimulationEngine createHeadless(
             RoadNetwork network,
             CoordinateConverter coordinateConverter,
@@ -184,7 +197,8 @@ public class SimulationEngine {
         if (headless) {
             return;
         }
-        // Warm up 25s of rush-hour traffic so corridor density is realistic immediately on load.
+        // Warm up 25s of rush-hour traffic so corridor density is realistic immediately
+        // on load.
         for (int i = 0; i < 750; i++) {
             step(FIXED_DT_SECONDS);
         }
@@ -283,12 +297,78 @@ public class SimulationEngine {
         int h = totalMins / 60;
         int m = totalMins % 60;
         double spawnRate = timeOfDayProfile.getBaselineRushSpawnPerSecond()
-                * timeOfDayProfile.getSpawnMultiplier(dayType, h, m);
+                * timeOfDayProfile.getSpawnMultiplier(dayType, h, m)
+                * spawnRateMultiplierOverride;
         spawner.setSpawnRatePerSecond(spawnRate);
     }
 
     public synchronized void setBaseSpeedMultiplierOverride(double speedMultiplier) {
         this.customBaseSpeedMultiplier = speedMultiplier;
+    }
+
+    public synchronized void setClockHourOnly(int hour) {
+        int h = Math.max(0, Math.min(23, hour));
+        this.clockMinutesOfDay = h * 60.0;
+    }
+
+    public synchronized void setSpeedScaleMultiplierOverride(double scale) {
+        this.speedScaleMultiplierOverride = scale;
+    }
+
+    public synchronized void setHeadwayMultiplierOverride(double scale) {
+        this.headwayMultiplierOverride = scale;
+    }
+
+    public synchronized void setPedestrianDemandMultiplierOverride(double scale) {
+        this.pedestrianDemandMultiplierOverride = scale;
+    }
+
+    public synchronized void setSpawnRateMultiplierOverride(double scale) {
+        this.spawnRateMultiplierOverride = scale;
+        if (trafficProfile == TrafficProfile.TIME_OF_DAY) {
+            applyTimeOfDayRates();
+        }
+    }
+
+    public synchronized void setPedestriansEnabled(boolean enabled) {
+        pedestrianManager.setEnabled(enabled);
+    }
+
+    public synchronized List<TrafficSignal> getSignals() {
+        return List.copyOf(signals);
+    }
+
+    public synchronized TrafficSignal getSignalForRoad(String roadId) {
+        return signalsByRoadId.get(roadId);
+    }
+
+    /** Seeds evenly spaced vehicles onto a specific road for headless validation sweeps. */
+    public synchronized int seedVehiclesOnRoad(String roadId, List<String> route, int count) {
+        Road road = network.getRoad(roadId).orElse(null);
+        if (road == null || count <= 0) {
+            return 0;
+        }
+        int lanes = Math.max(1, road.getLanes());
+        double usableLen = Math.max(10.0, road.getLengthMeters() - 18.0);
+        int perLane = Math.max(1, (int) Math.ceil((double) count / lanes));
+        double step = usableLen / perLane;
+        int added = 0;
+        for (int i = 0; i < count && vehicles.size() < MAX_VEHICLES; i++) {
+            int lane = i % lanes;
+            int slot = i / lanes;
+            double pos = Math.max(4.0, road.getLengthMeters() - 14.0 - slot * step);
+            Vehicle v = spawner.spawnSpecificVehicleOnRoad(roadId, route, lane, pos);
+            if (v != null) {
+                v.ensureLateralInitialized(road);
+                if (spatialGrid.hasNoOverlapAtPosition(v)) {
+                    updateVehicleCoordinates(v);
+                    vehicles.add(v);
+                    spatialGrid.addOnRoad(v);
+                    added++;
+                }
+            }
+        }
+        return added;
     }
 
     public synchronized void applyRealCalibration(double spawnRate, double speedMultiplier, String message) {
@@ -429,7 +509,8 @@ public class SimulationEngine {
             spatialGrid.rebuild(vehicles);
         }
 
-        // 3. Update traffic signals (logging HYBRID police overrides) & ambulance preemption
+        // 3. Update traffic signals (logging HYBRID police overrides) & ambulance
+        // preemption
         for (TrafficSignal signal : signals) {
             boolean wasPolice = signal.isPoliceOverrideActive();
             signal.update(dt, queuesByApproach, random);
@@ -460,9 +541,10 @@ public class SimulationEngine {
         int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
         int simHour = totalMins / 60;
         int simMinute = totalMins % 60;
-        double pedDemandMult = trafficProfile == TrafficProfile.OFF_PEAK
+        double pedDemandMult = (trafficProfile == TrafficProfile.OFF_PEAK
                 ? 0.25
-                : timeOfDayProfile.getSpawnMultiplier(dayType, simHour, simMinute);
+                : timeOfDayProfile.getSpawnMultiplier(dayType, simHour, simMinute))
+                * pedestrianDemandMultiplierOverride;
         pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random);
 
         double baseSpeedMult;
@@ -473,12 +555,18 @@ public class SimulationEngine {
         } else {
             baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
         }
-        double nightHeadwayMult = (simHour >= 20 || simHour < 6) ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
-        double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult;
+        baseSpeedMult *= speedScaleMultiplierOverride;
+        boolean isNight = simHour >= 20 || simHour < 6;
+        if (isNight) {
+            baseSpeedMult *= IdmModel.NIGHT_SPEED_MULTIPLIER;
+        }
+        double nightHeadwayMult = isNight ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
+        double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult * headwayMultiplierOverride;
 
         Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
 
-        // 5. Move vehicles with IDM, continuous lateral filtering, junction rules, stops & pedestrians
+        // 5. Move vehicles with IDM, continuous lateral filtering, junction rules,
+        // stops & pedestrians
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -517,7 +605,8 @@ public class SimulationEngine {
             String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
                     ? vehicle.getRoute().get(nextIdx)
                     : null;
-            boolean downstreamClear = nextRoadId == null || spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle);
+            boolean downstreamClear = nextRoadId == null
+                    || spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle);
 
             // Bus stop dwell check
             if (modifiers.isBusStopsEnabled()
@@ -526,7 +615,8 @@ public class SimulationEngine {
                 for (EncroachmentZone stop : EncroachmentZone.BUS_STOP_ZONES) {
                     if (stop.getRoadId().equals(road.getId()) && stop.contains(vehicle.getPositionAlongRoad())) {
                         double dwell = BusStopsScenario.MIN_DWELL_SECONDS
-                                + random.nextDouble() * (BusStopsScenario.MAX_DWELL_SECONDS - BusStopsScenario.MIN_DWELL_SECONDS);
+                                + random.nextDouble()
+                                        * (BusStopsScenario.MAX_DWELL_SECONDS - BusStopsScenario.MIN_DWELL_SECONDS);
                         vehicle.triggerBusDwell(road.getId(), dwell);
                         break;
                     }

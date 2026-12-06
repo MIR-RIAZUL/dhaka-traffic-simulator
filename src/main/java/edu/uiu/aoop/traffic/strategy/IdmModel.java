@@ -14,8 +14,9 @@ public final class IdmModel {
     // Hard physical deceleration cap (m/s^2, ASSUMPTION)
     public static final double EMERGENCY_DECEL_MPS2 = 7.5;
 
-    // Nighttime (20:00 - 05:59) headway multiplier (ASSUMPTION)
+    // Nighttime (20:00 - 05:59) headway & visibility speed multipliers (ASSUMPTION)
     public static final double NIGHT_HEADWAY_MULTIPLIER = 1.12;
+    public static final double NIGHT_SPEED_MULTIPLIER = 0.92;
 
     private IdmModel() {
     }
@@ -29,19 +30,19 @@ public final class IdmModel {
         return switch (type) {
             case CAR -> new IdmParams(
                     45.0 / 3.6, // Research: 40-50 km/h
-                    1.35,       // ASSUMPTION: urban arterial time headway (s)
+                    1.20,       // ASSUMPTION: urban arterial time headway (s, tuned for Dhaka queue compression)
                     1.60,       // ASSUMPTION: minimum bumper gap (m)
                     1.80,       // Research: 1.5-2.5 m/s^2
                     2.40);      // ASSUMPTION: comfortable decel (m/s^2)
             case BUS -> new IdmParams(
                     38.0 / 3.6, // ASSUMPTION: 35-45 km/h
-                    1.75,       // ASSUMPTION: heavy vehicle time headway (s)
+                    1.55,       // ASSUMPTION: heavy vehicle time headway (s, tuned for Dhaka queue compression)
                     2.20,       // ASSUMPTION: minimum gap (m)
                     1.10,       // Research: 0.8-1.5 m/s^2
                     1.80);      // ASSUMPTION: comfortable decel (m/s^2)
             case CNG -> new IdmParams(
                     42.0 / 3.6, // ASSUMPTION: 40-45 km/h
-                    1.10,       // ASSUMPTION: agile 3-wheeler headway (s)
+                    0.98,       // ASSUMPTION: agile 3-wheeler headway (s, tuned for Dhaka queue compression)
                     1.10,       // ASSUMPTION: minimum gap (m)
                     1.60,       // Research: 1.2-2.0 m/s^2
                     2.50);      // ASSUMPTION: comfortable decel (m/s^2)

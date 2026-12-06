@@ -97,6 +97,24 @@ public final class SpatialGrid {
         return true;
     }
 
+    public boolean hasNoOverlapAtPosition(Vehicle candidate) {
+        List<Vehicle> onRoad = byRoad.get(candidate.getCurrentRoadId());
+        if (onRoad == null || onRoad.isEmpty()) {
+            return true;
+        }
+        for (Vehicle other : onRoad) {
+            if (Math.abs(other.getLateralOffsetMeters() - candidate.getLateralOffsetMeters())
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.15) {
+                boolean lonOverlap = (candidate.getPositionAlongRoad() + 0.8 > other.getPositionAlongRoad() - other.getLength())
+                        && (other.getPositionAlongRoad() + 0.8 > candidate.getPositionAlongRoad() - candidate.getLength());
+                if (lonOverlap) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** Counts any same-road pairs whose road-frame bounding boxes intersect. */
     public int countOverlaps() {
         int overlaps = 0;

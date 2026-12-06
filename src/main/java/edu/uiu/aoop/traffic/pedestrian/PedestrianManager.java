@@ -16,32 +16,70 @@ import java.util.Random;
 
 /**
  * Manages pedestrian zebra-crossing and mid-block jaywalking agents along the corridor.
- * Hourly demand, jaywalking ratio (12% baseline), and crossing speed (1.2-1.4 m/s) are documented
- * ASSUMPTIONs where empirical Dhaka pedestrian counts are unavailable.
+ * Peak hourly volumes per intersection use published BUET/ResearchGate counts for Karwan Bazar
+ * (7,404 ped/h) and Shahbag (7,140 ped/h), and documented ASSUMPTIONs for Farmgate (6,500 ped/h)
+ * and Bangla Motor (3,800 ped/h).
  */
 public final class PedestrianManager {
 
     // ASSUMPTION: crossing speed 1.2 - 1.4 m/s (standard urban pedestrian speed)
     public static final double MIN_CROSS_SPEED_MPS = 1.2;
     public static final double MAX_CROSS_SPEED_MPS = 1.4;
-    // ASSUMPTION: baseline hourly spawn rate at peak (pedestrians/sec across corridor)
-    public static final double BASELINE_PEDESTRIANS_PER_SEC = 0.55;
+    // Published / assumed peak hourly crossing volumes per intersection (ped/h)
+    public static final double KARWAN_BAZAR_PEAK_PED_PER_HOUR = 7404.0; // BUET/ResearchGate (HIGH)
+    public static final double SHAHBAG_PEAK_PED_PER_HOUR = 7140.0;      // BUET (HIGH)
+    public static final double FARMGATE_PEAK_PED_PER_HOUR = 6500.0;     // ASSUMPTION within BUET 3k-7k+ range (MEDIUM)
+    public static final double BANGLA_MOTOR_PEAK_PED_PER_HOUR = 3800.0; // ASSUMPTION (LOW)
+    public static final double BASELINE_PEDESTRIANS_PER_SEC =
+            (KARWAN_BAZAR_PEAK_PED_PER_HOUR + SHAHBAG_PEAK_PED_PER_HOUR
+                    + FARMGATE_PEAK_PED_PER_HOUR + BANGLA_MOTOR_PEAK_PED_PER_HOUR) / 3600.0;
     // ASSUMPTION: 12% baseline jaywalking rate (increases slightly with Chaos)
     public static final double BASE_JAYWALK_PROBABILITY = 0.12;
-    private static final int MAX_PEDESTRIANS = 45;
+    private static final int MAX_PEDESTRIANS = 220;
+
+    private record ApproachSpawn(String roadId, double weight) {}
 
     private final RoadNetwork network;
-    private final List<String> zebraApproachIds = new ArrayList<>();
+    private final List<ApproachSpawn> weightedApproaches = new ArrayList<>();
+    private final double totalApproachWeight;
     private final List<Pedestrian> pedestrians = new ArrayList<>();
     private final Map<String, List<Pedestrian>> byRoad = new HashMap<>();
+    private boolean enabled = true;
     private int nextId = 1;
     private double spawnAccumulator = 0.0;
 
     public PedestrianManager(RoadNetwork network) {
         this.network = network;
+        double sumW = 0.0;
         for (Intersection inter : network.getIntersections()) {
-            zebraApproachIds.addAll(inter.getIncomingRoadIds());
+            double interRate = switch (inter.getId()) {
+                case "N_KARWAN_BAZAR" -> KARWAN_BAZAR_PEAK_PED_PER_HOUR;
+                case "N_SHAHBAG" -> SHAHBAG_PEAK_PED_PER_HOUR;
+                case "N_FARMGATE" -> FARMGATE_PEAK_PED_PER_HOUR;
+                case "N_BANGLA_MOTOR" -> BANGLA_MOTOR_PEAK_PED_PER_HOUR;
+                default -> 3500.0;
+            };
+            int arms = Math.max(1, inter.getIncomingRoadIds().size());
+            double perArmWeight = interRate / arms;
+            for (String roadId : inter.getIncomingRoadIds()) {
+                weightedApproaches.add(new ApproachSpawn(roadId, perArmWeight));
+                sumW += perArmWeight;
+            }
         }
+        this.totalApproachWeight = sumW;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        if (!enabled) {
+            pedestrians.clear();
+            byRoad.clear();
+            spawnAccumulator = 0.0;
+        }
+    }
+
+    public boolean isEnabled() {
+        return enabled;
     }
 
     public void reset() {
@@ -57,12 +95,15 @@ public final class PedestrianManager {
             double pedSpeedMultiplier,
             ChaosProfile chaos,
             Random random) {
-        double rate = BASELINE_PEDESTRIANS_PER_SEC * Math.max(0.10, hourlyDemandMultiplier);
+        if (!enabled) {
+            return;
+        }
+        double rate = BASELINE_PEDESTRIANS_PER_SEC * Math.max(0.05, hourlyDemandMultiplier);
         spawnAccumulator += rate * dt;
 
-        while (spawnAccumulator >= 1.0 && pedestrians.size() < MAX_PEDESTRIANS && !zebraApproachIds.isEmpty()) {
+        while (spawnAccumulator >= 1.0 && pedestrians.size() < MAX_PEDESTRIANS && !weightedApproaches.isEmpty()) {
             spawnAccumulator -= 1.0;
-            String roadId = zebraApproachIds.get(random.nextInt(zebraApproachIds.size()));
+            String roadId = pickWeightedApproach(random);
             Road road = network.getRoad(roadId).orElse(null);
             if (road == null || road.getLengthMeters() < 30.0) {
                 continue;
@@ -71,10 +112,10 @@ public final class PedestrianManager {
             boolean jaywalk = random.nextDouble() < jaywalkProb;
             double pos = jaywalk
                     ? 25.0 + random.nextDouble() * Math.max(10.0, road.getLengthMeters() - 50.0)
-                    : Math.max(5.0, road.getLengthMeters() - 9.5); // right in front of 12m stop line
+                    : Math.max(5.0, road.getLengthMeters() - 9.5 + (random.nextDouble() - 0.5) * 2.2);
             double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
             double dir = random.nextBoolean() ? 1.0 : -1.0;
-            double initLat = -dir * (halfW + 0.5);
+            double initLat = -dir * (halfW + 0.4);
             double speed = MIN_CROSS_SPEED_MPS + random.nextDouble() * (MAX_CROSS_SPEED_MPS - MIN_CROSS_SPEED_MPS);
             Pedestrian p = new Pedestrian("P-" + (nextId++), roadId, pos, initLat, dir, speed, jaywalk);
             updateCoords(p, road);
@@ -101,17 +142,36 @@ public final class PedestrianManager {
         }
     }
 
+    private String pickWeightedApproach(Random random) {
+        double target = random.nextDouble() * totalApproachWeight;
+        double acc = 0.0;
+        for (ApproachSpawn a : weightedApproaches) {
+            acc += a.weight();
+            if (acc >= target) {
+                return a.roadId();
+            }
+        }
+        return weightedApproaches.get(weightedApproaches.size() - 1).roadId();
+    }
+
     /** Returns distance ahead along road to nearest pedestrian blocking vehicle's lateral path, or +Infinity. */
     public double nearestBlockingDistance(Vehicle v, Road road) {
+        if (!enabled) {
+            return Double.POSITIVE_INFINITY;
+        }
         List<Pedestrian> list = byRoad.get(road.getId());
         if (list == null || list.isEmpty()) {
             return Double.POSITIVE_INFINITY;
         }
         double best = Double.POSITIVE_INFINITY;
-        double halfBand = v.getWidth() * 0.5 + 0.9;
+        double halfBand = v.getWidth() * 0.5 + 0.85;
+        double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
         for (Pedestrian p : list) {
+            if (Math.abs(p.getLateralOffsetMeters()) > halfW + 0.35) {
+                continue;
+            }
             double dist = p.getPositionAlongRoad() - v.getPositionAlongRoad();
-            if (dist > 0.0 && dist <= 18.0 && Math.abs(p.getLateralOffsetMeters() - v.getLateralOffsetMeters()) <= halfBand) {
+            if (dist > 0.0 && dist <= 14.0 && Math.abs(p.getLateralOffsetMeters() - v.getLateralOffsetMeters()) <= halfBand) {
                 if (dist < best) {
                     best = dist;
                 }

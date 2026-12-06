@@ -176,12 +176,13 @@ public abstract class Vehicle {
         if (lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
         } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
-            double maxLatSpeed = canFilterThroughGaps()
-                    ? (type == VehicleType.RICKSHAW ? 0.70 : 1.25) // ASSUMPTION: m/s lateral filtering speed
+            double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
+                    ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
                     : 0.55;
-            boolean shouldTry = canFilterThroughGaps()
-                    ? (chaos.allowsGapSqueezing() || random.nextDouble() < driverStyle.getOvertakeProbability())
-                    : (currentRoad.getLanes() > 1 && random.nextDouble() < driverStyle.getOvertakeProbability() * 0.35);
+            boolean shouldTry = type == VehicleType.AMBULANCE
+                    || (canFilterThroughGaps()
+                        ? (chaos.allowsGapSqueezing() || random.nextDouble() < driverStyle.getOvertakeProbability())
+                        : (currentRoad.getLanes() > 1 && random.nextDouble() < driverStyle.getOvertakeProbability() * 0.35));
             if (shouldTry) {
                 double step = maxLatSpeed * dt;
                 if (!attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)) {
@@ -335,6 +336,10 @@ public abstract class Vehicle {
     public void setLateralOffsetMeters(double lateralOffsetMeters) {
         this.lateralOffsetMeters = lateralOffsetMeters;
         this.lateralInitialized = true;
+    }
+
+    public void setPositionAlongRoad(double positionAlongRoad) {
+        this.positionAlongRoad = Math.max(0.0, positionAlongRoad);
     }
 
     public boolean hasStoppedAtBusZone(String roadId) {

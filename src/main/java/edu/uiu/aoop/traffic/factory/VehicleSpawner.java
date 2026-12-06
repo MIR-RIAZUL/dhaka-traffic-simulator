@@ -100,6 +100,17 @@ public final class VehicleSpawner {
         return factory.create(id, VehicleType.BUS, new RuleFollowingDriverStrategy(), route, 0);
     }
 
+    public Vehicle spawnSpecificVehicleOnRoad(String roadId, List<String> route, int lane, double posAlongRoad) {
+        Road road = network.getRoad(roadId).orElse(null);
+        if (road == null) {
+            return null;
+        }
+        String id = "V-" + sequence.getAndIncrement();
+        Vehicle v = factory.create(id, VehicleType.CAR, new RuleFollowingDriverStrategy(), route, lane);
+        v.setPositionAlongRoad(posAlongRoad);
+        return v;
+    }
+
     public double getSpawnRatePerSecond() {
         return spawnRatePerSecond;
     }
