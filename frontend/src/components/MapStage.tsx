@@ -17,6 +17,7 @@ export function MapStage() {
   const showCongestion = useSimStore((s) => s.showCongestion);
   const showTimers = useSimStore((s) => s.showTimers);
   const showFps = useSimStore((s) => s.showFps);
+  const showCollisionBoxes = useSimStore((s) => s.showCollisionBoxes);
   const fps = useSimStore((s) => s.fps);
   const sceneMetrics = useSimStore((s) => s.sceneMetrics);
 
@@ -62,8 +63,8 @@ export function MapStage() {
   }, [activeScene, activeGeoJson, network]);
 
   useEffect(() => {
-    rendererRef.current?.setToggles({ showLanes, showCongestion, showTimers });
-  }, [showLanes, showCongestion, showTimers]);
+    rendererRef.current?.setToggles({ showLanes, showCongestion, showTimers, showCollisionBoxes });
+  }, [showLanes, showCongestion, showTimers, showCollisionBoxes]);
 
   useEffect(() => {
     rendererRef.current?.setSelection(selectedVehicleId, followingVehicleId);

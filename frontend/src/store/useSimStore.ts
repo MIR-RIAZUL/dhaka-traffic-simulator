@@ -33,6 +33,7 @@ interface SimStoreState {
   showCongestion: boolean;
   showTimers: boolean;
   showFps: boolean;
+  showCollisionBoxes: boolean;
   fps: number;
 
   selectedVehicleId: string | null;
@@ -56,6 +57,7 @@ interface SimStoreState {
   setShowCongestion: (v: boolean) => void;
   setShowTimers: (v: boolean) => void;
   setShowFps: (v: boolean) => void;
+  setShowCollisionBoxes: (v: boolean) => void;
   setFps: (fps: number) => void;
 
   setSelectedVehicleId: (id: string | null) => void;
@@ -82,6 +84,7 @@ export const useSimStore = create<SimStoreState>((set) => ({
   showCongestion: false,
   showTimers: false,
   showFps: false,
+  showCollisionBoxes: false,
   fps: 0,
 
   selectedVehicleId: null,
@@ -128,6 +131,7 @@ export const useSimStore = create<SimStoreState>((set) => ({
   setShowCongestion: (showCongestion) => set({ showCongestion }),
   setShowTimers: (showTimers) => set({ showTimers }),
   setShowFps: (showFps) => set({ showFps }),
+  setShowCollisionBoxes: (showCollisionBoxes) => set({ showCollisionBoxes }),
   setFps: (fps) => set({ fps }),
 
   setSelectedVehicleId: (selectedVehicleId) =>

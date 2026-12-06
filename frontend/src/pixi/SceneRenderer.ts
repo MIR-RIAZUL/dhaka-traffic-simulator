@@ -95,6 +95,7 @@ export class SceneRenderer {
   private signalTimersContainer = new Container();
   private vehiclesContainer = new Container();
   private effectsLayer = new Container();
+  private collisionBoxesLayer = new Graphics();
   private selectionRing = new Graphics();
 
   private textures: VehicleTextureBank | null = null;
@@ -107,6 +108,7 @@ export class SceneRenderer {
   private showLanes = true;
   private showCongestion = false;
   private showTimers = false;
+  private showCollisionBoxes = false;
   private selectedVehicleId: string | null = null;
   private followingVehicleId: string | null = null;
 
@@ -163,7 +165,7 @@ export class SceneRenderer {
         this.vehiclesContainer
       );
       this.world.addChild(this.dynamicLayer);
-      this.effectsLayer.addChild(this.selectionRing);
+      this.effectsLayer.addChild(this.collisionBoxesLayer, this.selectionRing);
       this.world.addChild(this.effectsLayer);
       app.stage.addChild(this.world);
 
@@ -206,11 +208,20 @@ export class SceneRenderer {
     this.updateCameraTransform();
   }
 
-  setToggles(opts: { showLanes: boolean; showCongestion: boolean; showTimers: boolean }): void {
+  setToggles(opts: {
+    showLanes: boolean;
+    showCongestion: boolean;
+    showTimers: boolean;
+    showCollisionBoxes?: boolean;
+  }): void {
     const lanesChanged = this.showLanes !== opts.showLanes;
     this.showLanes = opts.showLanes;
     this.showCongestion = opts.showCongestion;
     this.showTimers = opts.showTimers;
+    this.showCollisionBoxes = Boolean(opts.showCollisionBoxes);
+    if (!this.showCollisionBoxes) {
+      this.collisionBoxesLayer.clear();
+    }
     if (lanesChanged) {
       this.rebuildStaticBase();
     }
@@ -271,22 +282,23 @@ export class SceneRenderer {
       } else {
         const sprite = new Sprite(pickVehicleTexture(this.textures, v.type, v.id));
         sprite.anchor.set(0.5);
-        sprite.width = Math.max(1.2, v.length);
-        sprite.height = Math.max(0.7, v.width);
+        const minW = this.pxPerMeter < 2.8 ? 3.2 / this.pxPerMeter : 0;
+        sprite.width = Math.max(minW, v.length);
+        sprite.height = Math.max(minW * 0.55, v.width);
 
         const shadow = new Sprite(this.textures.shadow);
         shadow.anchor.set(0.5);
-        shadow.width = sprite.width * 1.1;
-        shadow.height = sprite.height * 1.15;
+        shadow.width = sprite.width * 1.06;
+        shadow.height = sprite.height * 1.08;
 
         const hlLeft = new Sprite(this.textures.headlight);
         const hlRight = new Sprite(this.textures.headlight);
-        hlLeft.anchor.set(0.15, 0.5);
-        hlRight.anchor.set(0.15, 0.5);
-        hlLeft.width = 1.8;
-        hlLeft.height = 0.9;
-        hlRight.width = 1.8;
-        hlRight.height = 0.9;
+        hlLeft.anchor.set(0.05, 0.5);
+        hlRight.anchor.set(0.05, 0.5);
+        hlLeft.width = 1.05;
+        hlLeft.height = 0.52;
+        hlRight.width = 1.05;
+        hlRight.height = 0.52;
 
         const blLeft = new Sprite(this.textures.brakelight);
         const blRight = new Sprite(this.textures.brakelight);
@@ -949,6 +961,13 @@ export class SceneRenderer {
       }
     }
 
+    const setbackByRoadId = new Map<string, number>();
+    for (const c of this.network.connectors || []) {
+      if (!setbackByRoadId.has(c.from)) {
+        setbackByRoadId.set(c.from, c.fromSetbackMeters);
+      }
+    }
+
     for (const inter of this.network.intersections) {
       const node = nodeById.get(inter.nodeId);
       if (!node) continue;
@@ -970,35 +989,88 @@ export class SceneRenderer {
 
         const ux = dx / segLen;
         const uy = dy / segLen;
-        const nx = -uy;
-        const ny = ux;
-        const stopDist = Math.min(segLen * 0.45, 12.0);
-        const sx = pEnd.x - ux * stopDist;
-        const sy = pEnd.y - uy * stopDist;
+        // Left-hand kerb normal in LHT Dhaka traffic (screen Y is South)
+        const lx = uy;
+        const ly = -ux;
+        const stopDist = setbackByRoadId.get(roadId) ?? (inter.id === "I_KARWAN_BAZAR" ? 20.0 : 14.0);
+        const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
+        const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
         const rw = road.lanes * 3.0;
-        const hx = sx + nx * (rw / 2 + 2.2);
-        const hy = sy + ny * (rw / 2 + 2.2);
+        const hx = sx + lx * (rw / 2 + 2.3);
+        const hy = sy + ly * (rw / 2 + 2.3);
 
         const phase = phases[roadId] || "RED";
 
-        // Pole + 3-light housing
-        this.signalsLayer.moveTo(hx, hy + 1.5).lineTo(hx, hy - 3.2).stroke({ width: 0.55, color: 0x1e293b });
+        // Helper to place signal head components rotated to face approaching traffic (-ux, -uy)
+        const toWorld = (ax: number, ay: number, forward: number, left: number) => ({
+          x: ax + ux * forward + lx * left,
+          y: ay + uy * forward + ly * left,
+        });
+
+        // Mast pole on left kerb + horizontal 3-light head facing approaching traffic
+        const mastBase = toWorld(hx, hy, 0, 0.9);
+        const mastTip = toWorld(hx, hy, 0, -0.5);
+        this.signalsLayer.moveTo(mastBase.x, mastBase.y).lineTo(mastTip.x, mastTip.y).stroke({ width: 0.5, color: 0x1e293b });
+
+        // Housing bar perpendicular to traffic so approaching drivers see all 3 lenses clearly
+        const h1 = toWorld(hx, hy, -0.65, -2.1);
+        const h2 = toWorld(hx, hy, 0.65, -2.1);
+        const h3 = toWorld(hx, hy, 0.65, 0.8);
+        const h4 = toWorld(hx, hy, -0.65, 0.8);
         this.signalsLayer
-          .roundRect(hx - 1.05, hy - 6.8, 2.1, 4.6, 0.5)
+          .poly([h1.x, h1.y, h2.x, h2.y, h3.x, h3.y, h4.x, h4.y])
           .fill(0x0f172a)
           .stroke({ width: 0.25, color: 0x475569 });
 
-        const bulbs: Array<{ k: SignalPhase; cy: number; on: number; off: number }> = [
-          { k: "RED", cy: hy - 5.8, on: 0xef4444, off: 0x450a0a },
-          { k: "YELLOW", cy: hy - 4.5, on: 0xfacc15, off: 0x422006 },
-          { k: "GREEN", cy: hy - 3.2, on: 0x22c55e, off: 0x052e16 },
+        const bulbs: Array<{ k: SignalPhase; offLeft: number; on: number; off: number }> = [
+          { k: "RED", offLeft: -1.55, on: 0xef4444, off: 0x450a0a },
+          { k: "YELLOW", offLeft: -0.65, on: 0xfacc15, off: 0x422006 },
+          { k: "GREEN", offLeft: 0.25, on: 0x22c55e, off: 0x052e16 },
         ];
         for (const b of bulbs) {
           const active = phase === b.k;
+          const bp = toWorld(hx, hy, -0.15, b.offLeft);
           if (active) {
-            this.signalsLayer.circle(hx, b.cy, 1.15).fill({ color: b.on, alpha: 0.35 });
+            this.signalsLayer.circle(bp.x, bp.y, 0.95).fill({ color: b.on, alpha: 0.35 });
           }
-          this.signalsLayer.circle(hx, b.cy, 0.55).fill(active ? b.on : b.off);
+          this.signalsLayer.circle(bp.x, bp.y, 0.45).fill(active ? b.on : b.off);
+        }
+
+        // Pedestrian signal head at the zebra crossing (far kerb, green figure when vehicles have RED)
+        const px = sx + ux * 2.8 - lx * (rw / 2 + 2.1);
+        const py = sy + uy * 2.8 - ly * (rw / 2 + 2.1);
+        const pedGreen = phase === "RED";
+        this.signalsLayer
+          .roundRect(px - 0.9, py - 1.1, 1.8, 2.2, 0.35)
+          .fill(0x0f172a)
+          .stroke({ width: 0.2, color: 0x475569 });
+        const pedColor = pedGreen ? 0x22c55e : 0xef4444;
+        // Head + torso/legs figure icon
+        this.signalsLayer.circle(px, py - 0.55, 0.28).fill(pedColor);
+        if (pedGreen) {
+          // Walking figure
+          this.signalsLayer
+            .moveTo(px, py - 0.25)
+            .lineTo(px, py + 0.35)
+            .moveTo(px - 0.32, py + 0.05)
+            .lineTo(px + 0.32, py - 0.08)
+            .moveTo(px, py + 0.35)
+            .lineTo(px - 0.32, py + 0.82)
+            .moveTo(px, py + 0.35)
+            .lineTo(px + 0.32, py + 0.82)
+            .stroke({ width: 0.24, color: pedColor, cap: "round" });
+        } else {
+          // Standing figure
+          this.signalsLayer
+            .moveTo(px, py - 0.25)
+            .lineTo(px, py + 0.35)
+            .moveTo(px - 0.28, py + 0.05)
+            .lineTo(px + 0.28, py + 0.05)
+            .moveTo(px - 0.14, py + 0.35)
+            .lineTo(px - 0.14, py + 0.82)
+            .moveTo(px + 0.14, py + 0.35)
+            .lineTo(px + 0.14, py + 0.82)
+            .stroke({ width: 0.24, color: pedColor, cap: "round" });
         }
 
         if (this.showTimers) {
@@ -1015,7 +1087,7 @@ export class SceneRenderer {
           });
           t.anchor.set(0.5, 1);
           t.scale.set(0.28);
-          t.position.set(hx, hy - 7.3);
+          t.position.set(hx, hy - 2.6);
           this.signalTimersContainer.addChild(t);
         }
       }
@@ -1024,44 +1096,44 @@ export class SceneRenderer {
     // 2. Curb Congestion Strip + Queue Labels (off by default)
     this.congestionLayer.clear();
     this.queueLabelsContainer.removeChildren().forEach((c) => c.destroy());
-    if (!this.showCongestion) return;
-
-    const queuedByRoad = new Map<string, number>();
-    if (this.simState?.vehicles) {
-      for (const v of this.simState.vehicles) {
-        if (v.state === "WAITING") {
-          queuedByRoad.set(v.roadId, (queuedByRoad.get(v.roadId) || 0) + 1);
+    if (this.showCongestion) {
+      const queuedByRoad = new Map<string, number>();
+      if (this.simState?.vehicles) {
+        for (const v of this.simState.vehicles) {
+          if (v.state === "WAITING") {
+            queuedByRoad.set(v.roadId, (queuedByRoad.get(v.roadId) || 0) + 1);
+          }
         }
       }
-    }
 
-    for (const road of this.network.roads) {
-      const pts = this.getRoadMeterPoints(road, nodeById);
-      if (pts.length < 2) continue;
-      if (!pts.some((p) => Math.hypot(p.x, p.y) <= sr)) continue;
+      for (const road of this.network.roads) {
+        const pts = this.getRoadMeterPoints(road, nodeById);
+        if (pts.length < 2) continue;
+        if (!pts.some((p) => Math.hypot(p.x, p.y) <= sr)) continue;
 
-      const q = queuedByRoad.get(road.id) || 0;
-      const color = q >= 7 ? 0xef4444 : q >= 3 ? 0xf59e0b : 0x22c55e;
-      const curbPts = offsetPolyline(pts, (road.lanes * 3.0) / 2 + 0.45);
-      drawPolyline(this.congestionLayer, curbPts);
-      this.congestionLayer.stroke({ width: 0.75, color, cap: "round" });
+        const q = queuedByRoad.get(road.id) || 0;
+        const color = q >= 7 ? 0xef4444 : q >= 3 ? 0xf59e0b : 0x22c55e;
+        const curbPts = offsetPolyline(pts, (road.lanes * 3.0) / 2 + 0.45);
+        drawPolyline(this.congestionLayer, curbPts);
+        this.congestionLayer.stroke({ width: 0.75, color, cap: "round" });
 
-      if (q > 0) {
-        const mid = pts[Math.floor(pts.length * 0.72)];
-        const lbl = new Text({
-          text: `Q:${q}`,
-          style: new TextStyle({
-            fontFamily: "Inter, system-ui, sans-serif",
-            fontSize: 10,
-            fontWeight: "700",
-            fill: color,
-            stroke: { color: 0x0f172a, width: 3 },
-          }),
-        });
-        lbl.anchor.set(0.5);
-        lbl.scale.set(0.32);
-        lbl.position.set(mid.x, mid.y);
-        this.queueLabelsContainer.addChild(lbl);
+        if (q > 0) {
+          const mid = pts[Math.floor(pts.length * 0.72)];
+          const lbl = new Text({
+            text: `Q:${q}`,
+            style: new TextStyle({
+              fontFamily: "Inter, system-ui, sans-serif",
+              fontSize: 10,
+              fontWeight: "700",
+              fill: color,
+              stroke: { color: 0x0f172a, width: 3 },
+            }),
+          });
+          lbl.anchor.set(0.5);
+          lbl.scale.set(0.32);
+          lbl.position.set(mid.x, mid.y);
+          this.queueLabelsContainer.addChild(lbl);
+        }
       }
     }
 
@@ -1092,6 +1164,8 @@ export class SceneRenderer {
 
     const flashRed = Math.floor(now / 180) % 2 === 0;
     this.selectionRing.clear();
+    this.collisionBoxesLayer.clear();
+    const minW = this.pxPerMeter < 2.8 ? 3.2 / this.pxPerMeter : 0;
 
     for (const [id, item] of this.vehicles.entries()) {
       const t = Math.min(1, (now - item.lastUpdateMs) / INTERP_MS);
@@ -1101,11 +1175,29 @@ export class SceneRenderer {
       const cos = Math.cos(heading);
       const sin = Math.sin(heading);
 
+      item.sprite.width = Math.max(minW, item.data.length);
+      item.sprite.height = Math.max(minW * 0.55, item.data.width);
       item.sprite.position.set(x, y);
       item.sprite.rotation = heading;
 
       item.shadow.position.set(x + 0.35, y + 0.35);
       item.shadow.rotation = heading;
+
+      if (this.showCollisionBoxes) {
+        const hl = item.data.length / 2;
+        const hw = item.data.width / 2;
+        const c1x = x + cos * hl - sin * (-hw);
+        const c1y = y + sin * hl + cos * (-hw);
+        const c2x = x + cos * hl - sin * hw;
+        const c2y = y + sin * hl + cos * hw;
+        const c3x = x - cos * hl - sin * hw;
+        const c3y = y - sin * hl + cos * hw;
+        const c4x = x - cos * hl - sin * (-hw);
+        const c4y = y - sin * hl + cos * (-hw);
+        this.collisionBoxesLayer
+          .poly([c1x, c1y, c2x, c2y, c3x, c3y, c4x, c4y])
+          .stroke({ width: 0.16, color: 0x38bdf8, alpha: 0.9 });
+      }
 
       const halfL = item.data.length / 2;
       const halfW = item.data.width * 0.28;
