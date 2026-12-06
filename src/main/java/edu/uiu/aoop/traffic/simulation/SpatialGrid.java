@@ -78,8 +78,8 @@ public final class SpatialGrid {
         }
         for (Vehicle other : onRoad) {
             if (Math.abs(other.getLateralOffsetMeters() - candidate.getLateralOffsetMeters())
-                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.15) {
-                if ((other.getPositionAlongRoad() - other.getLength()) <= 2.2) {
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.30) {
+                if ((other.getPositionAlongRoad() - other.getLength()) <= 2.4) {
                     return false;
                 }
             }
@@ -88,7 +88,7 @@ public final class SpatialGrid {
     }
 
     public boolean hasDownstreamEntryClearance(String nextRoadId, Vehicle candidate) {
-        return hasDownstreamEntryClearance(nextRoadId, 0, candidate);
+        return hasDownstreamEntryClearance(nextRoadId, 0, 0.0, candidate);
     }
 
     public boolean hasDownstreamEntryClearance(Road nextRoad, Vehicle candidate) {
@@ -112,10 +112,10 @@ public final class SpatialGrid {
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
         double entryFront = entryPosMeters + candidate.getLength() + 1.8;
-        double entryBack = entryPosMeters - 1.0;
+        double entryBack = entryPosMeters - candidate.getLength() - 0.35;
         for (Vehicle other : onNext) {
             if (Math.abs(other.getLateralOffsetMeters() - targetLat)
-                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.25) {
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.30) {
                 double otherBack = other.getPositionAlongRoad() - other.getLength();
                 double otherFront = other.getPositionAlongRoad();
                 if (otherBack < entryFront && otherFront > entryBack) {
@@ -146,6 +146,11 @@ public final class SpatialGrid {
 
     /** Counts any same-road pairs whose road-frame bounding boxes intersect. */
     public int countOverlaps() {
+        return countOverlapsWithMargin(0.0);
+    }
+
+    /** Counts any same-road pairs whose bounding boxes overlap within the given safety margin (m). */
+    public int countOverlapsWithMargin(double marginMeters) {
         int overlaps = 0;
         for (List<Vehicle> list : byRoad.values()) {
             for (int i = 0; i < list.size(); i++) {
@@ -155,13 +160,13 @@ public final class SpatialGrid {
                 for (int j = i + 1; j < list.size(); j++) {
                     Vehicle b = list.get(j);
                     double bBack = b.getPositionAlongRoad() - b.getLength();
-                    if (bBack >= aFront - 1e-4) {
+                    if (bBack >= aFront + marginMeters - 1e-4) {
                         break; // sorted by positionAlongRoad
                     }
                     double bFront = b.getPositionAlongRoad();
-                    boolean lonOverlap = aFront > bBack + 1e-4 && bFront > aBack + 1e-4;
+                    boolean lonOverlap = aFront + marginMeters > bBack + 1e-4 && bFront + marginMeters > aBack + 1e-4;
                     boolean latOverlap = Math.abs(a.getLateralOffsetMeters() - b.getLateralOffsetMeters())
-                            < (a.getWidth() + b.getWidth()) * 0.5 - 1e-4;
+                            < (a.getWidth() + b.getWidth()) * 0.5 + marginMeters - 1e-4;
                     if (lonOverlap && latOverlap) {
                         overlaps++;
                     }

@@ -32,6 +32,7 @@ public final class MetricsCollector implements SimulationListener {
     private final AtomicInteger blockedJunctionCount = new AtomicInteger(0);
 
     private double lastAmbulanceTravelSeconds = 0.0;
+    private volatile int latestOverlapCount = 0;
     private volatile MetricsSnapshot latest = new MetricsSnapshot(
             0.0, 0, Map.of(), 0, 0.0, Map.of(), 0, 0.0);
 
@@ -76,6 +77,10 @@ public final class MetricsCollector implements SimulationListener {
         blockedJunctionCount.incrementAndGet();
     }
 
+    public void setLatestOverlapCount(int overlapCount) {
+        this.latestOverlapCount = Math.max(0, overlapCount);
+    }
+
     public void reset() {
         completedCount.set(0);
         nearMissCount.set(0);
@@ -85,6 +90,7 @@ public final class MetricsCollector implements SimulationListener {
         blockedJunctionCount.set(0);
         vehicleWaitSeconds.clear();
         lastAmbulanceTravelSeconds = 0.0;
+        latestOverlapCount = 0;
         latest = new MetricsSnapshot(0.0, 0, Map.of(), 0, 0.0, Map.of(), 0, 0.0);
     }
 
@@ -137,7 +143,8 @@ public final class MetricsCollector implements SimulationListener {
                 redLightViolationCount.get(),
                 blockedJunctionCount.get(),
                 delayVariance,
-                spaceUtil);
+                spaceUtil,
+                latestOverlapCount);
     }
 
     @Override
@@ -207,7 +214,8 @@ public final class MetricsCollector implements SimulationListener {
                 redLightViolationCount.get(),
                 blockedJunctionCount.get(),
                 delayVariance,
-                spaceUtil);
+                spaceUtil,
+                latestOverlapCount);
     }
 
     public MetricsSnapshot getLatest() {

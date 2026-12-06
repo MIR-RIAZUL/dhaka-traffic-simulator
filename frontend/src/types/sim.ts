@@ -54,6 +54,8 @@ export interface MetricsSnapshot {
   redLightViolationCount?: number;
   blockedJunctionCount?: number;
   delayVarianceSec2?: number;
+  spaceUtilizationPercent?: number;
+  overlapCount?: number;
 }
 
 export interface PedestrianSnapshot {

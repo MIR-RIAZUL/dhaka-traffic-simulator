@@ -103,6 +103,7 @@ public class SimulationEngine {
     private double pedestrianDemandMultiplierOverride = 1.0;
     private double spawnRateMultiplierOverride = 1.0;
     private boolean headlessFastMode = false;
+    private int teleportCount = 0;
     private volatile boolean startEmpty = false;
     private volatile boolean warmingUp = false;
     private volatile int warmStartProgress = 0;
@@ -307,6 +308,7 @@ public class SimulationEngine {
         initSignals();
         tickCount = 0;
         simTimeSeconds = 0.0;
+        teleportCount = 0;
         logEvent("Simulation reset (seed=" + randomSeed + ")");
         notifyListeners(buildSnapshot());
     }
@@ -400,6 +402,10 @@ public class SimulationEngine {
 
     public synchronized void setPedestriansEnabled(boolean enabled) {
         pedestrianManager.setEnabled(enabled);
+    }
+
+    public synchronized int getTeleportCount() {
+        return teleportCount;
     }
 
     public synchronized void setHeadlessFastMode(boolean headlessFastMode) {
@@ -617,7 +623,8 @@ public class SimulationEngine {
                                 ambRoad,
                                 spatialGrid.getOnRoad(ambRoad.getId()),
                                 other.getLane() > 0,
-                                other.getLane() < ambRoad.getLanes() - 1);
+                                other.getLane() < ambRoad.getLanes() - 1,
+                                dt);
                     }
                 }
             }
@@ -737,6 +744,17 @@ public class SimulationEngine {
                     && (road.getId().startsWith("R_MAIN_") != nextRoadId.startsWith("R_MAIN_"));
 
             double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road, phase);
+            double prevX = vehicle.getX();
+            double prevY = vehicle.getY();
+            double prevSpeed = vehicle.getSpeed();
+            String prevRoadId = vehicle.getCurrentRoadId();
+            double prevPos = vehicle.getPositionAlongRoad();
+
+            if (nextRoadObj != null && nextRoadObj.getLanes() < road.getLanes()
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() < 60.0) {
+                vehicle.mergeTowardTargetLanes(road, sameRoad, nextRoadObj.getLanes(), dt);
+            }
+
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             vehicle.moveWithIdm(
@@ -776,7 +794,8 @@ public class SimulationEngine {
                         || (nextConn != null && network.getRoad(nextConn.getTo())
                                 .map(er -> !spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
                                 .orElse(false))) {
-                    // Hold at stop line / exit until entry space clears (prevents cross-road overlap)
+                    // Hold at stop line / exit until entry space clears (prevents cross-road overlap and overshoot)
+                    vehicle.setPositionAlongRoad(exitThreshold);
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
                             rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
                             modifiers.getBrakingFactor(), chaosProfile, random);
@@ -794,10 +813,20 @@ public class SimulationEngine {
                     || "R_KB_W_IN".equals(vehicle.getCurrentRoadId())
                     || "R_KB_E_IN".equals(vehicle.getCurrentRoadId())) {
                 updateVehicleCoordinates(vehicle);
+                if (!headlessFastMode) {
+                    double stepDist = Math.hypot(vehicle.getX() - prevX, vehicle.getY() - prevY);
+                    double maxAllowed = Math.max(1.5 * Math.max(prevSpeed, vehicle.getSpeed()) * dt, 1.0);
+                    if (stepDist > maxAllowed) {
+                        teleportCount++;
+                    }
+                }
             }
         }
 
         spatialGrid.rebuild(vehicles);
+        if (tickCount % 15 == 0) {
+            metricsCollector.setLatestOverlapCount(spatialGrid.countOverlapsWithMargin(0.20));
+        }
         if (headlessFastMode) {
             if (tickCount % 15 == 0) {
                 metricsCollector.onSimulationTickFast(vehicles, pedestrianManager.getPedestrians().size());

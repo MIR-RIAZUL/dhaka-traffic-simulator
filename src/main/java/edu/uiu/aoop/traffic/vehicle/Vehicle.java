@@ -20,9 +20,9 @@ import java.util.Random;
 public abstract class Vehicle {
 
     public static final double LANE_WIDTH_METERS = 3.0;
-    protected static final double STOP_LINE_BUFFER_METERS = 12.0;
-    private static final double LATERAL_CLEARANCE_METERS = 0.18;
-    private static final double LONGITUDINAL_CLEARANCE_METERS = 0.25;
+    protected static final double STOP_LINE_BUFFER_METERS = 16.0;
+    private static final double LATERAL_CLEARANCE_METERS = 0.28;
+    private static final double LONGITUDINAL_CLEARANCE_METERS = 0.35;
 
     private final String id;
     private final VehicleType type;
@@ -198,7 +198,6 @@ public abstract class Vehicle {
         double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         double minLat = -halfRoadW + width / 2.0 + 0.1;
         double maxLat = Math.max(minLat, halfRoadW - rightCurbReductionMeters - width / 2.0 - 0.1);
-        lateralOffsetMeters = Math.max(minLat, Math.min(maxLat, lateralOffsetMeters));
 
         // 1. Find closest longitudinal leader overlapping our lateral envelope
         Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
@@ -207,9 +206,11 @@ public abstract class Vehicle {
                 : Double.POSITIVE_INFINITY;
         double leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
 
-        // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment avoidance)
+        // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment / lane-drop centering)
         if (lateralOffsetMeters > maxLat - 0.05) {
-            attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
+            attemptLateralShift(sameRoadVehicles, -1.5 * dt, minLat, maxLat);
+        } else if (lateralOffsetMeters < minLat + 0.05) {
+            attemptLateralShift(sameRoadVehicles, 1.5 * dt, minLat, maxLat);
         } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
             double chaosFactor = chaos.getChaosLevel() / 100.0;
             double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
@@ -315,10 +316,10 @@ public abstract class Vehicle {
             if (other == this) {
                 continue;
             }
-            if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + 0.05) {
+            if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + 0.30) {
                 if (other.positionAlongRoad > positionAlongRoad
                         || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
-                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.12;
+                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.30;
                     if (nextPos > maxAllowedPos) {
                         nextPos = Math.max(positionAlongRoad, maxAllowedPos);
                         nextSpeed = Math.min(nextSpeed, Math.max(0.0, other.speed));
@@ -372,7 +373,15 @@ public abstract class Vehicle {
 
     private boolean attemptLateralShift(
             List<Vehicle> sameRoadVehicles, double deltaLat, double minLat, double maxLat) {
-        double candidateLat = Math.max(minLat, Math.min(maxLat, lateralOffsetMeters + deltaLat));
+        double targetLat = lateralOffsetMeters + deltaLat;
+        double candidateLat;
+        if (lateralOffsetMeters > maxLat && deltaLat < 0) {
+            candidateLat = Math.max(maxLat, targetLat);
+        } else if (lateralOffsetMeters < minLat && deltaLat > 0) {
+            candidateLat = Math.min(minLat, targetLat);
+        } else {
+            candidateLat = Math.max(minLat, Math.min(maxLat, targetLat));
+        }
         if (Math.abs(candidateLat - lateralOffsetMeters) < 1e-4) {
             return false;
         }
@@ -434,14 +443,20 @@ public abstract class Vehicle {
 
     /** Yields to an approaching ambulance by slowing and shifting laterally toward the curb/adjacent lane without overlapping. */
     public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, boolean canChangeLeft, boolean canChangeRight) {
+        yieldForAmbulance(currentRoad, sameRoadVehicles, canChangeLeft, canChangeRight, 1.0 / 30.0);
+    }
+
+    /** Yields to an approaching ambulance with dt-scaled lateral shift to avoid 1-tick jumps. */
+    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, boolean canChangeLeft, boolean canChangeRight, double dt) {
         speed = Math.min(speed, 1.5);
         double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         double minLat = -halfRoadW + width / 2.0 + 0.1;
         double maxLat = halfRoadW - width / 2.0 - 0.1;
+        double shift = 1.5 * Math.max(0.0, dt);
         if (canChangeRight) {
-            attemptLateralShift(sameRoadVehicles, 0.45, minLat, maxLat);
+            attemptLateralShift(sameRoadVehicles, shift, minLat, maxLat);
         } else if (canChangeLeft) {
-            attemptLateralShift(sameRoadVehicles, -0.45, minLat, maxLat);
+            attemptLateralShift(sameRoadVehicles, -shift, minLat, maxLat);
         }
     }
 
@@ -495,6 +510,25 @@ public abstract class Vehicle {
         return false;
     }
 
+    /** Smoothly merges lateralOffsetMeters inward when approaching a road with fewer lanes. */
+    public void mergeTowardTargetLanes(Road currentRoad, List<Vehicle> sameRoadVehicles, int targetLanes, double dt) {
+        if (targetLanes <= 0 || targetLanes >= currentRoad.getLanes()) {
+            return;
+        }
+        double targetHalfW = (targetLanes * LANE_WIDTH_METERS) / 2.0;
+        double targetMaxLat = Math.max(0.0, targetHalfW - width / 2.0 - 0.1);
+        if (Math.abs(lateralOffsetMeters) <= targetMaxLat) {
+            return;
+        }
+        double curHalfW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double minLat = -curHalfW + width / 2.0 + 0.1;
+        double maxLat = curHalfW - width / 2.0 - 0.1;
+        double desired = Math.max(-targetMaxLat, Math.min(targetMaxLat, lateralOffsetMeters));
+        double diff = desired - lateralOffsetMeters;
+        double step = Math.signum(diff) * Math.min(Math.abs(diff), 1.5 * dt);
+        attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+    }
+
     /** Advances to the next road in the route; returns false if the vehicle has finished its route. */
     public boolean advanceToNextRoad(Road nextRoad) {
         return advanceToNextRoad(nextRoad, 0.0);
@@ -509,8 +543,6 @@ public abstract class Vehicle {
         currentRoadId = route.get(routeIndex);
         positionAlongRoad = Math.max(0.0, Math.min(nextRoad.getLengthMeters(), initialPositionMeters));
         double nextHalfW = (nextRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
-        double maxLat = Math.max(0.0, nextHalfW - width / 2.0 - 0.1);
-        lateralOffsetMeters = Math.max(-maxLat, Math.min(maxLat, lateralOffsetMeters));
         lane = Math.max(0, Math.min(nextRoad.getLanes() - 1,
                 (int) Math.floor((lateralOffsetMeters + nextHalfW) / LANE_WIDTH_METERS)));
         return true;
@@ -527,10 +559,7 @@ public abstract class Vehicle {
 
         double targetDist = Math.max(0.0, Math.min(road.getLengthMeters(), positionAlongRoad));
         double walked = 0.0;
-        double segX1 = pts.get(0).x();
-        double segY1 = pts.get(0).y();
-        double segX2 = pts.get(pts.size() - 1).x();
-        double segY2 = pts.get(pts.size() - 1).y();
+        int segIdx = Math.max(0, pts.size() - 2);
         double ratio = 1.0;
 
         for (int i = 0; i < pts.size() - 1; i++) {
@@ -540,16 +569,17 @@ public abstract class Vehicle {
             double by = pts.get(i + 1).y();
             double segLen = Math.hypot(bx - ax, by - ay);
             if (walked + segLen >= targetDist || i == pts.size() - 2) {
-                segX1 = ax;
-                segY1 = ay;
-                segX2 = bx;
-                segY2 = by;
+                segIdx = i;
                 ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetDist - walked) / segLen)) : 0.0;
                 break;
             }
             walked += segLen;
         }
 
+        double segX1 = pts.get(segIdx).x();
+        double segY1 = pts.get(segIdx).y();
+        double segX2 = pts.get(segIdx + 1).x();
+        double segY2 = pts.get(segIdx + 1).y();
         double dx = segX2 - segX1;
         double dy = segY2 - segY1;
         double len = Math.hypot(dx, dy);
@@ -559,11 +589,57 @@ public abstract class Vehicle {
             return;
         }
 
-        this.heading = Math.atan2(dy, dx);
+        // Smooth C1-continuous tangent interpolation across polyline vertices (prevents normal-swing teleports at bends)
+        double curUx = dx / len;
+        double curUy = dy / len;
+        double tx1 = curUx;
+        double ty1 = curUy;
+        if (segIdx > 0) {
+            double px = segX1 - pts.get(segIdx - 1).x();
+            double py = segY1 - pts.get(segIdx - 1).y();
+            double plen = Math.hypot(px, py);
+            if (plen > 1e-6) {
+                double sx = px / plen + curUx;
+                double sy = py / plen + curUy;
+                double slen = Math.hypot(sx, sy);
+                if (slen > 1e-6) {
+                    tx1 = sx / slen;
+                    ty1 = sy / slen;
+                }
+            }
+        }
+        double tx2 = curUx;
+        double ty2 = curUy;
+        if (segIdx + 2 < pts.size()) {
+            double nx2 = pts.get(segIdx + 2).x() - segX2;
+            double ny2 = pts.get(segIdx + 2).y() - segY2;
+            double nlen = Math.hypot(nx2, ny2);
+            if (nlen > 1e-6) {
+                double sx = curUx + nx2 / nlen;
+                double sy = curUy + ny2 / nlen;
+                double slen = Math.hypot(sx, sy);
+                if (slen > 1e-6) {
+                    tx2 = sx / slen;
+                    ty2 = sy / slen;
+                }
+            }
+        }
+        double tx = tx1 * (1.0 - ratio) + tx2 * ratio;
+        double ty = ty1 * (1.0 - ratio) + ty2 * ratio;
+        double tlen = Math.hypot(tx, ty);
+        if (tlen > 1e-6) {
+            tx /= tlen;
+            ty /= tlen;
+        } else {
+            tx = curUx;
+            ty = curUy;
+        }
+
+        this.heading = Math.atan2(ty, tx);
         ensureLateralInitialized(road);
         double laneOffset = lateralOffsetMeters + lateralDriftMeters;
-        double nx = dy / len;
-        double ny = -dx / len;
+        double nx = ty;
+        double ny = -tx;
 
         this.x = segX1 + dx * ratio + nx * laneOffset;
         this.y = segY1 + dy * ratio + ny * laneOffset;

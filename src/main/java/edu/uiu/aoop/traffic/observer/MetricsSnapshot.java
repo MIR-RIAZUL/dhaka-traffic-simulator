@@ -20,7 +20,8 @@ public record MetricsSnapshot(
         int redLightViolationCount,
         int blockedJunctionCount,
         double delayVarianceSec2,
-        double spaceUtilizationPercent) {
+        double spaceUtilizationPercent,
+        int overlapCount) {
 
     public MetricsSnapshot(
             double avgSpeedKmh,
@@ -33,7 +34,7 @@ public record MetricsSnapshot(
             double ambulanceTravelSeconds) {
         this(avgSpeedKmh, vehiclesInSystem, vehiclesByType, jamLevel, avgWaitSeconds,
                 queueLengthByIntersection, vehiclesCompleted, ambulanceTravelSeconds, 0,
-                0, 0, 0, 0, 0, 0.0, 0.0);
+                0, 0, 0, 0, 0, 0.0, 0.0, 0);
     }
 
     public MetricsSnapshot(
@@ -48,6 +49,6 @@ public record MetricsSnapshot(
             int activePedestrians) {
         this(avgSpeedKmh, vehiclesInSystem, vehiclesByType, jamLevel, avgWaitSeconds,
                 queueLengthByIntersection, vehiclesCompleted, ambulanceTravelSeconds, activePedestrians,
-                0, 0, 0, 0, 0, 0.0, 0.0);
+                0, 0, 0, 0, 0, 0.0, 0.0, 0);
     }
 }
