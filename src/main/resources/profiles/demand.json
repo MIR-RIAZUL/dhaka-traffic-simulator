@@ -1,0 +1,75 @@
+{
+  "source": "docs/research/demand-data.md (BUET 2,500-7,500 veh/h arterial range + RSTP/IST vehicle mix + ASSUMPTION per-arm splits)",
+  "entryArms": [
+    {
+      "roadId": "R_MAIN_SB_0",
+      "label": "Kazi Nazrul Islam Ave SB (North of Farmgate)",
+      "peakVehiclesPerHour": 3800,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 30, "RICKSHAW": 8, "CAR": 32, "CNG": 18, "BUS": 11, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_MAIN_NB_4",
+      "label": "Kazi Nazrul Islam Ave NB (South of Shahbag)",
+      "peakVehiclesPerHour": 3500,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 30, "RICKSHAW": 8, "CAR": 32, "CNG": 18, "BUS": 11, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_FG_W_IN",
+      "label": "Farmgate West (Indira / Khamarbari Rd)",
+      "peakVehiclesPerHour": 1650,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 26, "RICKSHAW": 26, "CAR": 23, "CNG": 18, "BUS": 6, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_FG_SW_IN",
+      "label": "Farmgate SW (Green Rd)",
+      "peakVehiclesPerHour": 1050,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 25, "RICKSHAW": 34, "CAR": 19, "CNG": 18, "BUS": 3, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_KB_W_IN",
+      "label": "Karwan Bazar West (Panthapath)",
+      "peakVehiclesPerHour": 1850,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 27, "RICKSHAW": 24, "CAR": 25, "CNG": 18, "BUS": 5, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_KB_E_IN",
+      "label": "Karwan Bazar East (FDC Rd)",
+      "peakVehiclesPerHour": 1500,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 26, "RICKSHAW": 28, "CAR": 22, "CNG": 19, "BUS": 4, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_BM_W_IN",
+      "label": "Bangla Motor West (C.R. Datta Rd)",
+      "peakVehiclesPerHour": 1150,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 26, "RICKSHAW": 30, "CAR": 21, "CNG": 19, "BUS": 3, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_BM_E_IN",
+      "label": "Bangla Motor East (New Eskaton Rd)",
+      "peakVehiclesPerHour": 1250,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 27, "RICKSHAW": 26, "CAR": 24, "CNG": 18, "BUS": 4, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_SB_W_IN",
+      "label": "Shahbag West (Shahbag Rd)",
+      "peakVehiclesPerHour": 1700,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 28, "RICKSHAW": 22, "CAR": 25, "CNG": 17, "BUS": 7, "AMBULANCE": 1 }
+    },
+    {
+      "roadId": "R_SB_E_IN",
+      "label": "Shahbag East (Mawlana Bhashani Rd)",
+      "peakVehiclesPerHour": 1650,
+      "assumed": true,
+      "mix": { "MOTORBIKE": 28, "RICKSHAW": 22, "CAR": 25, "CNG": 17, "BUS": 7, "AMBULANCE": 1 }
+    }
+  ]
+}

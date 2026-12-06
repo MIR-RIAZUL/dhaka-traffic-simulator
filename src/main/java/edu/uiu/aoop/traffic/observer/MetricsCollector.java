@@ -12,13 +12,18 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Observer pattern listener computing live corridor speed, jam level, queues, wait times, and ambulance travel time. */
+/** Observer pattern listener computing live corridor speed, jam level, queues, wait times, and chaos conflict metrics. */
 public final class MetricsCollector implements SimulationListener {
 
     private final Map<String, String> roadToIntersectionName = new HashMap<>();
     private final Map<String, String> intersectionNames = new LinkedHashMap<>();
     private final Map<String, Double> vehicleWaitSeconds = new HashMap<>();
     private final AtomicInteger completedCount = new AtomicInteger(0);
+    private final AtomicInteger nearMissCount = new AtomicInteger(0);
+    private final AtomicInteger hardBrakingCount = new AtomicInteger(0);
+    private final AtomicInteger lateralSqueezeCount = new AtomicInteger(0);
+    private final AtomicInteger redLightViolationCount = new AtomicInteger(0);
+    private final AtomicInteger blockedJunctionCount = new AtomicInteger(0);
 
     private double lastAmbulanceTravelSeconds = 0.0;
     private volatile MetricsSnapshot latest = new MetricsSnapshot(
@@ -40,8 +45,33 @@ public final class MetricsCollector implements SimulationListener {
         }
     }
 
+    public void recordNearMiss() {
+        nearMissCount.incrementAndGet();
+    }
+
+    public void recordHardBraking() {
+        hardBrakingCount.incrementAndGet();
+    }
+
+    public void recordLateralSqueeze() {
+        lateralSqueezeCount.incrementAndGet();
+    }
+
+    public void recordRedLightViolation() {
+        redLightViolationCount.incrementAndGet();
+    }
+
+    public void recordBlockedJunction() {
+        blockedJunctionCount.incrementAndGet();
+    }
+
     public void reset() {
         completedCount.set(0);
+        nearMissCount.set(0);
+        hardBrakingCount.set(0);
+        lateralSqueezeCount.set(0);
+        redLightViolationCount.set(0);
+        blockedJunctionCount.set(0);
         vehicleWaitSeconds.clear();
         lastAmbulanceTravelSeconds = 0.0;
         latest = new MetricsSnapshot(0.0, 0, Map.of(), 0, 0.0, Map.of(), 0, 0.0);
@@ -82,6 +112,14 @@ public final class MetricsCollector implements SimulationListener {
 
         double avgSpeed = count == 0 ? 0.0 : speedSum / count;
         double avgWait = count == 0 ? 0.0 : totalWait / count;
+        double waitSqDiff = 0.0;
+        if (count > 0) {
+            for (VehicleSnapshot v : snapshot.vehicles()) {
+                double diff = vehicleWaitSeconds.getOrDefault(v.id(), 0.0) - avgWait;
+                waitSqDiff += diff * diff;
+            }
+        }
+        double delayVariance = count == 0 ? 0.0 : waitSqDiff / count;
 
         // Jam level (0-100): weighted blend of waiting ratio and speed drop below 40 km/h free-flow.
         double waitingRatio = count == 0 ? 0.0 : (double) waitingCount / count;
@@ -97,7 +135,13 @@ public final class MetricsCollector implements SimulationListener {
                 Map.copyOf(queues),
                 completedCount.get(),
                 lastAmbulanceTravelSeconds,
-                snapshot.pedestrians() != null ? snapshot.pedestrians().size() : 0);
+                snapshot.pedestrians() != null ? snapshot.pedestrians().size() : 0,
+                nearMissCount.get(),
+                hardBrakingCount.get(),
+                lateralSqueezeCount.get(),
+                redLightViolationCount.get(),
+                blockedJunctionCount.get(),
+                delayVariance);
     }
 
     public MetricsSnapshot getLatest() {

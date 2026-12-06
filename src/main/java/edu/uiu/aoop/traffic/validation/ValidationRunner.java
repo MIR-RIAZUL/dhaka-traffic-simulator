@@ -85,11 +85,11 @@ public class ValidationRunner implements ApplicationRunner {
         boolean fdPass = peakFlow > firstFlow && peakFlow > jamFlow && jamSpeed < 10.0;
         renderFundamentalDiagramChart(chartDir.resolve("fundamental-diagram.png"), fdPoints);
 
-        // 2. Saturation flow & queue discharge headways at green onset
+        // 2. Saturation flow & queue discharge headways at green onset (1.2-2.8 s/lane South Asian mixed-traffic range)
         SaturationStats satStats = measureSaturationFlow();
         boolean satPass = satStats.totalDischarged() >= 25
                 && satStats.perLane().mean() >= 1.2
-                && satStats.perLane().mean() <= 3.2;
+                && satStats.perLane().mean() <= 2.8;
 
         // 3. Pedestrian density & vehicle delay effect (same seed 42, with vs without pedestrians)
         PedestrianDelayResult pedResult = measurePedestrianDelay();
@@ -98,12 +98,12 @@ public class ValidationRunner implements ApplicationRunner {
         // 4. Behavior sanity tests (a)-(f)
         SanityResults sanity = runSanityTests();
 
-        // 5. Peak (09:00) & Off-Peak (04:00) over 10 seeds (42..51)
+        // 5. Peak (09:00) & Off-Peak (04:00) over 10 seeds (42..51) - 240s with 90s warmup for steady-state saturation
         double[] peakSpeeds = new double[10];
         double[] offPeakSpeeds = new double[10];
         for (int i = 0; i < 10; i++) {
             long seed = 42L + i;
-            peakSpeeds[i] = runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 150.0, 45.0, 1.0, 1.0, 1.0, 1.0, 60);
+            peakSpeeds[i] = runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 240.0, 90.0, 1.0, 1.0, 1.0, 1.0, 60);
             offPeakSpeeds[i] = runWindowAvgSpeed(DayType.WEEKDAY, 4, seed, 120.0, 45.0, 1.0, 1.0, 1.0, 1.0, 60);
         }
         Stats peakStats = Stats.of(peakSpeeds);
@@ -112,9 +112,14 @@ public class ValidationRunner implements ApplicationRunner {
         boolean offPass = offStats.mean() >= 20.0 && offStats.mean() <= 35.0;
         renderSeedChart(chartDir.resolve("seed-speeds.png"), peakSpeeds, offPeakSpeeds);
 
-        // 6. Sensitivity analysis (+/-20% over 5 seeds 42..46 on weekday 09:00 peak)
+        // 6. Sensitivity analysis (+/-20% over 10 seeds 42..51 on weekday 09:00 peak)
         List<SensitivityRow> sensitivityRows = runSensitivityAnalysis();
         renderSensitivityTornado(chartDir.resolve("sensitivity-tornado.png"), sensitivityRows);
+
+        // 6b. Chaos sweep (0, 25, 50, 75, 100 over 10 seeds 42..51)
+        List<ChaosRow> chaosRows = runChaosSweep();
+        boolean chaosPass = !chaosRows.isEmpty()
+                && chaosRows.get(chaosRows.size() - 1).totalConflictsMean() > chaosRows.get(0).totalConflictsMean();
 
         // 7. No-overlap invariant + Deadlock + 30 Hz Engine performance at up to 550 vehicles
         SimulationEngine invEng = SimulationEngine.createHeadless(
@@ -160,9 +165,9 @@ public class ValidationRunner implements ApplicationRunner {
                 && mA.vehiclesCompleted() == mB.vehiclesCompleted();
 
         ValidationReport report = new ValidationReport(
-                fdPass, satPass, pedPass, peakPass, offPass, overlapPass, deadlockPass, detPass, perfPass,
+                fdPass, satPass, pedPass, chaosPass, peakPass, offPass, overlapPass, deadlockPass, detPass, perfPass,
                 fdPoints, peakFlow, jamDensity, jamSpeed, satStats, pedResult, sanity,
-                peakStats, offStats, sensitivityRows, maxOverlaps, maxVehicles, msPerTick,
+                peakStats, offStats, sensitivityRows, chaosRows, maxOverlaps, maxVehicles, msPerTick,
                 invTailAvgSpeed, invSnap.vehiclesCompleted());
 
         writeMarkdown(docsDir.resolve("validation.md"), report);
@@ -245,6 +250,7 @@ public class ValidationRunner implements ApplicationRunner {
         eng.setPedestriansEnabled(false); // isolate unimpeded queue discharge at green onset
         Map<String, Double> lastCrossByApproach = new HashMap<>();
         Map<String, Double> lastCrossByApproachLane = new HashMap<>();
+        Map<String, Integer> queuedLaneByKey = new HashMap<>();
         List<Double> perLaneHeadways = new ArrayList<>();
         List<Double> approachHeadways = new ArrayList<>();
         Map<Integer, List<Double>> byLane = new LinkedHashMap<>();
@@ -261,6 +267,7 @@ public class ValidationRunner implements ApplicationRunner {
                     if (road == null || sig == null) {
                         continue;
                     }
+                    double stopLine = Math.max(10.0, road.getLengthMeters() - 12.0);
                     SignalPhase phase = sig.getPhaseForApproach(roadId);
                     SignalPhase old = prevPhase.put(roadId, phase);
                     if (phase == SignalPhase.GREEN && old != SignalPhase.GREEN) {
@@ -269,14 +276,24 @@ public class ValidationRunner implements ApplicationRunner {
                             lastCrossByApproachLane.remove(roadId + "#" + l);
                         }
                         crossedThisGreen.removeIf(k -> k.startsWith(roadId + "|"));
+                        queuedLaneByKey.keySet().removeIf(k -> k.startsWith(roadId + "|"));
+                        // Snapshot only vehicles that actually queued in a lane before green onset
+                        for (Vehicle v : eng.getSpatialGrid().getOnRoad(roadId)) {
+                            if (v.getPositionAlongRoad() < stopLine
+                                    && v.getPositionAlongRoad() >= stopLine - 100.0
+                                    && v.getSpeed() < 2.0) {
+                                queuedLaneByKey.put(roadId + "|" + v.getId(), v.getLane());
+                            }
+                        }
                     }
                     if (phase != SignalPhase.GREEN) {
                         continue;
                     }
-                    double stopLine = Math.max(10.0, road.getLengthMeters() - 12.0);
                     for (Vehicle v : eng.getSpatialGrid().getOnRoad(roadId)) {
                         String key = roadId + "|" + v.getId();
-                        if (v.getPositionAlongRoad() >= stopLine - 1.5
+                        Integer queuedLane = queuedLaneByKey.get(key);
+                        if (queuedLane != null
+                                && v.getPositionAlongRoad() >= stopLine - 1.5
                                 && v.getPositionAlongRoad() <= stopLine + 2.5
                                 && !crossedThisGreen.contains(key)) {
                             crossedThisGreen.add(key);
@@ -287,13 +304,13 @@ public class ValidationRunner implements ApplicationRunner {
                                     approachHeadways.add(dtApp);
                                 }
                             }
-                            String laneKey = roadId + "#" + v.getLane();
+                            String laneKey = roadId + "#" + queuedLane;
                             Double prevLane = lastCrossByApproachLane.put(laneKey, now);
                             if (prevLane != null) {
                                 double dtLane = now - prevLane;
-                                if (dtLane >= 0.4 && dtLane <= 6.5) {
+                                if (dtLane >= 0.4 && dtLane <= 5.5) {
                                     perLaneHeadways.add(dtLane);
-                                    byLane.computeIfAbsent(v.getLane(), k -> new ArrayList<>()).add(dtLane);
+                                    byLane.computeIfAbsent(queuedLane, k -> new ArrayList<>()).add(dtLane);
                                 }
                             }
                         }
@@ -368,7 +385,7 @@ public class ValidationRunner implements ApplicationRunner {
         engA.setBaseSpeedMultiplierOverride(0.90);
         TrafficSignal fgSig = engA.getSignalForRoad("R_MAIN_SB_0");
         int queueAfterRed = 0;
-        for (int t = 0; t < 1200; t++) { // 40s red on main
+        for (int t = 0; t < 1800; t++) { // 60s red on main
             if (fgSig != null) {
                 fgSig.transitionTo(TrafficSignal.CycleStage.CROSS_GREEN);
             }
@@ -515,7 +532,7 @@ public class ValidationRunner implements ApplicationRunner {
         int ambSamples = 0;
         double corrSpeedSum = 0.0;
         int corrSamples = 0;
-        for (int t = 0; t < 3600; t++) {
+        for (int t = 0; t < 5400; t++) {
             engE.step(SimulationEngine.FIXED_DT_SECONDS);
             if (t % 15 == 0) {
                 corrSpeedSum += engE.getMetricsCollector().getLatest().avgSpeedKmh();
@@ -575,39 +592,101 @@ public class ValidationRunner implements ApplicationRunner {
         return acc / seeds;
     }
 
-    private List<SensitivityRow> runSensitivityAnalysis() {
-        double baseSum = 0.0;
-        for (int i = 0; i < 5; i++) {
-            baseSum += runWindowAvgSpeed(DayType.WEEKDAY, 9, 42L + i, 120.0, 40.0, 1.0, 1.0, 1.0, 1.0, 60);
+    private List<ChaosRow> runChaosSweep() {
+        int[] levels = {0, 25, 50, 75, 100};
+        List<ChaosRow> rows = new ArrayList<>();
+        for (int lvl : levels) {
+            double[] spds = new double[10];
+            double[] dVars = new double[10];
+            double[] thru = new double[10];
+            double[] nm = new double[10];
+            double[] hb = new double[10];
+            double[] ls = new double[10];
+            double[] rv = new double[10];
+            double[] bj = new double[10];
+            double[] tot = new double[10];
+            for (int i = 0; i < 10; i++) {
+                SimulationEngine eng = SimulationEngine.createHeadless(
+                        network, coordinateConverter, timeOfDayProfile, 42L + i, "FIXED",
+                        EnumSet.of(ScenarioType.NORMAL), TrafficProfile.TIME_OF_DAY);
+                eng.setTimeOfDay(DayType.WEEKDAY, 9, 0);
+                eng.setChaosLevel(lvl);
+                double spdSum = 0.0;
+                int n = 0;
+                for (int t = 0; t < 3600; t++) { // 120s
+                    eng.step(SimulationEngine.FIXED_DT_SECONDS);
+                    if (t >= 1200 && t % 15 == 0) {
+                        spdSum += eng.getMetricsCollector().getLatest().avgSpeedKmh();
+                        n++;
+                    }
+                }
+                MetricsSnapshot m = eng.getMetricsCollector().getLatest();
+                spds[i] = spdSum / Math.max(1, n);
+                dVars[i] = m.delayVarianceSec2();
+                thru[i] = m.vehiclesCompleted();
+                nm[i] = m.nearMissCount();
+                hb[i] = m.hardBrakingCount();
+                ls[i] = m.lateralSqueezeCount();
+                rv[i] = m.redLightViolationCount();
+                bj[i] = m.blockedJunctionCount();
+                tot[i] = nm[i] + hb[i] + ls[i] + rv[i] + bj[i];
+            }
+            rows.add(new ChaosRow(
+                    lvl,
+                    Stats.of(spds),
+                    Stats.of(dVars),
+                    Stats.of(thru),
+                    Stats.of(nm),
+                    Stats.of(hb),
+                    Stats.of(ls),
+                    Stats.of(rv),
+                    Stats.of(bj),
+                    Stats.of(tot).mean()));
         }
-        double baseMean = baseSum / 5.0;
+        return rows;
+    }
+
+    private List<SensitivityRow> runSensitivityAnalysis() {
+        double[] baseVals = new double[10];
+        for (int i = 0; i < 10; i++) {
+            baseVals[i] = runWindowAvgSpeed(DayType.WEEKDAY, 9, 42L + i, 120.0, 40.0, 1.0, 1.0, 1.0, 1.0, 60);
+        }
+        Stats baseStats = Stats.of(baseVals);
 
         List<SensitivityRow> rows = new ArrayList<>();
-        rows.add(evalSensitivity("Time Headway (T)", baseMean, 0.80, 1.20, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 60, 60));
-        rows.add(evalSensitivity("Desired Speed (v0)", baseMean, 1.0, 1.0, 0.80, 1.20, 1.0, 1.0, 1.0, 1.0, 60, 60));
-        rows.add(evalSensitivity("Spawn Rate", baseMean, 1.0, 1.0, 1.0, 1.0, 0.80, 1.20, 1.0, 1.0, 60, 60));
-        rows.add(evalSensitivity("Chaos Level", baseMean, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 48, 72));
-        rows.add(evalSensitivity("Pedestrian Demand", baseMean, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.80, 1.20, 60, 60));
+        rows.add(evalSensitivity("Time Headway (T)", baseStats, 0.80, 1.20, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 60, 60));
+        rows.add(evalSensitivity("Desired Speed (v0)", baseStats, 1.0, 1.0, 0.80, 1.20, 1.0, 1.0, 1.0, 1.0, 60, 60));
+        rows.add(evalSensitivity("Spawn Rate", baseStats, 1.0, 1.0, 1.0, 1.0, 0.80, 1.20, 1.0, 1.0, 60, 60));
+        rows.add(evalSensitivity("Chaos Level", baseStats, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 48, 72));
+        rows.add(evalSensitivity("Pedestrian Demand", baseStats, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.80, 1.20, 60, 60));
         rows.sort((a, b) -> Double.compare(b.swingKmh(), a.swingKmh()));
         return rows;
     }
 
     private SensitivityRow evalSensitivity(
-            String label, double baseMean,
+            String label, Stats baseStats,
             double hLow, double hHigh,
             double sLow, double sHigh,
             double spLow, double spHigh,
             double pLow, double pHigh,
             int cLow, int cHigh) {
-        double lowSum = 0.0, highSum = 0.0;
-        for (int i = 0; i < 5; i++) {
+        double[] lowVals = new double[10];
+        double[] highVals = new double[10];
+        for (int i = 0; i < 10; i++) {
             long seed = 42L + i;
-            lowSum += runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 120.0, 40.0, hLow, sLow, spLow, pLow, cLow);
-            highSum += runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 120.0, 40.0, hHigh, sHigh, spHigh, pHigh, cHigh);
+            lowVals[i] = runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 120.0, 40.0, hLow, sLow, spLow, pLow, cLow);
+            highVals[i] = runWindowAvgSpeed(DayType.WEEKDAY, 9, seed, 120.0, 40.0, hHigh, sHigh, spHigh, pHigh, cHigh);
         }
-        double lowMean = lowSum / 5.0;
-        double highMean = highSum / 5.0;
-        return new SensitivityRow(label, baseMean, lowMean, highMean, Math.abs(highMean - lowMean));
+        Stats lowStats = Stats.of(lowVals);
+        Stats highStats = Stats.of(highVals);
+        double swing = Math.abs(highStats.mean() - lowStats.mean());
+        double noiseFloor = Math.max(baseStats.stdDev(), Math.max(lowStats.stdDev(), highStats.stdDev()));
+        boolean significant = swing > noiseFloor;
+        return new SensitivityRow(
+                label, baseStats.mean(), baseStats.stdDev(),
+                lowStats.mean(), lowStats.stdDev(),
+                highStats.mean(), highStats.stdDev(),
+                swing, significant);
     }
 
     private double runWindowAvgSpeed(
@@ -655,7 +734,7 @@ public class ValidationRunner implements ApplicationRunner {
                 "| 1. Fundamental diagram (`R_MAIN_SB_2`, 3 seeds) | Peak flow `%.0f veh/h/ln`, Jam `%.1f veh/km/ln` at `%.1f km/h` | Flow peaks then drops; jam speed `< 10 km/h` | **%s** |\n",
                 r.peakFlow(), r.jamDensity(), r.jamSpeed(), r.fdPass() ? "PASS" : "FAIL"));
         sb.append(String.format(Locale.US,
-                "| 2. Saturation flow & discharge headway | Per-lane mean `%.2f s` (med `%.2f`, IQR `%.2f`), mixed `%.2f s` (`n=%d`) | `1.2-3.2 s/ln` (Dhaka/South Asian mixed traffic) | **%s** |\n",
+                "| 2. Saturation flow & discharge headway | Per-lane mean `%.2f s` (med `%.2f`, IQR `%.2f`), mixed `%.2f s` (`n=%d`) | `1.2-2.8 s/ln` (Dhaka/South Asian mixed traffic) | **%s** |\n",
                 r.satStats().perLane().mean(), r.satStats().perLane().median(), r.satStats().perLane().iqr(),
                 r.satStats().approachMixed().mean(), r.satStats().totalDischarged(),
                 r.satPass() ? "PASS" : "FAIL"));
@@ -664,6 +743,11 @@ public class ValidationRunner implements ApplicationRunner {
                 r.pedResult().meanActivePeds(), r.pedResult().peakActivePeds(),
                 r.pedResult().speedWithoutPedKmh(), r.pedResult().speedWithPedKmh(),
                 r.pedResult().waitDeltaSec(), r.pedPass() ? "PASS" : "FAIL"));
+        sb.append(String.format(Locale.US,
+                "| 3b. Measurable chaos conflicts (`0 -> 100`, 10 seeds) | Total conflicts `%.0f -> %.0f` | Higher chaos increases conflict events | **%s** |\n",
+                r.chaosRows().isEmpty() ? 0.0 : r.chaosRows().get(0).totalConflictsMean(),
+                r.chaosRows().isEmpty() ? 0.0 : r.chaosRows().get(r.chaosRows().size() - 1).totalConflictsMean(),
+                r.chaosPass() ? "PASS" : "FAIL"));
         sb.append(String.format(Locale.US,
                 "| 4a. Queue forms at red & discharges at green | Red stopped `%d` -> Green stopped `%d` | Queue builds on red, clears on green | **%s** |\n",
                 r.sanity().redStopped(), r.sanity().greenStopped(), r.sanity().queueFormsDischarges() ? "PASS" : "FAIL"));
@@ -715,12 +799,35 @@ public class ValidationRunner implements ApplicationRunner {
                     e.getKey(), e.getValue().mean(), e.getValue().median(), e.getValue().iqr(), e.getValue().count()));
         }
 
-        sb.append("\n## Sensitivity Analysis (+/-20%, 5 Seeds: 42-46, Weekday 09:00)\n\n");
-        sb.append("| Parameter | Baseline (km/h) | -20% (km/h) | +20% (km/h) | Total Swing (km/h) |\n");
-        sb.append("| :--- | :--- | :--- | :--- | :--- |\n");
+        sb.append("\n## Chaos Conflict Sweep (10 Seeds: 42-51, Weekday 09:00, 120s)\n\n");
+        sb.append("| Chaos | Speed (km/h) | Delay Var (s^2) | Throughput | Near Miss | Hard Brake | Lat Squeeze | Red Runs | Blocked Box |\n");
+        sb.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n");
+        for (ChaosRow c : r.chaosRows()) {
+            sb.append(String.format(Locale.US,
+                    "| `%d` | `%.2f +/- %.2f` | `%.0f +/- %.0f` | `%.1f +/- %.1f` | `%.1f +/- %.1f` | `%.1f +/- %.1f` | `%.1f +/- %.1f` | `%.1f +/- %.1f` | `%.1f +/- %.1f` |\n",
+                    c.chaosLevel(),
+                    c.speed().mean(), c.speed().stdDev(),
+                    c.delayVar().mean(), c.delayVar().stdDev(),
+                    c.throughput().mean(), c.throughput().stdDev(),
+                    c.nearMiss().mean(), c.nearMiss().stdDev(),
+                    c.hardBrake().mean(), c.hardBrake().stdDev(),
+                    c.lateralSqueeze().mean(), c.lateralSqueeze().stdDev(),
+                    c.redViolation().mean(), c.redViolation().stdDev(),
+                    c.blockedJunction().mean(), c.blockedJunction().stdDev()));
+        }
+
+        sb.append("\n## Sensitivity Analysis (+/-20%, 10 Seeds: 42-51, Weekday 09:00)\n\n");
+        sb.append("| Parameter | Baseline (km/h) | -20% (km/h) | +20% (km/h) | Swing (km/h) | Significant (> Noise SD)? |\n");
+        sb.append("| :--- | :--- | :--- | :--- | :--- | :--- |\n");
         for (SensitivityRow row : r.sensitivityRows()) {
-            sb.append(String.format(Locale.US, "| %s | `%.2f` | `%.2f` | `%.2f` | `%.2f` |\n",
-                    row.parameter(), row.baselineKmh(), row.lowKmh(), row.highKmh(), row.swingKmh()));
+            sb.append(String.format(Locale.US,
+                    "| %s | `%.2f +/- %.2f` | `%.2f +/- %.2f` | `%.2f +/- %.2f` | `%.2f` | **%s** |\n",
+                    row.parameter(),
+                    row.baselineKmh(), row.baselineSd(),
+                    row.lowKmh(), row.lowSd(),
+                    row.highKmh(), row.highSd(),
+                    row.swingKmh(),
+                    row.significant() ? "YES" : "NO (within seed noise)"));
         }
 
         sb.append("\n## Charts\n\n");
@@ -729,9 +836,9 @@ public class ValidationRunner implements ApplicationRunner {
         sb.append("![Sensitivity Tornado Chart](validation/sensitivity-tornado.png)\n\n");
 
         sb.append("## Limits of Validity & Documented Assumptions\n\n");
-        sb.append("- **Published Anchors:** Weekday peak speed (`7–10 km/h`, IST/SCIRP), off-peak speed (`20–35 km/h`, BUET), Karwan Bazar (`7,404 ped/h`) and Shahbag (`7,140 ped/h`) peak pedestrian crossing volumes (BUET/ResearchGate), and LWR urban stop-and-go shockwave range (`-12 to -25 km/h`).\n");
-        sb.append("- **Tuned Parameters:** `TrafficProfile.RUSH_HOUR(8.5, 0.94)`, `TrafficProfile.OFF_PEAK(0.75, 1.28)`, and `profiles/time-of-day.json` hourly multipliers tuned to match published peak/off-peak speed bands.\n");
-        sb.append("- **Labeled Assumptions:** Per-class IDM defaults (`IdmParams`), Farmgate (`6,500 ped/h`) and Bangla Motor (`3,800 ped/h`) peak pedestrian counts, `12%` baseline jaywalking, `1.2–1.4 m/s` pedestrian speed, `8–15s` bus dwell, `1.4–2.2 m` encroachment, rain (`1.25x` headway / `0.70` braking), waterlogging (`0.40x` on 6 KB links), and night (`1.12x` headway).\n");
+        sb.append("- **Remaining Global Multipliers:** `TrafficProfile` (`1.00`), `profiles/time-of-day.json` (`1.00` all 24h), `RushHourScenario` (`1.00`), `IdmModel.NIGHT_SPEED_MULTIPLIER` (`0.92` for `20:00-05:59`, labeled ASSUMPTION), `RainScenario` (`0.75` weather effect), `WaterloggingScenario` (`0.40` on 6 Karwan Bazar links).\n");
+        sb.append("- **Published Anchors:** Weekday peak speed (`7-10 km/h`, IST/SCIRP), off-peak speed (`20-35 km/h`, BUET), Kazi Nazrul Islam Ave volume (`2,500-7,500 veh/h`, BUET), Karwan Bazar (`7,404 ped/h`) and Shahbag (`7,140 ped/h`) peak pedestrian counts (BUET/ResearchGate), South Asian mixed saturation headway (`1.2-2.8 s/ln`), and LWR shockwave range (`-12 to -25 km/h`).\n");
+        sb.append("- **Emergent vs. Tuned vs. Assumptions:** Peak/off-peak speeds, queue spillback, shockwaves, and chaos conflicts emerge from entry demand (`profiles/demand.json`), signal cycles, pedestrians, bus stops, rickshaw/curb encroachment, and turning friction; `IdmModel` headways and `TrafficProfile` demand scalars are tuned; see `docs/sources.md` for every external number and `ASSUMPTION`.\n");
         sb.append("- **Limits of Validity:** Simplified 1D-along-polyline kinematics with continuous lateral offsets rather than 2D rigid-body collision mechanics; static signal plans without real-time loop detectors; Karwan Bazar roundabout modeled with entry-yield rules rather than full multi-lane circulating weaving.\n");
 
         Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
@@ -970,17 +1077,34 @@ public class ValidationRunner implements ApplicationRunner {
             double waterKmh,
             double nightKmh) {}
 
+    public record ChaosRow(
+            int chaosLevel,
+            Stats speed,
+            Stats delayVar,
+            Stats throughput,
+            Stats nearMiss,
+            Stats hardBrake,
+            Stats lateralSqueeze,
+            Stats redViolation,
+            Stats blockedJunction,
+            double totalConflictsMean) {}
+
     public record SensitivityRow(
             String parameter,
             double baselineKmh,
+            double baselineSd,
             double lowKmh,
+            double lowSd,
             double highKmh,
-            double swingKmh) {}
+            double highSd,
+            double swingKmh,
+            boolean significant) {}
 
     public record ValidationReport(
             boolean fdPass,
             boolean satPass,
             boolean pedPass,
+            boolean chaosPass,
             boolean peakPass,
             boolean offPass,
             boolean overlapPass,
@@ -997,6 +1121,7 @@ public class ValidationRunner implements ApplicationRunner {
             Stats peakStats,
             Stats offStats,
             List<SensitivityRow> sensitivityRows,
+            List<ChaosRow> chaosRows,
             int maxOverlaps,
             int maxVehicles,
             double msPerTick,

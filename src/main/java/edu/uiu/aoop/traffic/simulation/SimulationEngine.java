@@ -342,7 +342,10 @@ public class SimulationEngine {
         return signalsByRoadId.get(roadId);
     }
 
-    /** Seeds evenly spaced vehicles onto a specific road for headless validation sweeps. */
+    /**
+     * Seeds evenly spaced vehicles onto a specific road for headless validation
+     * sweeps.
+     */
     public synchronized int seedVehiclesOnRoad(String roadId, List<String> route, int count) {
         Road road = network.getRoad(roadId).orElse(null);
         if (road == null || count <= 0) {
@@ -608,30 +611,47 @@ public class SimulationEngine {
             boolean downstreamClear = nextRoadId == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle);
 
-            // Bus stop dwell check
-            if (modifiers.isBusStopsEnabled()
-                    && vehicle.getType() == VehicleType.BUS
-                    && !vehicle.hasStoppedAtBusZone(road.getId())) {
+            // Bus stop dwell check (baseline 35% chance 5-10s; BUS_STOPS scenario intensifies to 100% 8-15s)
+            if (vehicle.getType() == VehicleType.BUS && !vehicle.hasStoppedAtBusZone(road.getId())) {
                 for (EncroachmentZone stop : EncroachmentZone.BUS_STOP_ZONES) {
                     if (stop.getRoadId().equals(road.getId()) && stop.contains(vehicle.getPositionAlongRoad())) {
-                        double dwell = BusStopsScenario.MIN_DWELL_SECONDS
-                                + random.nextDouble()
-                                        * (BusStopsScenario.MAX_DWELL_SECONDS - BusStopsScenario.MIN_DWELL_SECONDS);
-                        vehicle.triggerBusDwell(road.getId(), dwell);
+                        if (modifiers.isBusStopsEnabled() || random.nextDouble() < 0.35) {
+                            double minD = modifiers.isBusStopsEnabled() ? BusStopsScenario.MIN_DWELL_SECONDS : 5.0;
+                            double maxD = modifiers.isBusStopsEnabled() ? BusStopsScenario.MAX_DWELL_SECONDS : 10.0;
+                            vehicle.triggerBusDwell(road.getId(), minD + random.nextDouble() * (maxD - minD));
+                        } else {
+                            vehicle.triggerBusDwell(road.getId(), 0.0);
+                        }
                         break;
                     }
                 }
             }
 
-            // Curbside encroachment width reduction
-            double rightCurbReduction = 0.0;
-            if (modifiers.isEncroachmentEnabled()) {
-                for (EncroachmentZone zone : EncroachmentZone.ENCROACHMENT_ZONES) {
-                    if (zone.getRoadId().equals(road.getId()) && zone.contains(vehicle.getPositionAlongRoad())) {
-                        rightCurbReduction = Math.max(rightCurbReduction, zone.getWidthReductionMeters());
+            // Informal rickshaw/CNG curbside pickup/drop-off friction near hub stands (ASSUMPTION)
+            if ((vehicle.getType() == VehicleType.RICKSHAW || vehicle.getType() == VehicleType.CNG)
+                    && !vehicle.hasInformalStoppedOnRoad(road.getId())) {
+                double pos = vehicle.getPositionAlongRoad();
+                if (pos >= 35.0 && pos <= Math.max(40.0, road.getLengthMeters() - 30.0)) {
+                    double stopProb = 0.015 + 0.035 * (chaosProfile.getChaosLevel() / 100.0);
+                    if (random.nextDouble() < stopProb * dt * 30.0 * 0.05) {
+                        vehicle.triggerInformalStop(road.getId(), 2.5 + random.nextDouble() * 2.5);
                     }
                 }
             }
+
+            // Curbside encroachment & rickshaw-stand width reduction (baseline 0.9m; ENCROACHMENT 1.4-2.2m)
+            double rightCurbReduction = 0.0;
+            for (EncroachmentZone zone : EncroachmentZone.ENCROACHMENT_ZONES) {
+                if (zone.getRoadId().equals(road.getId()) && zone.contains(vehicle.getPositionAlongRoad())) {
+                    double red = modifiers.isEncroachmentEnabled()
+                            ? zone.getWidthReductionMeters()
+                            : Math.min(0.90, zone.getWidthReductionMeters() * 0.55);
+                    rightCurbReduction = Math.max(rightCurbReduction, red);
+                }
+            }
+
+            boolean turningApproach = nextRoadId != null
+                    && (road.getId().startsWith("R_MAIN_") != nextRoadId.startsWith("R_MAIN_"));
 
             double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road);
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
@@ -651,7 +671,9 @@ public class SimulationEngine {
                     effectiveHeadwayMult,
                     modifiers.getBrakingFactor(),
                     chaosProfile,
-                    random);
+                    random,
+                    turningApproach,
+                    metricsCollector);
 
             if (vehicle.getPositionAlongRoad() >= road.getLengthMeters()) {
                 if (nextRoadId == null) {

@@ -64,17 +64,25 @@ Initially, `SimulationComparator.runHeadlessForHour` ran `60.0 s` and took a sin
 
 Result: **24 of 24 hours in range** (`24h` weekday average: `16.8 km/h`; morning peak `7.7–8.6 km/h`, evening peak `7.4–9.0 km/h`, off-peak `21.7–27.9 km/h`).
 
-## Realism Model Upgrade (IDM, Continuous Lateral, Pedestrians & `--validate`)
+## Emergent Demand & Friction Calibration (Global Speed Multipliers Removed)
 
-After upgrading car-following to the **Intelligent Driver Model (IDM)** (`IdmParams`, `IdmModel`), continuous lateral gap-filtering, crossing/jaywalking pedestrians (`PedestrianManager`), bus stop dwell (`BUS_STOPS`), and curbside encroachment (`ENCROACHMENT`), parameters were re-calibrated and verified across 10 random seeds (`42–51`) via `ValidationRunner` (`--validate`):
+All artificial peak-hour global speed slowdowns have been removed and replaced with explicit demand (`src/main/resources/profiles/demand.json`, [demand-data.md](research/demand-data.md)) and physical friction mechanisms:
 
-- **`TrafficProfile.RUSH_HOUR` & `OFF_PEAK`:** `RUSH_HOUR` `baseSpeedMultiplier` `0.68 → 0.94` (to keep 300s `seed=42` rush-hour average inside `7–10 km/h` with realistic Dhaka pedestrian crossing volumes); `OFF_PEAK` `spawnsPerSecond` `1.4 → 0.75 veh/s`, `baseSpeedMultiplier` `1.00 → 1.28`, and off-peak pedestrian demand multiplier `0.25` (**ASSUMPTION**) to keep off-peak speeds inside `20–35 km/h` alongside `11 km/h` rickshaws.
-- **Weekday peak `speedMultiplier` (`time-of-day.json`, tuned for realistic Dhaka pedestrian density):** `08:00` (`0.44 → 0.50`), `09:00` (`0.43 → 0.50`), `10:00` (`0.45 → 0.51`), `17:00` (`0.44 → 0.50`), `18:00` (`0.41 → 0.48`), `19:00` (`0.43 → 0.50`), `20:00` (`0.43 → 0.50`). Note: these multipliers are **tuned** rather than directly measured from a field table so that weekday peak averages stay inside the published `7–10 km/h` band under realistic pedestrian crossing loads.
-- **Published Data vs. Tuned vs. Assumptions:**
-  - **Published Data:** Peak corridor speed (`7–10 km/h`, IST/SCIRP), off-peak speed (`20–35 km/h`, BUET), Karwan Bazar (`7,404 ped/h`) and Shahbag (`7,140 ped/h`) peak pedestrian crossing volumes (BUET/ResearchGate), South Asian mixed-traffic discharge headways (`1.0–1.5 s` physical mixed, `1.2–2.8 s/lane`), and LWR urban stop-and-go shockwave range (`-12 to -25 km/h`).
-  - **Tuned Parameters:** `TrafficProfile.RUSH_HOUR(8.5, 0.94)`, `TrafficProfile.OFF_PEAK(0.75, 1.28)`, and `time-of-day.json` hourly multipliers.
-  - **Labeled Assumptions:**
-    - IDM defaults per class (`IdmParams`): `RICKSHAW` (`11 km/h`, `T=0.95s`, `s0=0.85m`), `MOTORBIKE` (`52 km/h`, `T=0.85s`, `s0=0.75m`), `CNG` (`42 km/h`, `T=0.98s`, `s0=1.10m`), `CAR` (`45 km/h`, `T=1.20s`, `s0=1.60m`), `BUS` (`38 km/h`, `T=1.55s`, `s0=2.20m`), `AMBULANCE` (`55 km/h`, `T=0.95s`, `s0=1.40m`).
-    - Pedestrians (`PedestrianManager`): Farmgate (`6,500 ped/h`, MEDIUM confidence within BUET `3k–7k+` range) and Bangla Motor (`3,800 ped/h`, LOW assumption), `1.2–1.4 m/s` walking speed, `12%` baseline jaywalking (scaled by `ChaosProfile`), `0.85x` speed in rain.
-    - Environment: Rain (`0.75x` speed, `1.25x` headway, `0.70` braking), Waterlogging (`0.40x` on 6 Karwan Bazar links), Night (`1.12x` headway and `0.92x` visibility speed for `20:00–05:59`), Bus Stops (`8–15s` dwell), Encroachment (`1.4–2.2 m` right-curb narrowing).
-- **Honest Peak Margin (`docs/validation.md`):** Across 10 seeds (`42–51`), Weekday Peak (`09:00`) averages `7.59 ± 0.52 km/h` (a `+0.59 km/h` margin above the `7.0 km/h` lower bound and `-2.41 km/h` below `10.0 km/h`), achieved with tuned `time-of-day.json` multipliers.
+### Global Speed Multipliers (Before → After)
+
+| Multiplier | Before | After | Status / Basis |
+| :--- | :--- | :--- | :--- |
+| `TrafficProfile.RUSH_HOUR` | `0.94` | **`1.00`** | Removed; speed emerges from `5.31 veh/s` (`19,100 veh/h`) demand & friction |
+| `TrafficProfile.OFF_PEAK` | `1.28` | **`1.00`** | Removed; off-peak speed emerges at `0.75 veh/s` demand |
+| `time-of-day.json` (`WEEKDAY` peak `08–10, 17–20`) | `0.48–0.51` | **`1.00`** (all 24h) | Removed forced peak slowdown; hourly `spawnMultiplier` drives congestion |
+| `RushHourScenario.SPEED_MULTIPLIER` | `0.90` | **`1.00`** | Removed; scenario adds `+30%` demand only |
+| `IdmModel.NIGHT_SPEED_MULTIPLIER` (`20:00–05:59`) | `0.92` | **`0.92`** | Retained as labeled **ASSUMPTION** (reduced nighttime visibility) |
+| `RainScenario.RAIN_SPEED_MULTIPLIER` | `0.75` | **`0.75`** | Weather scenario modifier (**ASSUMPTION**) |
+| `WaterloggingScenario` (6 Karwan Bazar links) | `0.40` | **`0.40`** | Localized link drainage failure (**ASSUMPTION**) |
+
+### Explicit Friction Mechanisms & Labeled Assumptions
+- **Entry Demand (`profiles/demand.json`):** `19,100 veh/h` (`5.31 veh/s` at `1.0x`) across 10 entry arms anchored to BUET Kazi Nazrul Islam Ave (`2,500–7,500 veh/h`) and RSTP/IST vehicle composition, scaled by `time-of-day.json` (`1.15x` at `09:00`).
+- **Pedestrians (`PedestrianManager`):** Karwan Bazar `7,404 ped/h` (BUET), Shahbag `7,140 ped/h` (BUET), Farmgate `6,500 ped/h` (**ASSUMPTION**), Bangla Motor `3,800 ped/h` (**ASSUMPTION**), `1.2–1.4 m/s`, `12%` baseline jaywalking.
+- **Side Friction & Turning:** Baseline bus stop dwell (`35%` chance, `5–10 s`; `100%` `8–15 s` in `BUS_STOPS`), curbside encroachment & rickshaw stands (`0.90 m` baseline, `1.4–2.2 m` in `ENCROACHMENT`), informal rickshaw/CNG stops (`2.5–5.0 s`), signal cycle losses (`140 s` fixed cycle + `HYBRID` police override), junction blocking, and turning speed cap (`20.2 km/h` within `18 m` of junction).
+- **IDM defaults (`IdmModel`):** `RICKSHAW` (`11 km/h`, `T=0.95s`, `s0=0.85m`), `MOTORBIKE` (`52 km/h`, `T=0.85s`, `s0=0.75m`), `CNG` (`42 km/h`, `T=0.98s`, `s0=1.10m`), `CAR` (`45 km/h`, `T=1.20s`, `s0=1.60m`), `BUS` (`38 km/h`, `T=1.55s`, `s0=2.20m`), `AMBULANCE` (`55 km/h`, `T=0.95s`, `s0=1.40m` + `1.35 m/s` lateral filtering **ASSUMPTION**).
+- **Emergent vs. Tuned vs. Assumptions:** Corridor peak (`7–10 km/h` target) and off-peak (`20–35 km/h`) speeds, queue spillback, shockwaves, and chaos conflicts are **emergent**; `IdmModel` time headways and `RushHourScenario` demand (`1.30x`) are **tuned**; see [sources.md](sources.md) and [validation.md](validation.md).

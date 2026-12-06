@@ -284,6 +284,33 @@ export function DashboardPanel() {
             </div>
           </div>
         </div>
+        <div className={styles.sectionTitle} style={{ marginTop: 8 }}>Chaos Conflict Events</div>
+        <div className={styles.cards}>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Near Miss (TTC&lt;1.5s)</div>
+            <div className={styles.cardValue}>{m?.nearMissCount ?? 0}</div>
+          </div>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Hard Braking</div>
+            <div className={styles.cardValue}>{m?.hardBrakingCount ?? 0}</div>
+          </div>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Lateral Squeezes</div>
+            <div className={styles.cardValue}>{m?.lateralSqueezeCount ?? 0}</div>
+          </div>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Red-Light Runs</div>
+            <div className={styles.cardValue}>{m?.redLightViolationCount ?? 0}</div>
+          </div>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Blocked Junction</div>
+            <div className={styles.cardValue}>{m?.blockedJunctionCount ?? 0}</div>
+          </div>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Delay Variance</div>
+            <div className={styles.cardValue}>{(m?.delayVarianceSec2 ?? 0).toFixed(0)} s²</div>
+          </div>
+        </div>
       </div>
 
       <div className={styles.chartBox}>

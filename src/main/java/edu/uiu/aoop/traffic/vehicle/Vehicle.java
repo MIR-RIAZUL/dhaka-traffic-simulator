@@ -2,6 +2,7 @@ package edu.uiu.aoop.traffic.vehicle;
 
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
+import edu.uiu.aoop.traffic.observer.MetricsCollector;
 import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.state.BrokenDownState;
 import edu.uiu.aoop.traffic.state.MovingState;
@@ -51,6 +52,12 @@ public abstract class Vehicle {
     private String decidedSignalRoadId = "";
     private boolean decidedRunRedLight = false;
     private String lastBusStopRoadId = "";
+    private String lastInformalStopRoadId = "";
+    private String redViolationRecordedRoadId = "";
+    private double nearMissCooldown = 0.0;
+    private double hardBrakeCooldown = 0.0;
+    private double squeezeCooldown = 0.0;
+    private double blockCooldown = 0.0;
 
     protected Vehicle(
             String id,
@@ -141,8 +148,36 @@ public abstract class Vehicle {
             double brakingFactor,
             ChaosProfile chaos,
             Random random) {
+        moveWithIdm(
+                dt, currentRoad, sameRoadVehicles, signalPhase, downstreamClear,
+                pedestrianDistAhead, rightCurbReductionMeters, roadSpeedMultiplier,
+                headwayMultiplier, brakingFactor, chaos, random, false, null);
+    }
+
+    /**
+     * IDM longitudinal car-following + continuous lateral filtering + turning friction + conflict tracking.
+     */
+    public void moveWithIdm(
+            double dt,
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            SignalPhase signalPhase,
+            boolean downstreamClear,
+            double pedestrianDistAhead,
+            double rightCurbReductionMeters,
+            double roadSpeedMultiplier,
+            double headwayMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
+            Random random,
+            boolean turningApproach,
+            MetricsCollector metrics) {
         totalTravelSeconds += dt;
         ensureLateralInitialized(currentRoad);
+        nearMissCooldown = Math.max(0.0, nearMissCooldown - dt);
+        hardBrakeCooldown = Math.max(0.0, hardBrakeCooldown - dt);
+        squeezeCooldown = Math.max(0.0, squeezeCooldown - dt);
+        blockCooldown = Math.max(0.0, blockCooldown - dt);
 
         if (state == BrokenDownState.INSTANCE || state == ParkedState.INSTANCE) {
             totalWaitSeconds += dt;
@@ -185,8 +220,11 @@ public abstract class Vehicle {
                         : (currentRoad.getLanes() > 1 && random.nextDouble() < driverStyle.getOvertakeProbability() * 0.35));
             if (shouldTry) {
                 double step = maxLatSpeed * dt;
-                if (!attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)) {
-                    attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+                boolean shifted = attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)
+                        || attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+                if (shifted && leaderGap < 10.0 && metrics != null && squeezeCooldown <= 0.0) {
+                    metrics.recordLateralSqueeze();
+                    squeezeCooldown = 1.5;
                 }
                 leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
                 leaderGap = leader != null
@@ -226,6 +264,19 @@ public abstract class Vehicle {
             } else if (!downstreamClear && distToStop <= 14.0) {
                 // Prevent blocking the box unless high-chaos vehicle creeps in
                 mustStopForSignal = random.nextDouble() >= chaos.getJunctionBlockChance();
+                if (!mustStopForSignal && metrics != null && blockCooldown <= 0.0) {
+                    metrics.recordBlockedJunction();
+                    blockCooldown = 3.0;
+                }
+            }
+        }
+
+        // Near-miss conflict check (TTC < 1.5s)
+        if (leader != null && leaderGap > 0.0 && (speed - leaderSpeed) > 0.5) {
+            double ttc = leaderGap / (speed - leaderSpeed);
+            if (ttc < 1.5 && metrics != null && nearMissCooldown <= 0.0) {
+                metrics.recordNearMiss();
+                nearMissCooldown = 2.0;
             }
         }
 
@@ -242,9 +293,18 @@ public abstract class Vehicle {
             effectiveDeltaV = speed;
         }
 
-        // 5. Compute IDM acceleration and integrate kinematics
+        // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
+        double targetDesiredSpeed = idm.desiredSpeedMps();
+        if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
+            targetDesiredSpeed = Math.min(targetDesiredSpeed, 5.6); // ASSUMPTION: 20.2 km/h turning speed
+        }
         acceleration = IdmModel.computeAcceleration(speed, effectiveDeltaV, effectiveGap, idm);
-        double nextSpeed = Math.max(0.0, Math.min(idm.desiredSpeedMps(), speed + acceleration * dt));
+        if (acceleration < -3.0 && metrics != null && hardBrakeCooldown <= 0.0) {
+            metrics.recordHardBraking();
+            hardBrakeCooldown = 2.0;
+        }
+        double nextSpeed = Math.max(0.0, Math.min(targetDesiredSpeed, speed + acceleration * dt));
+        double prevPos = positionAlongRoad;
         double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
 
         // 6. Strict no-overlap bounding-box invariant guard against all same-road vehicles
@@ -269,6 +329,14 @@ public abstract class Vehicle {
 
         speed = nextSpeed;
         positionAlongRoad = nextPos;
+        if (decidedRunRedLight && signalPhase == SignalPhase.RED
+                && prevPos < stopLinePos && positionAlongRoad >= stopLinePos
+                && !currentRoad.getId().equals(redViolationRecordedRoadId)) {
+            redViolationRecordedRoadId = currentRoad.getId();
+            if (metrics != null) {
+                metrics.recordRedLightViolation();
+            }
+        }
         lane = Math.max(0, Math.min(currentRoad.getLanes() - 1,
                 (int) Math.floor((lateralOffsetMeters + halfRoadW) / LANE_WIDTH_METERS)));
 
@@ -348,6 +416,15 @@ public abstract class Vehicle {
 
     public void triggerBusDwell(String roadId, double dwellSeconds) {
         this.lastBusStopRoadId = roadId;
+        startTimedStop(ParkedState.INSTANCE, dwellSeconds);
+    }
+
+    public boolean hasInformalStoppedOnRoad(String roadId) {
+        return roadId.equals(lastInformalStopRoadId);
+    }
+
+    public void triggerInformalStop(String roadId, double dwellSeconds) {
+        this.lastInformalStopRoadId = roadId;
         startTimedStop(ParkedState.INSTANCE, dwellSeconds);
     }
 

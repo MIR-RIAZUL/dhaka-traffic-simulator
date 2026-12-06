@@ -48,6 +48,12 @@ export interface MetricsSnapshot {
   vehiclesCompleted: number;
   ambulanceTravelSeconds: number;
   activePedestrians?: number;
+  nearMissCount?: number;
+  hardBrakingCount?: number;
+  lateralSqueezeCount?: number;
+  redLightViolationCount?: number;
+  blockedJunctionCount?: number;
+  delayVarianceSec2?: number;
 }
 
 export interface PedestrianSnapshot {
