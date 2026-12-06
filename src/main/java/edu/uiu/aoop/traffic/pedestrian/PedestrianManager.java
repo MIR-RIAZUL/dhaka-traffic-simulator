@@ -5,6 +5,8 @@ import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.model.RoadPoint;
+import edu.uiu.aoop.traffic.signal.SignalPhase;
+import edu.uiu.aoop.traffic.signal.TrafficSignal;
 import edu.uiu.aoop.traffic.strategy.ChaosProfile;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import java.util.ArrayList;
@@ -95,6 +97,16 @@ public final class PedestrianManager {
             double pedSpeedMultiplier,
             ChaosProfile chaos,
             Random random) {
+        update(dt, hourlyDemandMultiplier, pedSpeedMultiplier, chaos, random, null);
+    }
+
+    public void update(
+            double dt,
+            double hourlyDemandMultiplier,
+            double pedSpeedMultiplier,
+            ChaosProfile chaos,
+            Random random,
+            Map<String, TrafficSignal> signalsByRoadId) {
         if (!enabled) {
             return;
         }
@@ -131,8 +143,8 @@ public final class PedestrianManager {
                 it.remove();
                 continue;
             }
-            p.step(dt, pedSpeedMultiplier);
             double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
+            p.step(dt, pedSpeedMultiplier);
             if (p.hasCrossed(halfW)) {
                 it.remove();
                 continue;
@@ -156,6 +168,11 @@ public final class PedestrianManager {
 
     /** Returns distance ahead along road to nearest pedestrian blocking vehicle's lateral path, or +Infinity. */
     public double nearestBlockingDistance(Vehicle v, Road road) {
+        return nearestBlockingDistance(v, road, SignalPhase.RED);
+    }
+
+    /** Returns distance ahead along road to nearest pedestrian blocking vehicle's lateral path, respecting signalized zebra crossings. */
+    public double nearestBlockingDistance(Vehicle v, Road road, SignalPhase phase) {
         if (!enabled) {
             return Double.POSITIVE_INFINITY;
         }
@@ -167,6 +184,9 @@ public final class PedestrianManager {
         double halfBand = v.getWidth() * 0.5 + 0.85;
         double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
         for (Pedestrian p : list) {
+            if (phase == SignalPhase.GREEN && !p.isJaywalking()) {
+                continue;
+            }
             if (Math.abs(p.getLateralOffsetMeters()) > halfW + 0.35) {
                 continue;
             }

@@ -10,6 +10,7 @@ import edu.uiu.aoop.traffic.simulation.SimulationSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -104,6 +105,20 @@ public class SimulationController {
     @PostMapping("/ambulance")
     public VehicleSnapshot spawnAmbulance() {
         return engine.spawnAmbulance();
+    }
+
+    @PostMapping("/start-empty")
+    public SimulationSnapshot setStartEmpty(@RequestParam boolean enabled) {
+        engine.setStartEmpty(enabled);
+        return engine.getSnapshot();
+    }
+
+    @GetMapping("/warm-start/status")
+    public Map<String, Object> getWarmStartStatus() {
+        return Map.of(
+                "warmingUp", engine.isWarmingUp(),
+                "progress", engine.getWarmStartProgress(),
+                "startEmpty", engine.isStartEmpty());
     }
 
     @PostMapping("/compare")

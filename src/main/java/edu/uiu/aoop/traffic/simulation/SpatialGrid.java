@@ -1,5 +1,6 @@
 package edu.uiu.aoop.traffic.simulation;
 
+import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,15 +20,21 @@ public final class SpatialGrid {
     private final Map<String, List<Vehicle>> byRoad = new HashMap<>();
 
     public void rebuild(List<Vehicle> vehicles) {
-        cells.clear();
-        byRoad.clear();
-        for (Vehicle v : vehicles) {
-            byRoad.computeIfAbsent(v.getCurrentRoadId(), k -> new ArrayList<>()).add(v);
-            long key = cellKey(v.getX(), v.getY());
-            cells.computeIfAbsent(key, k -> new ArrayList<>()).add(v);
+        for (List<Vehicle> list : cells.values()) {
+            list.clear();
         }
         for (List<Vehicle> list : byRoad.values()) {
-            list.sort(Comparator.comparingDouble(Vehicle::getPositionAlongRoad));
+            list.clear();
+        }
+        for (Vehicle v : vehicles) {
+            byRoad.computeIfAbsent(v.getCurrentRoadId(), k -> new ArrayList<>(16)).add(v);
+            long key = cellKey(v.getX(), v.getY());
+            cells.computeIfAbsent(key, k -> new ArrayList<>(8)).add(v);
+        }
+        for (List<Vehicle> list : byRoad.values()) {
+            if (list.size() > 1) {
+                list.sort(Comparator.comparingDouble(Vehicle::getPositionAlongRoad));
+            }
         }
     }
 
@@ -81,13 +88,27 @@ public final class SpatialGrid {
     }
 
     public boolean hasDownstreamEntryClearance(String nextRoadId, Vehicle candidate) {
+        return hasDownstreamEntryClearance(nextRoadId, 0, candidate);
+    }
+
+    public boolean hasDownstreamEntryClearance(Road nextRoad, Vehicle candidate) {
+        return hasDownstreamEntryClearance(nextRoad.getId(), nextRoad.getLanes(), candidate);
+    }
+
+    private boolean hasDownstreamEntryClearance(String nextRoadId, int nextLanes, Vehicle candidate) {
         List<Vehicle> onNext = byRoad.get(nextRoadId);
         if (onNext == null || onNext.isEmpty()) {
             return true;
         }
+        double targetLat = candidate.getLateralOffsetMeters();
+        if (nextLanes > 0) {
+            double nextHalfW = (nextLanes * Vehicle.LANE_WIDTH_METERS) / 2.0;
+            double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
+            targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
+        }
         double needed = candidate.getLength() + 1.8;
         for (Vehicle other : onNext) {
-            if (Math.abs(other.getLateralOffsetMeters() - candidate.getLateralOffsetMeters())
+            if (Math.abs(other.getLateralOffsetMeters() - targetLat)
                     < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.20) {
                 if ((other.getPositionAlongRoad() - other.getLength()) < needed) {
                     return false;

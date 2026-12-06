@@ -101,6 +101,10 @@ public class SimulationEngine {
     private double headwayMultiplierOverride = 1.0;
     private double pedestrianDemandMultiplierOverride = 1.0;
     private double spawnRateMultiplierOverride = 1.0;
+    private boolean headlessFastMode = false;
+    private volatile boolean startEmpty = false;
+    private volatile boolean warmingUp = false;
+    private volatile int warmStartProgress = 0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
@@ -220,14 +224,77 @@ public class SimulationEngine {
     }
 
     public synchronized void start() {
+        if (!headless && !startEmpty && tickCount == 0 && !warmingUp) {
+            startWarmupThenPlayAsync();
+            return;
+        }
         running = true;
     }
 
+    private void startWarmupThenPlayAsync() {
+        warmingUp = true;
+        warmStartProgress = 0;
+        Thread t = new Thread(() -> {
+            final int totalTicks = 15 * 60 * 30; // 15 simulated minutes to steady state
+            final int batch = 450;
+            try {
+                for (int done = 0; done < totalTicks && warmingUp; done += batch) {
+                    int steps = Math.min(batch, totalTicks - done);
+                    synchronized (SimulationEngine.this) {
+                        if (!warmingUp) {
+                            return;
+                        }
+                        boolean prevFast = headlessFastMode;
+                        headlessFastMode = true;
+                        for (int i = 0; i < steps; i++) {
+                            step(FIXED_DT_SECONDS);
+                        }
+                        headlessFastMode = prevFast;
+                    }
+                    warmStartProgress = (int) Math.min(99, Math.round(((done + steps) * 100.0) / totalTicks));
+                }
+                synchronized (SimulationEngine.this) {
+                    if (warmingUp) {
+                        warmingUp = false;
+                        warmStartProgress = 100;
+                        running = true;
+                        logEvent("Warm start complete (15m steady-state preloaded)");
+                        notifyListeners(buildSnapshot());
+                    }
+                }
+            } catch (Exception ignored) {
+                warmingUp = false;
+            }
+        }, "dhaka-warm-start");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public void setStartEmpty(boolean startEmpty) {
+        this.startEmpty = startEmpty;
+    }
+
+    public boolean isStartEmpty() {
+        return startEmpty;
+    }
+
+    public boolean isWarmingUp() {
+        return warmingUp;
+    }
+
+    public int getWarmStartProgress() {
+        return warmStartProgress;
+    }
+
     public synchronized void pause() {
+        warmingUp = false;
         running = false;
     }
 
     public synchronized void reset() {
+        warmingUp = false;
+        warmStartProgress = 0;
+        running = false;
         vehicles.clear();
         pedestrianManager.reset();
         spatialGrid.rebuild(vehicles);
@@ -332,6 +399,10 @@ public class SimulationEngine {
 
     public synchronized void setPedestriansEnabled(boolean enabled) {
         pedestrianManager.setEnabled(enabled);
+    }
+
+    public synchronized void setHeadlessFastMode(boolean headlessFastMode) {
+        this.headlessFastMode = headlessFastMode;
     }
 
     public synchronized List<TrafficSignal> getSignals() {
@@ -514,41 +585,49 @@ public class SimulationEngine {
 
         // 3. Update traffic signals (logging HYBRID police overrides) & ambulance
         // preemption
+        int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
+        int simHour = totalMins / 60;
+        int simMinute = totalMins % 60;
+        boolean preDawnLowVol = simHour < 6 && spawner.getSpawnRatePerSecond() < 1.5;
+        spawner.setNightPreDawnMode(simHour < 6 && trafficProfile == TrafficProfile.TIME_OF_DAY);
+        double signalDt = preDawnLowVol ? dt * 3.0 : dt;
         for (TrafficSignal signal : signals) {
             boolean wasPolice = signal.isPoliceOverrideActive();
-            signal.update(dt, queuesByApproach, random);
+            signal.update(signalDt, queuesByApproach, random);
             if (!wasPolice && signal.isPoliceOverrideActive()) {
                 logEvent("DMP police override active at " + signal.getIntersectionId());
             }
         }
         for (Vehicle ambulance : ambulances) {
             Road road = network.getRoad(ambulance.getCurrentRoadId()).orElse(null);
-            if (road != null && road.getLengthMeters() - ambulance.getPositionAlongRoad() <= 90.0) {
+            if (road != null && road.getLengthMeters() - ambulance.getPositionAlongRoad() <= 130.0) {
                 TrafficSignal signal = signalsByRoadId.get(road.getId());
                 if (signal != null) {
                     signal.preemptForApproach(road.getId());
                 }
             }
-            for (Vehicle other : spatialGrid.queryNearby(ambulance.getX(), ambulance.getY(), 32.0)) {
+            for (Vehicle other : spatialGrid.queryNearby(ambulance.getX(), ambulance.getY(), 48.0)) {
                 if (other != ambulance && other.getCurrentRoadId().equals(ambulance.getCurrentRoadId())
-                        && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()) {
+                        && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()
+                        && Math.abs(other.getLateralOffsetMeters() - ambulance.getLateralOffsetMeters()) < 2.2) {
                     Road ambRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
                     if (ambRoad != null) {
-                        other.yieldForAmbulance(ambRoad, other.getLane() > 0, other.getLane() < ambRoad.getLanes() - 1);
+                        other.yieldForAmbulance(
+                                ambRoad,
+                                spatialGrid.getOnRoad(ambRoad.getId()),
+                                other.getLane() > 0,
+                                other.getLane() < ambRoad.getLanes() - 1);
                     }
                 }
             }
         }
 
         // 4. Update pedestrian agents (hourly demand & rain crossing speed)
-        int totalMins = (int) Math.floor(clockMinutesOfDay) % 1440;
-        int simHour = totalMins / 60;
-        int simMinute = totalMins % 60;
         double pedDemandMult = (trafficProfile == TrafficProfile.OFF_PEAK
                 ? 0.25
                 : timeOfDayProfile.getSpawnMultiplier(dayType, simHour, simMinute))
                 * pedestrianDemandMultiplierOverride;
-        pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random);
+        pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random, signalsByRoadId);
 
         double baseSpeedMult;
         if (customBaseSpeedMultiplier >= 0.0) {
@@ -594,9 +673,12 @@ public class SimulationEngine {
                 List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 15.0);
                 boolean circulating = false;
                 for (Vehicle other : nearKb) {
-                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId())) {
-                        circulating = true;
-                        break;
+                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.5) {
+                        Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
+                        if (otherRoad != null && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 14.0) {
+                            circulating = true;
+                            break;
+                        }
                     }
                 }
                 if (circulating) {
@@ -608,8 +690,9 @@ public class SimulationEngine {
             String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
                     ? vehicle.getRoute().get(nextIdx)
                     : null;
-            boolean downstreamClear = nextRoadId == null
-                    || spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle);
+            Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
+            boolean downstreamClear = nextRoadObj == null
+                    || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
 
             // Bus stop dwell check (baseline 35% chance 5-10s; BUS_STOPS scenario intensifies to 100% 8-15s)
             if (vehicle.getType() == VehicleType.BUS && !vehicle.hasStoppedAtBusZone(road.getId())) {
@@ -653,12 +736,9 @@ public class SimulationEngine {
             boolean turningApproach = nextRoadId != null
                     && (road.getId().startsWith("R_MAIN_") != nextRoadId.startsWith("R_MAIN_"));
 
-            double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road);
+            double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road, phase);
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
-
-            double queueDensity = Math.min(1.0, queuesByApproach.getOrDefault(road.getId(), 0) / 14.0);
-            vehicle.reactToJam(queueDensity);
             vehicle.moveWithIdm(
                     dt,
                     road,
@@ -689,7 +769,7 @@ public class SimulationEngine {
                     iterator.remove();
                     continue;
                 }
-                if (!spatialGrid.hasDownstreamEntryClearance(nextRoadId, vehicle)) {
+                if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, vehicle)) {
                     // Hold at exit until entry space clears (prevents cross-road overlap)
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
                             rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
@@ -703,11 +783,22 @@ public class SimulationEngine {
                     spatialGrid.addOnRoad(vehicle);
                 }
             }
-            updateVehicleCoordinates(vehicle);
+            if (!headlessFastMode || !ambulances.isEmpty() || "R_MAIN_SB_1".equals(vehicle.getCurrentRoadId())
+                    || "R_MAIN_NB_2".equals(vehicle.getCurrentRoadId())
+                    || "R_KB_W_IN".equals(vehicle.getCurrentRoadId())
+                    || "R_KB_E_IN".equals(vehicle.getCurrentRoadId())) {
+                updateVehicleCoordinates(vehicle);
+            }
         }
 
         spatialGrid.rebuild(vehicles);
-        notifyListeners(buildSnapshot());
+        if (headlessFastMode) {
+            if (tickCount % 15 == 0) {
+                metricsCollector.onSimulationTickFast(vehicles, pedestrianManager.getPedestrians().size());
+            }
+        } else {
+            notifyListeners(buildSnapshot());
+        }
     }
 
     private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {

@@ -43,6 +43,7 @@ public final class VehicleSpawner {
 
     private double spawnRatePerSecond;
     private double accumulator;
+    private boolean nightPreDawnMode;
 
     public VehicleSpawner(RoadNetwork network, TrafficProfile profile) {
         this.network = network;
@@ -175,6 +176,11 @@ public final class VehicleSpawner {
         this.spawnRatePerSecond = Math.max(0.0, spawnRatePerSecond);
     }
 
+    /** ASSUMPTION: Pre-dawn (00:00-05:59) arterial rickshaw share is 0.15x daytime share. */
+    public void setNightPreDawnMode(boolean nightPreDawnMode) {
+        this.nightPreDawnMode = nightPreDawnMode;
+    }
+
     public void reset() {
         accumulator = 0.0;
         sequence.set(1);
@@ -227,7 +233,9 @@ public final class VehicleSpawner {
     private VehicleType pickVehicleType(EntryArmDemand arm, Random random, ScenarioModifiers modifiers) {
         Map<VehicleType, Double> mix = arm != null ? arm.mixWeights() : null;
         double wMoto = (mix != null ? mix.getOrDefault(VehicleType.MOTORBIKE, 27.0) : 27.0) * modifiers.getMotorbikeWeightFactor();
-        double wRick = (mix != null ? mix.getOrDefault(VehicleType.RICKSHAW, 22.0) : 22.0) * modifiers.getRickshawWeightFactor();
+        double wRick = (mix != null ? mix.getOrDefault(VehicleType.RICKSHAW, 22.0) : 22.0)
+                * modifiers.getRickshawWeightFactor()
+                * (nightPreDawnMode ? 0.15 : 1.0);
         double wCar = (mix != null ? mix.getOrDefault(VehicleType.CAR, 20.0) : 20.0) * modifiers.getCarWeightFactor();
         double wCng = mix != null ? mix.getOrDefault(VehicleType.CNG, 13.0) : 13.0;
         double wBus = (mix != null ? mix.getOrDefault(VehicleType.BUS, 3.0) : 3.0) * modifiers.getBusWeightFactor();

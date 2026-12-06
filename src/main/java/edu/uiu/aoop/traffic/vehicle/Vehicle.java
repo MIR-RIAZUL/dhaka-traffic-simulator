@@ -211,13 +211,14 @@ public abstract class Vehicle {
         if (lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
         } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
+            double chaosFactor = chaos.getChaosLevel() / 100.0;
             double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
                     ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
                     : 0.55;
             boolean shouldTry = type == VehicleType.AMBULANCE
-                    || (canFilterThroughGaps()
-                        ? (chaos.allowsGapSqueezing() || random.nextDouble() < driverStyle.getOvertakeProbability())
-                        : (currentRoad.getLanes() > 1 && random.nextDouble() < driverStyle.getOvertakeProbability() * 0.35));
+                    || (chaosFactor > 0.0 && (canFilterThroughGaps()
+                        ? random.nextDouble() < (0.92 * chaosFactor) * (chaos.allowsGapSqueezing() ? 1.0 : driverStyle.getOvertakeProbability())
+                        : (currentRoad.getLanes() > 1 && random.nextDouble() < (0.35 * chaosFactor) * driverStyle.getOvertakeProbability())));
             if (shouldTry) {
                 double step = maxLatSpeed * dt;
                 boolean shifted = attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)
@@ -313,7 +314,8 @@ public abstract class Vehicle {
                 continue;
             }
             if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + 0.05) {
-                if (other.positionAlongRoad > positionAlongRoad) {
+                if (other.positionAlongRoad > positionAlongRoad
+                        || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
                     double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.12;
                     if (nextPos > maxAllowedPos) {
                         nextPos = Math.max(positionAlongRoad, maxAllowedPos);
@@ -428,13 +430,16 @@ public abstract class Vehicle {
         startTimedStop(ParkedState.INSTANCE, dwellSeconds);
     }
 
-    /** Yields to an approaching ambulance by slowing and shifting to an adjacent lane if available. */
-    public void yieldForAmbulance(Road currentRoad, boolean canChangeLeft, boolean canChangeRight) {
-        speed = Math.min(speed, 2.0);
-        if (canChangeRight && lane < currentRoad.getLanes() - 1) {
-            lane++;
-        } else if (canChangeLeft && lane > 0) {
-            lane--;
+    /** Yields to an approaching ambulance by slowing and shifting laterally toward the curb/adjacent lane without overlapping. */
+    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, boolean canChangeLeft, boolean canChangeRight) {
+        speed = Math.min(speed, 1.5);
+        double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double minLat = -halfRoadW + width / 2.0 + 0.1;
+        double maxLat = halfRoadW - width / 2.0 - 0.1;
+        if (canChangeRight) {
+            attemptLateralShift(sameRoadVehicles, 0.45, minLat, maxLat);
+        } else if (canChangeLeft) {
+            attemptLateralShift(sameRoadVehicles, -0.45, minLat, maxLat);
         }
     }
 

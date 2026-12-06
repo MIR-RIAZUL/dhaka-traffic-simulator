@@ -30,32 +30,32 @@ public final class IdmModel {
         return switch (type) {
             case CAR -> new IdmParams(
                     45.0 / 3.6, // Research: 40-50 km/h
-                    1.20,       // ASSUMPTION: urban arterial time headway (s, tuned for Dhaka queue compression)
-                    1.60,       // ASSUMPTION: minimum bumper gap (m)
+                    0.96,       // ASSUMPTION: urban arterial time headway (s, tuned for Dhaka queue compression)
+                    1.45,       // ASSUMPTION: minimum bumper gap (m)
                     1.80,       // Research: 1.5-2.5 m/s^2
                     2.40);      // ASSUMPTION: comfortable decel (m/s^2)
             case BUS -> new IdmParams(
                     38.0 / 3.6, // ASSUMPTION: 35-45 km/h
-                    1.55,       // ASSUMPTION: heavy vehicle time headway (s, tuned for Dhaka queue compression)
-                    2.20,       // ASSUMPTION: minimum gap (m)
-                    1.10,       // Research: 0.8-1.5 m/s^2
+                    1.25,       // ASSUMPTION: heavy vehicle time headway (s, tuned for Dhaka queue compression)
+                    1.90,       // ASSUMPTION: minimum gap (m)
+                    1.30,       // Research: 0.8-1.5 m/s^2
                     1.80);      // ASSUMPTION: comfortable decel (m/s^2)
             case CNG -> new IdmParams(
                     42.0 / 3.6, // ASSUMPTION: 40-45 km/h
-                    0.98,       // ASSUMPTION: agile 3-wheeler headway (s, tuned for Dhaka queue compression)
-                    1.10,       // ASSUMPTION: minimum gap (m)
-                    1.60,       // Research: 1.2-2.0 m/s^2
+                    0.85,       // ASSUMPTION: agile 3-wheeler headway (s, tuned for Dhaka queue compression)
+                    1.00,       // ASSUMPTION: minimum gap (m)
+                    1.65,       // Research: 1.2-2.0 m/s^2
                     2.50);      // ASSUMPTION: comfortable decel (m/s^2)
             case RICKSHAW -> new IdmParams(
                     11.0 / 3.6, // Research: 8-12 km/h operational speed
-                    0.95,       // ASSUMPTION: slow NMT headway (s)
-                    0.85,       // ASSUMPTION: minimum gap (m)
-                    0.75,       // Research: 0.5-1.0 m/s^2
+                    0.82,       // ASSUMPTION: slow NMT headway (s)
+                    0.80,       // ASSUMPTION: minimum gap (m)
+                    0.90,       // Research: 0.5-1.0 m/s^2
                     1.50);      // ASSUMPTION: comfortable decel (m/s^2)
             case MOTORBIKE -> new IdmParams(
                     52.0 / 3.6, // ASSUMPTION: 50-60 km/h
-                    0.85,       // ASSUMPTION: filtering 2-wheeler headway (s)
-                    0.75,       // ASSUMPTION: minimum gap (m)
+                    0.72,       // ASSUMPTION: filtering 2-wheeler headway (s)
+                    0.70,       // ASSUMPTION: minimum gap (m)
                     2.40,       // Research: 2.0-3.0 m/s^2
                     3.00);      // ASSUMPTION: comfortable decel (m/s^2)
             case AMBULANCE -> new IdmParams(

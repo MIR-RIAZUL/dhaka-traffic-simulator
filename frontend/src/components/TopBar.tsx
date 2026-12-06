@@ -10,7 +10,40 @@ export function TopBar() {
   const setDemoCaption = useSimStore((s) => s.setDemoCaption);
 
   const [demoRunning, setDemoRunning] = useState(false);
+  const [startEmpty, setStartEmpty] = useState(false);
+  const [warmStatus, setWarmStatus] = useState<{ warmingUp: boolean; progress: number }>({
+    warmingUp: false,
+    progress: 0,
+  });
   const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (!warmStatus.warmingUp) return;
+    const id = window.setInterval(() => {
+      api
+        .getWarmStartStatus()
+        .then((s) => {
+          setWarmStatus({ warmingUp: s.warmingUp, progress: s.progress });
+          if (!s.warmingUp) {
+            api.getSimState().then(setSimState).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [warmStatus.warmingUp, setSimState]);
+
+  const handlePlay = () => {
+    api
+      .start()
+      .then((snap) => {
+        setSimState(snap);
+        if (!startEmpty && snap.tickCount === 0) {
+          setWarmStatus({ warmingUp: true, progress: 0 });
+        }
+      })
+      .catch(() => {});
+  };
 
   const stopDemo = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -71,10 +104,30 @@ export function TopBar() {
         <button
           type="button"
           className={simState?.running ? styles.btnActive : ""}
-          onClick={() => api.start().then(setSimState).catch(() => {})}
+          onClick={handlePlay}
         >
-          Play
+          {warmStatus.warmingUp ? `Warming ${warmStatus.progress}%` : "Play"}
         </button>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "0.75rem", color: "#cbd5e1" }}>
+          <input
+            type="checkbox"
+            checked={startEmpty}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setStartEmpty(v);
+              api.setStartEmpty(v).catch(() => {});
+            }}
+          />
+          Start empty
+        </label>
+        {warmStatus.warmingUp && (
+          <div
+            title={`Preloading steady state: ${warmStatus.progress}%`}
+            style={{ width: 70, height: 8, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}
+          >
+            <div style={{ width: `${warmStatus.progress}%`, height: "100%", background: "#38bdf8" }} />
+          </div>
+        )}
         <button
           type="button"
           onClick={() => api.pause().then(setSimState).catch(() => {})}

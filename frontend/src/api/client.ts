@@ -30,6 +30,10 @@ export const api = {
   start: () => jsonFetch<SimulationSnapshot>("/api/sim/start", { method: "POST" }),
   pause: () => jsonFetch<SimulationSnapshot>("/api/sim/pause", { method: "POST" }),
   reset: () => jsonFetch<SimulationSnapshot>("/api/sim/reset", { method: "POST" }),
+  setStartEmpty: (enabled: boolean) =>
+    jsonFetch<SimulationSnapshot>(`/api/sim/start-empty?enabled=${enabled}`, { method: "POST" }),
+  getWarmStartStatus: () =>
+    jsonFetch<{ warmingUp: boolean; progress: number; startEmpty: boolean }>("/api/sim/warm-start/status"),
   setSpeed: (multiplier: number) =>
     jsonFetch<SimulationSnapshot>(`/api/sim/speed?multiplier=${multiplier}`, { method: "POST" }),
   setStrategy: (type: string) =>
