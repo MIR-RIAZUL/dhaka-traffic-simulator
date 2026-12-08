@@ -160,7 +160,9 @@ public class ValidationRunner implements ApplicationRunner {
             double msPerTick = ((System.nanoTime() - t0) / 1_000_000.0) / totalTicks;
             MetricsSnapshot invSnap = invEng.getMetricsCollector().getLatest();
             double invTailAvgSpeed = invSpeedSamples > 0 ? invSpeedSum / invSpeedSamples : invSnap.avgSpeedKmh();
+            int maxTeleports = invEng.getTeleportCount();
             boolean overlapPass = maxOverlaps == 0;
+            boolean teleportPass = maxTeleports == 0;
             boolean deadlockPass = invSnap.vehiclesCompleted() > 0 && invTailAvgSpeed > 3.0;
             boolean perfPass = msPerTick < 33.3;
 
@@ -183,9 +185,9 @@ public class ValidationRunner implements ApplicationRunner {
 
             double totalValidationSeconds = (System.nanoTime() - valStartNs) / 1_000_000_000.0;
             ValidationReport report = new ValidationReport(
-                    fdPass, satPass, pedPass, chaosPass, peakPass, offPass, overlapPass, deadlockPass, detPass, perfPass,
+                    fdPass, satPass, pedPass, chaosPass, peakPass, offPass, overlapPass, teleportPass, deadlockPass, detPass, perfPass,
                     fdPoints, peakFlow, jamDensity, jamSpeed, satStats, pedResult, sanity,
-                    peakStats, offStats, sensitivityRows, chaosRows, maxOverlaps, maxVehicles, msPerTick,
+                    peakStats, offStats, sensitivityRows, chaosRows, maxOverlaps, maxTeleports, maxVehicles, msPerTick,
                     invTailAvgSpeed, invSnap.vehiclesCompleted(), totalValidationSeconds);
 
             writeMarkdown(docsDir.resolve("validation.md"), report);
@@ -511,7 +513,7 @@ public class ValidationRunner implements ApplicationRunner {
         double shockwaveKmh = (Double.isFinite(tailT1) && Double.isFinite(tailT2))
                 ? ((tailT2 - tailT1) / 8.0) * 3.6
                 : 0.0;
-        boolean shockwavePass = shockwaveKmh < -5.0 && shockwaveKmh > -35.0;
+        boolean shockwavePass = shockwaveKmh <= -12.0 && shockwaveKmh >= -25.0;
 
         // (e) Ambulance travels corridor faster than average vehicle in same run (10 seeds under unified protocol)
         List<ExperimentRunner.RunResult> ambRuns = runner.runSeeds(
@@ -564,14 +566,14 @@ public class ValidationRunner implements ApplicationRunner {
             double[] dVars = runs.stream().mapToDouble(ExperimentRunner.RunResult::delayVarianceSec2).toArray();
             double[] thru = runs.stream().mapToDouble(ExperimentRunner.RunResult::throughputPer10Min).toArray();
             double[] space = runs.stream().mapToDouble(ExperimentRunner.RunResult::spaceUtilizationPercent).toArray();
-            double[] nm = runs.stream().mapToDouble(ExperimentRunner.RunResult::nearMissCount).toArray();
-            double[] hb = runs.stream().mapToDouble(ExperimentRunner.RunResult::hardBrakingCount).toArray();
-            double[] ls = runs.stream().mapToDouble(ExperimentRunner.RunResult::lateralSqueezeCount).toArray();
-            double[] rv = runs.stream().mapToDouble(ExperimentRunner.RunResult::redLightViolationCount).toArray();
-            double[] bj = runs.stream().mapToDouble(ExperimentRunner.RunResult::blockedJunctionCount).toArray();
+            double[] nm = runs.stream().mapToDouble(r -> r.nearMissCount() / 2.0).toArray();
+            double[] hb = runs.stream().mapToDouble(r -> r.hardBrakingCount() / 2.0).toArray();
+            double[] ls = runs.stream().mapToDouble(r -> r.lateralSqueezeCount() / 2.0).toArray();
+            double[] rv = runs.stream().mapToDouble(r -> r.redLightViolationCount() / 2.0).toArray();
+            double[] bj = runs.stream().mapToDouble(r -> r.blockedJunctionCount() / 2.0).toArray();
             double[] tot = runs.stream().mapToDouble(r ->
-                    r.nearMissCount() + r.hardBrakingCount() + r.lateralSqueezeCount()
-                            + r.redLightViolationCount() + r.blockedJunctionCount()).toArray();
+                    (r.nearMissCount() + r.hardBrakingCount() + r.lateralSqueezeCount()
+                            + r.redLightViolationCount() + r.blockedJunctionCount()) / 2.0).toArray();
             rows.add(new ChaosRow(
                     lvl,
                     Stats.of(spds),
@@ -728,8 +730,11 @@ public class ValidationRunner implements ApplicationRunner {
                 "| 5b. Weekday Off-Peak speed (10 seeds: 42-51) | Mean `%.2f +/- %.2f km/h` | `20.0-35.0 km/h` (BUET) | **%s** |\n",
                 r.offStats().mean(), r.offStats().stdDev(), r.offPass() ? "PASS" : "FAIL"));
         sb.append(String.format(Locale.US,
-                "| 6. No-overlap bounding-box invariant | `%d` overlaps over 7,200 ticks (max `%d` veh) | `0` overlaps | **%s** |\n",
+                "| 6a. No-overlap bounding-box invariant | `%d` overlaps over 7,200 ticks (max `%d` veh) | `0` overlaps | **%s** |\n",
                 r.maxOverlaps(), r.maxVehicles(), r.overlapPass() ? "PASS" : "FAIL"));
+        sb.append(String.format(Locale.US,
+                "| 6b. No-teleport invariant (live engine) | `%d` teleports over 7,200 ticks | `0` teleports | **%s** |\n",
+                r.maxTeleports(), r.teleportPass() ? "PASS" : "FAIL"));
         sb.append(String.format(Locale.US,
                 "| 7. Gridlock & deadlock detection | `%d` completed, `%.1f km/h` avg | `completed > 0`, `avgSpeed > 3 km/h` | **%s** |\n",
                 r.invCompleted(), r.invAvgSpeed(), r.deadlockPass() ? "PASS" : "FAIL"));
@@ -756,8 +761,8 @@ public class ValidationRunner implements ApplicationRunner {
                     e.getKey(), e.getValue().mean(), e.getValue().median(), e.getValue().iqr(), e.getValue().count()));
         }
 
-        sb.append("\n## Chaos Conflict Sweep (10 Seeds: 42-51, Weekday 09:00, 20-Min Steady State)\n\n");
-        sb.append("| Chaos | Speed (km/h) | Delay Var (s^2) | Throughput (/10m) | Space Util (%) | Near Miss | Hard Brake | Lat Squeeze | Red Runs | Blocked Box |\n");
+        sb.append("\n## Chaos Conflict Sweep (10 Seeds: 42-51, Weekday 09:00, 20-Min Steady State, Rates /10m)\n\n");
+        sb.append("| Chaos | Speed (km/h) | Delay Var (s^2) | Throughput (/10m) | Space Util (%) | Near Miss (/10m) | Hard Brake (/10m) | Lat Squeeze (/10m) | Red Runs (/10m) | Blocked Box (/10m) |\n");
         sb.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n");
         for (ChaosRow c : r.chaosRows()) {
             sb.append(String.format(Locale.US,
@@ -773,7 +778,7 @@ public class ValidationRunner implements ApplicationRunner {
                     c.redViolation().mean(), c.redViolation().stdDev(),
                     c.blockedJunction().mean(), c.blockedJunction().stdDev()));
         }
-        sb.append("\n- **Chaos Mechanism:** At `chaos = 0`, non-ambulance lateral gap-squeezing is disabled (only ~600 ambulance-only squeezes vs ~267,000 at `chaos = 100`) and red-light/blocking violations are near zero, so vehicles queue in strict lane order. As `chaos` rises (`25 -> 100`), aggressive drivers and narrow vehicles (`MOTORBIKE`, `RICKSHAW`, `CNG`) squeeze into lateral gaps (increasing `Lateral Squeezes` and `Space Util %`), commit red-light / intersection-blocking violations, and trigger more near-misses and hard brakes—explaining why higher chaos increases conflict counts and space utilization while slightly altering throughput and average speed.\n");
+        sb.append("\n- **Chaos Mechanism:** Conflict counters record episode onset events (with a 3.0 s per-vehicle cooldown) normalized per 10 simulated minutes. At `chaos = 0`, non-ambulance lateral gap-squeezing is disabled and red-light/blocking violations are near zero, so vehicles queue in strict lane order. As `chaos` rises (`25 -> 100`), aggressive drivers and narrow vehicles (`MOTORBIKE`, `RICKSHAW`, `CNG`) squeeze into lateral gaps (increasing `Lateral Squeezes` and `Space Util %`), commit red-light / intersection-blocking violations, and trigger more near-misses and hard brakes.\n");
 
         sb.append("\n## Sensitivity Analysis (+/-20%, 10 Seeds: 42-51, Weekday 09:00)\n\n");
         sb.append("| Parameter | Baseline (km/h) | -20% (km/h) | +20% (km/h) | Swing (km/h) | Significant (> Noise SD)? |\n");
@@ -1068,6 +1073,7 @@ public class ValidationRunner implements ApplicationRunner {
             boolean peakPass,
             boolean offPass,
             boolean overlapPass,
+            boolean teleportPass,
             boolean deadlockPass,
             boolean detPass,
             boolean perfPass,
@@ -1083,6 +1089,7 @@ public class ValidationRunner implements ApplicationRunner {
             List<SensitivityRow> sensitivityRows,
             List<ChaosRow> chaosRows,
             int maxOverlaps,
+            int maxTeleports,
             int maxVehicles,
             double msPerTick,
             double invAvgSpeed,

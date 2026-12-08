@@ -87,13 +87,18 @@ All artificial peak-hour global speed slowdowns have been removed and replaced w
 - **IDM defaults (`IdmModel`):** `RICKSHAW` (`11 km/h`, `T=0.82s`, `s0=0.80m`), `MOTORBIKE` (`52 km/h`, `T=0.72s`, `s0=0.70m`), `CNG` (`42 km/h`, `T=0.85s`, `s0=1.00m`), `CAR` (`45 km/h`, `T=0.96s`, `s0=1.45m`), `BUS` (`38 km/h`, `T=1.25s`, `s0=1.90m`), `AMBULANCE` (`55 km/h`, `T=0.95s`, `s0=1.40m` + `1.35 m/s` lateral filtering **ASSUMPTION**).
 - **Emergent vs. Tuned vs. Assumptions:** Corridor peak (`7–10 km/h` target) and off-peak (`20–35 km/h`) speeds, queue spillback, shockwaves, and chaos conflicts are **emergent**; `IdmModel` time headways and `RushHourScenario` demand (`1.30x`) are **tuned**; see [sources.md](sources.md) and [validation.md](validation.md).
 
-## Unified Validation Protocol (`ExperimentRunner`) & Warm Start
+## Unified Validation Protocol (`ExperimentRunner`) & Post-Connector Re-Validation
 
-- **Protocol:** `ExperimentRunner` enforces one steady-state protocol across every multi-seed validation check (Peak, Off-Peak, Pedestrian Delay, Chaos Sweep, Sensitivity, Ambulance, Environment): start from an empty network, warm up until the corridor vehicle count stabilizes (`< 5%` change over `5` simulated minutes, minimum `15` min, max `30` min), then measure for `20` simulated minutes across `10` seeds (`42–51`) in parallel.
-- **Why earlier `09:00` numbers differed (`6.77`, `14.05`, `12.8–14.4 km/h`):** Earlier checks used mismatched warmup/measurement windows (`240 s` with `90 s` warmup vs. `120 s` with `40 s` warmup while the corridor was still filling from empty).
-- **10-Seed Steady-State Results (`ExperimentRunner`, `16/16 PASS`):**
-  - **Weekday Peak (`09:00`):** `9.65 +/- 0.45 km/h` (within `7.0–10.0 km/h` IST/SCIRP target).
-  - **Weekday Off-Peak (`04:00`):** `22.92 +/- 1.81 km/h` (within `20.0–35.0 km/h` BUET target; pre-dawn `00:00–05:59` uses `3.0x` signal cycle speed and `0.15x` arterial rickshaw weight as labeled **ASSUMPTION**s).
-- **Chaos Evidence (`0 -> 100`, 10 seeds):** Throughput `/10m` moves `549.2 -> 532.1`, space utilization `4.51% -> 4.61%`, non-ambulance lateral squeezes are disabled at `chaos = 0` (`624.9` ambulance-only vs `266,257.1` at `chaos = 100`), red-light runs `19.3 -> 132.9`, and blocked-box events `0.0 -> 2709.6`.
+- **Protocol:** `ExperimentRunner` enforces one steady-state protocol across every multi-seed validation check (Peak, Off-Peak, Pedestrian Delay, Chaos Sweep, Sensitivity, Ambulance, Environment): start from an empty network, warm up until the corridor vehicle count stabilizes (`< 5%` change over `5` simulated minutes, minimum `15` min, max `30` min), then measure for `20` simulated minutes across `10` seeds (`42-51`) in parallel.
+- **10-Seed Steady-State Results (Post-Connector Re-Validation, `12/17 PASS`):**
+  - **Weekday Peak (`09:00`):** `0.17 +/- 0.10 km/h` (**FAIL** vs `7.0-10.0 km/h` IST/SCIRP target).
+  - **Weekday Off-Peak (`04:00`):** `0.10 +/- 0.05 km/h` (**FAIL** vs `20.0-35.0 km/h` BUET target).
+  - **Saturation Flow / Discharge Headway:** `0.00 s/ln` (`n=0`, **FAIL** vs `1.2-2.8 s/ln` target).
+  - **Live Engine Invariants (4 min / 7,200 ticks):** `0` overlaps (`6a PASS`), `0` teleports (`6b PASS`), `15` completed & `11.7 km/h` avg (`7 PASS`).
+- **Remaining Missing Mechanisms for Steady-State Flow:** Under 30m warm-up + 20m measurement, two-way simultaneous greens (`MAIN_SB`+`MAIN_NB` / `KB_E`+`KB_W` with `2 s` all-red on `130-187 m` Karwan Bazar roundabout connectors) and `step6LatMargin = 10.0` on curved connectors still cause late-stage junction lockups.
+- **Chaos Evidence (`0 -> 100`, 10 seeds, episode onset with `3.0 s` cooldown, `/10m`):** Total conflicts `89 -> 3071`; lateral squeezes `0.0 -> 2019.3 /10m`; blocked-box `0.0 -> 451.8 /10m`.
+- **Tuned:** `IdmModel` time headways, `TrafficProfile` demand scalars, `STOP_LINE_BUFFER` per-approach `exitThreshold`, `!downstreamClear` hold trigger (`2.5 m`), `prepareTurnLane` window (`24-75 m`), `3.0 s` chaos episode cooldown.
+- **Emergent:** Peak/off-peak speeds, queue spillback, shockwaves (`-9.8 km/h`), and chaos conflict rates from demand, signal plans, crossing reservations, pedestrians, and turning friction.
+- **Assumed:** Pre-dawn `00:00-05:59` `3.0x` signal speed & `0.15x` arterial rickshaw weight, `IdmModel.NIGHT_SPEED_MULTIPLIER` (`0.92`), `RainScenario` (`0.75`), `WaterloggingScenario` (`0.40`), Farmgate/Bangla Motor ped counts, and `24h` demand curve (`time-of-day.json`).
 - **Warm Start (UI & API):** Clicking **Play** from an empty network (`tickCount == 0`) runs a background `15`-minute (`27,000`-tick) headless warmup before streaming unless the **Start empty** toggle (`POST /api/sim/start-empty?enabled=true|false`) is enabled, with live progress polled via `GET /api/sim/warm-start/status`.
 - **Verified vs. Assumed Sources:** Directly verified primary URLs (`HTTP 200`, e.g., OSM ways `235293033`/`367207873`, BUET DSpace handle `123456789/387`, Wikipedia Traffic Wave) and unverified numbers marked `ASSUMPTION` are catalogued in [sources.md](sources.md).

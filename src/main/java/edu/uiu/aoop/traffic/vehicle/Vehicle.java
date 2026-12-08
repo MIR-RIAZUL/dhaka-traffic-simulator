@@ -59,6 +59,11 @@ public abstract class Vehicle {
     private double hardBrakeCooldown = 0.0;
     private double squeezeCooldown = 0.0;
     private double blockCooldown = 0.0;
+    private double redRunCooldown = 0.0;
+    private boolean wasNearMiss = false;
+    private boolean wasHardBrake = false;
+    private boolean wasSqueezing = false;
+    private boolean wasBlockedBox = false;
     private double rearX;
     private double rearY;
     private double prevPathX;
@@ -209,6 +214,7 @@ public abstract class Vehicle {
         hardBrakeCooldown = Math.max(0.0, hardBrakeCooldown - dt);
         squeezeCooldown = Math.max(0.0, squeezeCooldown - dt);
         blockCooldown = Math.max(0.0, blockCooldown - dt);
+        redRunCooldown = Math.max(0.0, redRunCooldown - dt);
 
         if (state == BrokenDownState.INSTANCE || state == ParkedState.INSTANCE) {
             totalWaitSeconds += dt;
@@ -261,10 +267,12 @@ public abstract class Vehicle {
                 double step = maxLatSpeed * dt;
                 boolean shifted = attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)
                         || attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
-                if (shifted && leaderGap < 10.0 && metrics != null && squeezeCooldown <= 0.0) {
+                boolean isSqueeze = shifted && leaderGap < 10.0;
+                if (isSqueeze && !wasSqueezing && metrics != null && squeezeCooldown <= 0.0) {
                     metrics.recordLateralSqueeze();
-                    squeezeCooldown = 1.5;
+                    squeezeCooldown = 3.0;
                 }
+                wasSqueezing = isSqueeze;
                 leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader);
                 leaderGap = leader != null
                         ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
@@ -307,21 +315,27 @@ public abstract class Vehicle {
             } else if (!downstreamClear && distToStop <= 2.5) {
                 // Prevent blocking the box at the stop line unless high-chaos vehicle creeps in
                 mustStopForSignal = random.nextDouble() >= chaos.getJunctionBlockChance();
-                if (!mustStopForSignal && metrics != null && blockCooldown <= 0.0) {
+                boolean isBlockedBox = !mustStopForSignal;
+                if (isBlockedBox && !wasBlockedBox && metrics != null && blockCooldown <= 0.0) {
                     metrics.recordBlockedJunction();
                     blockCooldown = 3.0;
                 }
+                wasBlockedBox = isBlockedBox;
+            } else {
+                wasBlockedBox = false;
             }
+        } else {
+            wasBlockedBox = false;
         }
 
-        // Near-miss conflict check (TTC < 1.5s)
-        if (leader != null && leaderGap > 0.0 && (speed - leaderSpeed) > 0.5) {
-            double ttc = leaderGap / (speed - leaderSpeed);
-            if (ttc < 1.5 && metrics != null && nearMissCooldown <= 0.0) {
-                metrics.recordNearMiss();
-                nearMissCooldown = 2.0;
-            }
+        // Near-miss conflict check (TTC < 1.5s, onset + 3s cooldown)
+        boolean isNearMiss = leader != null && leaderGap > 0.0 && (speed - leaderSpeed) > 0.5
+                && (leaderGap / (speed - leaderSpeed)) < 1.5;
+        if (isNearMiss && !wasNearMiss && metrics != null && nearMissCooldown <= 0.0) {
+            metrics.recordNearMiss();
+            nearMissCooldown = 3.0;
         }
+        wasNearMiss = isNearMiss;
 
         // 4. Effective gap combines physical leader, cross-segment leader, signal stop line, and crossing pedestrians
         double effectiveGap = leaderGap;
@@ -348,10 +362,12 @@ public abstract class Vehicle {
             targetDesiredSpeed = Math.min(targetDesiredSpeed, cap);
         }
         acceleration = IdmModel.computeAcceleration(speed, effectiveDeltaV, effectiveGap, idm);
-        if (acceleration < -3.0 && metrics != null && hardBrakeCooldown <= 0.0) {
+        boolean isHardBrake = acceleration < -3.0;
+        if (isHardBrake && !wasHardBrake && metrics != null && hardBrakeCooldown <= 0.0) {
             metrics.recordHardBraking();
-            hardBrakeCooldown = 2.0;
+            hardBrakeCooldown = 3.0;
         }
+        wasHardBrake = isHardBrake;
         double nextSpeed = Math.max(0.0, Math.min(targetDesiredSpeed, speed + acceleration * dt));
         double prevPos = positionAlongRoad;
         double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
@@ -414,8 +430,9 @@ public abstract class Vehicle {
                 && prevPos < stopLinePos && positionAlongRoad >= stopLinePos
                 && !currentRoad.getId().equals(redViolationRecordedRoadId)) {
             redViolationRecordedRoadId = currentRoad.getId();
-            if (metrics != null) {
+            if (metrics != null && redRunCooldown <= 0.0) {
                 metrics.recordRedLightViolation();
+                redRunCooldown = 3.0;
             }
         }
         lane = Math.max(0, Math.min(currentRoad.getLanes() - 1,
