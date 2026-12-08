@@ -105,7 +105,32 @@ public class SimulationEngine {
     private double headwayMultiplierOverride = 1.0;
     private double pedestrianDemandMultiplierOverride = 1.0;
     private double spawnRateMultiplierOverride = 1.0;
+    public enum BlockReason {
+        SIGNAL_RED,
+        RING_YIELD,
+        CONFLICT_RESERVATION,
+        BOX_CLEARANCE,
+        PEDESTRIAN,
+        STOP_LINE_BUFFER,
+        LANE_MISMATCH,
+        DOWNSTREAM_QUEUE
+    }
+
     private boolean headlessFastMode = false;
+    private boolean diagnosisEnabled = false;
+    private final Map<String, java.util.EnumMap<BlockReason, Long>> diagBlockTicks = new java.util.HashMap<>();
+    private final Map<String, Integer> diagCrossings = new java.util.HashMap<>();
+    private final Map<String, Long> diagGreenTicks = new java.util.HashMap<>();
+    private final Map<String, Long> diagGreenIdleTicks = new java.util.HashMap<>();
+    private final Map<String, Long> diagRedWaitTicks = new java.util.HashMap<>();
+    private final Map<String, Double> diagMaxSpillbackMeters = new java.util.HashMap<>();
+    private final Map<String, List<Double>> diagStartupLostSec = new java.util.HashMap<>();
+    private final Map<String, SignalPhase> diagPrevPhase = new java.util.HashMap<>();
+    private final Map<String, Double> diagGreenStartSec = new java.util.HashMap<>();
+    private final Map<String, Boolean> diagGreenHadCrossing = new java.util.HashMap<>();
+    private final Map<String, Double> diagLastCrossingSec = new java.util.HashMap<>();
+    private final Map<String, Double> diagLowSpeedSec = new java.util.HashMap<>();
+    private final java.util.Set<String> diagGridlockedVehicles = new java.util.HashSet<>();
     private int teleportCount = 0;
     private volatile boolean startEmpty = false;
     private volatile boolean warmingUp = false;
@@ -407,6 +432,32 @@ public class SimulationEngine {
         pedestrianManager.setEnabled(enabled);
     }
 
+    public synchronized void setDiagnosisEnabled(boolean enabled) {
+        this.diagnosisEnabled = enabled;
+        diagBlockTicks.clear();
+        diagCrossings.clear();
+        diagGreenTicks.clear();
+        diagGreenIdleTicks.clear();
+        diagRedWaitTicks.clear();
+        diagMaxSpillbackMeters.clear();
+        diagStartupLostSec.clear();
+        diagPrevPhase.clear();
+        diagGreenStartSec.clear();
+        diagGreenHadCrossing.clear();
+        diagLastCrossingSec.clear();
+        diagLowSpeedSec.clear();
+        diagGridlockedVehicles.clear();
+    }
+
+    public synchronized Map<String, java.util.EnumMap<BlockReason, Long>> getDiagBlockTicks() { return diagBlockTicks; }
+    public synchronized Map<String, Integer> getDiagCrossings() { return diagCrossings; }
+    public synchronized Map<String, Long> getDiagGreenTicks() { return diagGreenTicks; }
+    public synchronized Map<String, Long> getDiagGreenIdleTicks() { return diagGreenIdleTicks; }
+    public synchronized Map<String, Long> getDiagRedWaitTicks() { return diagRedWaitTicks; }
+    public synchronized Map<String, Double> getDiagMaxSpillbackMeters() { return diagMaxSpillbackMeters; }
+    public synchronized Map<String, List<Double>> getDiagStartupLostSec() { return diagStartupLostSec; }
+    public synchronized int getDiagGridlockedVehicleCount() { return diagGridlockedVehicles.size(); }
+
     public synchronized int getTeleportCount() {
         return teleportCount;
     }
@@ -658,6 +709,29 @@ public class SimulationEngine {
 
         Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
 
+        // 4b. Optional flow-diagnosis green/phase tracking
+        if (diagnosisEnabled) {
+            for (Intersection inter : network.getIntersections()) {
+                for (String roadId : inter.getIncomingRoadIds()) {
+                    TrafficSignal sig = signalsByRoadId.get(roadId);
+                    if (sig == null) continue;
+                    SignalPhase ph = sig.getPhaseForApproach(roadId);
+                    SignalPhase prev = diagPrevPhase.put(roadId, ph);
+                    if (ph == SignalPhase.GREEN) {
+                        if (prev != SignalPhase.GREEN) {
+                            diagGreenStartSec.put(roadId, simTimeSeconds);
+                            diagGreenHadCrossing.put(roadId, Boolean.FALSE);
+                        }
+                        diagGreenTicks.merge(roadId, 1L, Long::sum);
+                        double lastCross = diagLastCrossingSec.getOrDefault(roadId, -999.0);
+                        if (simTimeSeconds - lastCross > 2.0) {
+                            diagGreenIdleTicks.merge(roadId, 1L, Long::sum);
+                        }
+                    }
+                }
+            }
+        }
+
         // 5. Move vehicles with IDM, continuous lateral filtering, junction rules,
         // stops & pedestrians
         Iterator<Vehicle> iterator = vehicles.iterator();
@@ -672,9 +746,10 @@ public class SimulationEngine {
             List<Vehicle> sameRoad = spatialGrid.getOnRoad(road.getId());
             TrafficSignal signal = signalsByRoadId.get(road.getId());
             boolean roadClosed = modifiers.getClosedRoadIds().contains(road.getId());
-            SignalPhase phase = roadClosed
+            SignalPhase rawPhase = roadClosed
                     ? SignalPhase.RED
                     : (signal != null ? signal.getPhaseForApproach(road.getId()) : SignalPhase.GREEN);
+            SignalPhase phase = rawPhase;
 
             int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
             String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
@@ -695,6 +770,7 @@ public class SimulationEngine {
             }
 
             // Conflict & gap-acceptance check before entering a junction connector (right turns, U-turns, roundabout)
+            boolean yieldBlocked = false;
             if (!road.isConnector() && nextConn != null) {
                 boolean needYield = nextConn.getMovement() == JunctionConnector.Movement.RIGHT
                         || nextConn.getMovement() == JunctionConnector.Movement.U_TURN
@@ -703,6 +779,7 @@ public class SimulationEngine {
                 if (needYield && distToExit <= 22.0 && phase == SignalPhase.GREEN
                         && hasConflictingConnectorTraffic(nextConn, vehicle, distToExit)) {
                     phase = SignalPhase.RED;
+                    yieldBlocked = true;
                 }
             }
 
@@ -781,6 +858,47 @@ public class SimulationEngine {
             }
 
             double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road, phase);
+            if (diagnosisEnabled) {
+                if (vehicle.getSpeed() * 3.6 < 1.0) {
+                    double lowSec = diagLowSpeedSec.getOrDefault(vehicle.getId(), 0.0) + dt;
+                    diagLowSpeedSec.put(vehicle.getId(), lowSec);
+                    if (lowSec > 120.0) {
+                        diagGridlockedVehicles.add(vehicle.getId());
+                    }
+                } else {
+                    diagLowSpeedSec.put(vehicle.getId(), 0.0);
+                }
+                if (!road.isConnector() && nextConn != null) {
+                    double dExit = Math.max(0.0, (road.getLengthMeters() - nextConn.getFromSetbackMeters()) - vehicle.getPositionAlongRoad());
+                    if (rawPhase == SignalPhase.RED && vehicle.getSpeed() < 1.0 && dExit <= 80.0) {
+                        diagRedWaitTicks.merge(road.getId(), 1L, Long::sum);
+                    }
+                    if (vehicle.getSpeed() < 1.0 && dExit <= 160.0) {
+                        diagMaxSpillbackMeters.merge(road.getId(), dExit, Math::max);
+                    }
+                    if (vehicle.getSpeed() < 1.0 && dExit <= 30.0) {
+                        BlockReason br;
+                        if (rawPhase == SignalPhase.RED) {
+                            br = BlockReason.SIGNAL_RED;
+                        } else if (yieldBlocked) {
+                            br = "I2".equals(nextConn.getIntersectionId()) ? BlockReason.RING_YIELD : BlockReason.CONFLICT_RESERVATION;
+                        } else if (!downstreamClear) {
+                            br = BlockReason.BOX_CLEARANCE;
+                        } else if (pedDist >= 0.0 && pedDist <= 12.0) {
+                            br = BlockReason.PEDESTRIAN;
+                        } else if (vehicle.getPositionAlongRoad() >= road.getLengthMeters() - 36.0 && dExit > 1.5) {
+                            br = BlockReason.STOP_LINE_BUFFER;
+                        } else if ((nextConn.getMovement() == JunctionConnector.Movement.LEFT && vehicle.getLane() > 0)
+                                || (nextConn.getMovement() == JunctionConnector.Movement.RIGHT && vehicle.getLane() < road.getLanes() - 1)) {
+                            br = BlockReason.LANE_MISMATCH;
+                        } else {
+                            br = BlockReason.DOWNSTREAM_QUEUE;
+                        }
+                        diagBlockTicks.computeIfAbsent(road.getId(), k -> new java.util.EnumMap<>(BlockReason.class))
+                                .merge(br, 1L, Long::sum);
+                    }
+                }
+            }
             double prevX = vehicle.getX();
             double prevY = vehicle.getY();
             double prevSpeed = vehicle.getSpeed();
@@ -834,12 +952,21 @@ public class SimulationEngine {
                 boolean conflictHold = nextConn != null && hasConflictingConnectorTraffic(nextConn, vehicle, 0.0);
                 boolean pedHold = pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) >= 0.0
                         && pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) <= 6.0;
-                if (conflictHold || pedHold
-                        || !spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle)
-                        || !spatialGrid.hasDownstreamOBBClearance(nextRoad, entryPosOnNext, vehicle)
-                        || (nextConn != null && network.getRoad(nextConn.getTo())
-                                .map(er -> !spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
-                                .orElse(false))) {
+                boolean entryClear = spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle);
+                boolean obbClear = spatialGrid.hasDownstreamOBBClearance(nextRoad, entryPosOnNext, vehicle);
+                boolean exitClear = nextConn == null || network.getRoad(nextConn.getTo())
+                        .map(er -> spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
+                        .orElse(true);
+                if (conflictHold || pedHold || !entryClear || !obbClear || !exitClear) {
+                    if (diagnosisEnabled && !road.isConnector() && nextConn != null) {
+                        BlockReason br = conflictHold
+                                ? ("I2".equals(nextConn.getIntersectionId()) ? BlockReason.RING_YIELD : BlockReason.CONFLICT_RESERVATION)
+                                : pedHold
+                                        ? BlockReason.PEDESTRIAN
+                                        : BlockReason.BOX_CLEARANCE;
+                        diagBlockTicks.computeIfAbsent(road.getId(), k -> new java.util.EnumMap<>(BlockReason.class))
+                                .merge(br, 1L, Long::sum);
+                    }
                     // Hold at stop line / exit until entry space & conflict zone clear
                     vehicle.setPositionAlongRoad(exitThreshold);
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
@@ -851,6 +978,18 @@ public class SimulationEngine {
                     iterator.remove();
                     continue;
                 } else {
+                    if (diagnosisEnabled && !road.isConnector() && nextConn != null) {
+                        diagCrossings.merge(road.getId(), 1, Integer::sum);
+                        diagLastCrossingSec.put(road.getId(), simTimeSeconds);
+                        if (!Boolean.TRUE.equals(diagGreenHadCrossing.get(road.getId()))
+                                && diagGreenStartSec.containsKey(road.getId())) {
+                            diagGreenHadCrossing.put(road.getId(), Boolean.TRUE);
+                            double lost = simTimeSeconds - diagGreenStartSec.get(road.getId());
+                            if (lost >= 0.0 && lost <= 60.0) {
+                                diagStartupLostSec.computeIfAbsent(road.getId(), k -> new ArrayList<>()).add(lost);
+                            }
+                        }
+                    }
                     spatialGrid.addOnRoad(vehicle);
                 }
             }
