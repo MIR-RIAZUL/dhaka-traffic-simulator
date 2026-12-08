@@ -1123,6 +1123,71 @@ export class SceneRenderer {
       if (Math.hypot(cp.x, cp.y) > sr) continue;
 
       const phases = signalMap.get(inter.id) || {};
+      const lampR = Math.max(0.56, 2.6 / Math.max(2.0, this.pxPerMeter));
+      const lampGap = lampR * 2.35;
+
+      const drawSignalHead = (hx: number, hy: number, phase: SignalPhase, turnPhase?: SignalPhase) => {
+        const boxW = lampR * 2.7;
+        const boxH = lampGap * 3 + lampR * 0.9;
+        // Dark housing (red top, amber middle, green bottom)
+        this.signalsLayer
+          .roundRect(hx - boxW / 2, hy - boxH / 2, boxW, boxH, lampR * 0.65)
+          .fill(0x141619)
+          .stroke({ width: 0.24, color: 0x52525b });
+
+        const bulbs: Array<{ k: SignalPhase; dy: number; on: number; off: number }> = [
+          { k: "RED", dy: -lampGap, on: 0xef4444, off: 0x450a0a },
+          { k: "YELLOW", dy: 0, on: 0xfacc15, off: 0x422006 },
+          { k: "GREEN", dy: lampGap, on: 0x22c55e, off: 0x052e16 },
+        ];
+        for (const b of bulbs) {
+          const active = phase === b.k;
+          if (active) {
+            this.signalsLayer.circle(hx, hy + b.dy, lampR * 1.75).fill({ color: b.on, alpha: 0.32 });
+          }
+          this.signalsLayer.circle(hx, hy + b.dy, lampR).fill(active ? b.on : b.off);
+        }
+        if (turnPhase) {
+          const tColor = turnPhase === "GREEN" ? 0x22c55e : turnPhase === "YELLOW" ? 0xfacc15 : 0xef4444;
+          const ax = hx + boxW / 2 + lampR * 0.95;
+          const ay = hy + lampGap;
+          this.signalsLayer.circle(ax, ay, lampR * 0.85).fill(0x141619).stroke({ width: 0.18, color: 0x52525b });
+          this.signalsLayer.circle(ax, ay, lampR * 0.55).fill(tColor);
+        }
+      };
+
+      const drawPedHead = (px: number, py: number, pedGreen: boolean) => {
+        this.signalsLayer
+          .roundRect(px - 0.85, py - 1.05, 1.7, 2.1, 0.32)
+          .fill(0x141619)
+          .stroke({ width: 0.2, color: 0x52525b });
+        const pedColor = pedGreen ? 0x22c55e : 0xef4444;
+        this.signalsLayer.circle(px, py - 0.52, 0.26).fill(pedColor);
+        if (pedGreen) {
+          this.signalsLayer
+            .moveTo(px, py - 0.24)
+            .lineTo(px, py + 0.32)
+            .moveTo(px - 0.3, py + 0.05)
+            .lineTo(px + 0.3, py - 0.08)
+            .moveTo(px, py + 0.32)
+            .lineTo(px - 0.3, py + 0.78)
+            .moveTo(px, py + 0.32)
+            .lineTo(px + 0.3, py + 0.78)
+            .stroke({ width: 0.22, color: pedColor, cap: "round" });
+        } else {
+          this.signalsLayer
+            .moveTo(px, py - 0.24)
+            .lineTo(px, py + 0.32)
+            .moveTo(px - 0.26, py + 0.05)
+            .lineTo(px + 0.26, py + 0.05)
+            .moveTo(px - 0.13, py + 0.32)
+            .lineTo(px - 0.13, py + 0.78)
+            .moveTo(px + 0.13, py + 0.32)
+            .lineTo(px + 0.13, py + 0.78)
+            .stroke({ width: 0.22, color: pedColor, cap: "round" });
+        }
+      };
+
       for (const roadId of inter.incomingRoadIds || []) {
         const road = roadById.get(roadId);
         if (!road) continue;
@@ -1144,82 +1209,33 @@ export class SceneRenderer {
         const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
         const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
         const rw = road.lanes * 3.0;
-        const hx = sx + lx * (rw / 2 + 2.3);
-        const hy = sy + ly * (rw / 2 + 2.3);
 
         const phase = phases[roadId] || "RED";
+        const turnPhase = phases[`${roadId}_TURN`] || phases[`${roadId}_RIGHT`];
 
-        // Helper to place signal head components rotated to face approaching traffic (-ux, -uy)
-        const toWorld = (ax: number, ay: number, forward: number, left: number) => ({
-          x: ax + ux * forward + lx * left,
-          y: ay + uy * forward + ly * left,
-        });
+        // Primary pole + 3-lamp head on the left kerb at the stop line (outside junction box)
+        const poleX = sx + lx * (rw / 2 + 2.4);
+        const poleY = sy + ly * (rw / 2 + 2.4);
+        const head1X = poleX - lx * 1.1;
+        const head1Y = poleY - ly * 1.1;
+        this.signalsLayer.circle(poleX, poleY, 0.42).fill(0x27272a);
+        this.signalsLayer.moveTo(poleX, poleY).lineTo(head1X, head1Y).stroke({ width: 0.38, color: 0x3f3f46 });
+        drawSignalHead(head1X, head1Y, phase, turnPhase);
 
-        // Mast pole on left kerb + horizontal 3-light head facing approaching traffic
-        const mastBase = toWorld(hx, hy, 0, 0.9);
-        const mastTip = toWorld(hx, hy, 0, -0.5);
-        this.signalsLayer.moveTo(mastBase.x, mastBase.y).lineTo(mastTip.x, mastTip.y).stroke({ width: 0.5, color: 0x1e293b });
+        // Second 3-lamp head on the median (divided corridors) or far-side kerb at stop line
+        const isDivided = road.id.includes("_MAIN_") || road.id.includes("_CROSS_");
+        const head2Off = isDivided ? -(rw / 2 + 0.9) : -(rw / 2 + 2.4);
+        const head2X = sx + lx * head2Off;
+        const head2Y = sy + ly * head2Off;
+        this.signalsLayer.circle(head2X, head2Y, 0.36).fill(0x27272a);
+        drawSignalHead(head2X, head2Y, phase, turnPhase);
 
-        // Housing bar perpendicular to traffic so approaching drivers see all 3 lenses clearly
-        const h1 = toWorld(hx, hy, -0.65, -2.1);
-        const h2 = toWorld(hx, hy, 0.65, -2.1);
-        const h3 = toWorld(hx, hy, 0.65, 0.8);
-        const h4 = toWorld(hx, hy, -0.65, 0.8);
-        this.signalsLayer
-          .poly([h1.x, h1.y, h2.x, h2.y, h3.x, h3.y, h4.x, h4.y])
-          .fill(0x0f172a)
-          .stroke({ width: 0.25, color: 0x475569 });
-
-        const bulbs: Array<{ k: SignalPhase; offLeft: number; on: number; off: number }> = [
-          { k: "RED", offLeft: -1.55, on: 0xef4444, off: 0x450a0a },
-          { k: "YELLOW", offLeft: -0.65, on: 0xfacc15, off: 0x422006 },
-          { k: "GREEN", offLeft: 0.25, on: 0x22c55e, off: 0x052e16 },
-        ];
-        for (const b of bulbs) {
-          const active = phase === b.k;
-          const bp = toWorld(hx, hy, -0.15, b.offLeft);
-          if (active) {
-            this.signalsLayer.circle(bp.x, bp.y, 0.95).fill({ color: b.on, alpha: 0.35 });
-          }
-          this.signalsLayer.circle(bp.x, bp.y, 0.45).fill(active ? b.on : b.off);
-        }
-
-        // Pedestrian signal head at the zebra crossing (far kerb, green figure when vehicles have RED)
-        const px = sx + ux * 2.8 - lx * (rw / 2 + 2.1);
-        const py = sy + uy * 2.8 - ly * (rw / 2 + 2.1);
+        // Pedestrian signal heads (red/green figure) at BOTH ends of every zebra crossing
         const pedGreen = phase === "RED";
-        this.signalsLayer
-          .roundRect(px - 0.9, py - 1.1, 1.8, 2.2, 0.35)
-          .fill(0x0f172a)
-          .stroke({ width: 0.2, color: 0x475569 });
-        const pedColor = pedGreen ? 0x22c55e : 0xef4444;
-        // Head + torso/legs figure icon
-        this.signalsLayer.circle(px, py - 0.55, 0.28).fill(pedColor);
-        if (pedGreen) {
-          // Walking figure
-          this.signalsLayer
-            .moveTo(px, py - 0.25)
-            .lineTo(px, py + 0.35)
-            .moveTo(px - 0.32, py + 0.05)
-            .lineTo(px + 0.32, py - 0.08)
-            .moveTo(px, py + 0.35)
-            .lineTo(px - 0.32, py + 0.82)
-            .moveTo(px, py + 0.35)
-            .lineTo(px + 0.32, py + 0.82)
-            .stroke({ width: 0.24, color: pedColor, cap: "round" });
-        } else {
-          // Standing figure
-          this.signalsLayer
-            .moveTo(px, py - 0.25)
-            .lineTo(px, py + 0.35)
-            .moveTo(px - 0.28, py + 0.05)
-            .lineTo(px + 0.28, py + 0.05)
-            .moveTo(px - 0.14, py + 0.35)
-            .lineTo(px - 0.14, py + 0.82)
-            .moveTo(px + 0.14, py + 0.35)
-            .lineTo(px + 0.14, py + 0.82)
-            .stroke({ width: 0.24, color: pedColor, cap: "round" });
-        }
+        const zx = sx + ux * 3.0;
+        const zy = sy + uy * 3.0;
+        drawPedHead(zx + lx * (rw / 2 + 2.2), zy + ly * (rw / 2 + 2.2), pedGreen);
+        drawPedHead(zx - lx * (rw / 2 + 2.2), zy - ly * (rw / 2 + 2.2), pedGreen);
 
         if (this.showTimers) {
           const c = phase === "GREEN" ? 0x22c55e : phase === "YELLOW" ? 0xfacc15 : 0xef4444;
@@ -1235,7 +1251,7 @@ export class SceneRenderer {
           });
           t.anchor.set(0.5, 1);
           t.scale.set(0.28);
-          t.position.set(hx, hy - 2.6);
+          t.position.set(head1X, head1Y - 2.6);
           this.signalTimersContainer.addChild(t);
         }
       }
@@ -1285,17 +1301,51 @@ export class SceneRenderer {
       }
     }
 
-    // 3. Pedestrians (small crisp figures: cyan/white at zebra, amber if jaywalking)
+    // 3. Pedestrians (top-down human shapes: shoulders ~0.5 m wide + head + walking sway, no blue dots)
     this.pedestriansLayer.clear();
     if (this.simState?.pedestrians) {
+      const shirtColors = [
+        0xe11d48, 0x16a34a, 0xd97706, 0x7c3aed, 0x0d9488,
+        0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
+      ];
+      const nowSec = performance.now() * 0.006;
       for (const ped of this.simState.pedestrians) {
         const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
         if (Math.hypot(x, y) > sr) continue;
-        this.pedestriansLayer.circle(x + 0.15, y + 0.15, 0.55).fill({ color: 0x0f172a, alpha: 0.35 });
+        let hash = 0;
+        for (let i = 0; i < ped.id.length; i++) {
+          hash = (hash * 31 + ped.id.charCodeAt(i)) | 0;
+        }
+        const idx = Math.abs(hash);
+        const shirt = shirtColors[idx % shirtColors.length];
+        const sway = Math.sin(nowSec + (idx % 17)) * 0.22;
+        const cosS = Math.cos(sway);
+        const sinS = Math.sin(sway);
+
+        // Soft ground shadow
+        this.pedestriansLayer.circle(x + 0.14, y + 0.16, 0.26).fill({ color: 0x141618, alpha: 0.28 });
+
+        // Shoulders (~0.50 m wide capsule)
+        const s1x = x - cosS * 0.18;
+        const s1y = y - sinS * 0.18;
+        const s2x = x + cosS * 0.18;
+        const s2y = y + sinS * 0.18;
         this.pedestriansLayer
-          .circle(x, y, 0.52)
-          .fill(ped.jaywalking ? 0xf59e0b : 0x38bdf8)
-          .stroke({ width: 0.18, color: 0xf8fafc });
+          .moveTo(s1x, s1y)
+          .lineTo(s2x, s2y)
+          .stroke({ width: 0.24, color: shirt, cap: "round" });
+        if (ped.jaywalking) {
+          this.pedestriansLayer
+            .moveTo(s1x, s1y)
+            .lineTo(s2x, s2y)
+            .stroke({ width: 0.30, color: 0xf59e0b, cap: "round", alpha: 0.45 });
+        }
+
+        // Head
+        this.pedestriansLayer
+          .circle(x, y, 0.13)
+          .fill(0x2c221e)
+          .stroke({ width: 0.05, color: 0xf5f5f4 });
       }
     }
   }
