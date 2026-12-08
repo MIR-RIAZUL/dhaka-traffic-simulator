@@ -185,6 +185,8 @@ export interface GeoFeature {
     layer?: string;
     bridge?: string;
     lanes?: string;
+    "building:levels"?: string;
+    levels?: string;
   };
   geometry:
     | { type: "Polygon"; coordinates: [number, number][][] }

@@ -425,8 +425,18 @@ export class SceneRenderer {
     ctx.translate(texSize / 2, texSize / 2);
     ctx.scale(pxPerM, pxPerM);
 
-    // 1. Light grey ground
-    ctx.fillStyle = "#e4e6e8";
+    // 1. Neutral grey ground with subtle tonal variation
+    const groundTile = document.createElement("canvas");
+    groundTile.width = 48;
+    groundTile.height = 48;
+    const gctx = groundTile.getContext("2d")!;
+    gctx.fillStyle = "#dfdfdc";
+    gctx.fillRect(0, 0, 48, 48);
+    for (let i = 0; i < 160; i++) {
+      gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)";
+      gctx.fillRect((i * 13) % 48, (i * 23) % 48, 2, 2);
+    }
+    ctx.fillStyle = ctx.createPattern(groundTile, "repeat") || "#dfdfdc";
     ctx.fillRect(-rTotal, -rTotal, rTotal * 2, rTotal * 2);
 
     // 2. Offline OSM Vector Features (parks, water, buildings, footways, other roads)
@@ -473,26 +483,70 @@ export class SceneRenderer {
         }
       }
 
-      // Building drop shadows
-      ctx.fillStyle = "rgba(15, 23, 42, 0.14)";
+      // Building drop shadows (south-east, scaled by building:levels or deterministic 3..7 levels)
+      const buildingInfo = (f: typeof this.geoJson.features[number]) => {
+        const coords = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : [];
+        let h = f.properties.osmId ? Math.abs(Math.imul(f.properties.osmId, 2654435761)) : 0;
+        if (!h && coords.length > 0) {
+          h = Math.abs(Math.round(coords[0][0] * 1e5) * 31 + Math.round(coords[0][1] * 1e5));
+        }
+        const parsedLevels = parseInt(f.properties["building:levels"] || f.properties.levels || "", 10);
+        const levels = Number.isFinite(parsedLevels) && parsedLevels >= 1 ? Math.min(20, parsedLevels) : 3 + (h % 5);
+        return { h, levels };
+      };
+
+      ctx.fillStyle = "rgba(18, 20, 22, 0.18)";
       for (const f of this.geoJson.features) {
         if (f.properties.category === "building" && f.geometry.type === "Polygon") {
-          traceGeo(f.geometry.coordinates[0], 1.4, 1.4);
+          const { levels } = buildingInfo(f);
+          const off = 0.7 + levels * 0.42;
+          traceGeo(f.geometry.coordinates[0], off, off);
           ctx.closePath();
           ctx.fill();
         }
       }
 
-      // Buildings
-      ctx.fillStyle = "#d5d1c8";
-      ctx.strokeStyle = "#beb9ae";
-      ctx.lineWidth = 0.5;
+      // Buildings: darker outline, varied roof colours, small rooftop details
+      const roofPalette = ["#b8bab6", "#d2c5b0", "#c0846b", "#9aa5b1"];
+      ctx.strokeStyle = "#6b6e72";
+      ctx.lineWidth = 0.65;
       for (const f of this.geoJson.features) {
         if (f.properties.category === "building" && f.geometry.type === "Polygon") {
-          traceGeo(f.geometry.coordinates[0]);
+          const ringCoords = f.geometry.coordinates[0];
+          const { h, levels } = buildingInfo(f);
+          ctx.fillStyle = roofPalette[h % roofPalette.length];
+          traceGeo(ringCoords);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
+
+          // Small rooftop detail (HVAC unit / water tank) when polygon is large enough
+          if (ringCoords.length >= 4) {
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const c of ringCoords) {
+              const p = this.latLonToMeters(c[1], c[0]);
+              if (p.x < minX) minX = p.x;
+              if (p.x > maxX) maxX = p.x;
+              if (p.y < minY) minY = p.y;
+              if (p.y > maxY) maxY = p.y;
+            }
+            const bw = maxX - minX;
+            const bh = maxY - minY;
+            if (bw > 7 && bh > 7) {
+              const cx = (minX + maxX) / 2 + ((h % 3) - 1) * 0.9;
+              const cy = (minY + maxY) / 2 + (((h >> 2) % 3) - 1) * 0.9;
+              ctx.fillStyle = "rgba(30, 32, 34, 0.22)";
+              ctx.fillRect(cx - 0.8 + 0.35, cy - 0.6 + 0.35, 1.8, 1.4);
+              ctx.fillStyle = levels >= 5 ? "#8b8f94" : "#a3a6a1";
+              ctx.fillRect(cx - 0.8, cy - 0.6, 1.8, 1.4);
+              if (h % 2 === 0) {
+                ctx.fillStyle = "#5f6368";
+                ctx.beginPath();
+                ctx.arc(cx + 1.5, cy + 0.4, 0.55, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
         }
       }
 
@@ -983,6 +1037,94 @@ export class SceneRenderer {
               }
             }
           }
+        }
+      }
+
+      // 3e. Trees along footpaths and in medians + street light poles with SE shadows
+      const interCenters = this.network.intersections
+        .map((inter) => nodeById.get(inter.nodeId))
+        .filter((n): n is NetworkNode => Boolean(n))
+        .map((n) => this.latLonToMeters(n.lat, n.lon));
+      const nearInter = (px: number, py: number) =>
+        interCenters.some((ic) => Math.hypot(px - ic.x, py - ic.y) < 26);
+
+      const drawTree = (tx: number, ty: number, r: number) => {
+        ctx.fillStyle = "rgba(20, 22, 24, 0.22)";
+        ctx.beginPath();
+        ctx.arc(tx + 0.85, ty + 0.95, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#5c8c54";
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#74a66a";
+        ctx.beginPath();
+        ctx.arc(tx - r * 0.18, ty - r * 0.22, r * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      const drawLightPole = (lx: number, ly: number) => {
+        ctx.strokeStyle = "rgba(20, 22, 24, 0.22)";
+        ctx.lineWidth = 0.24;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 2.2, ly + 2.4);
+        ctx.stroke();
+
+        ctx.fillStyle = "#71717a";
+        ctx.beginPath();
+        ctx.arc(lx, ly, 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e4e4e7";
+        ctx.beginPath();
+        ctx.arc(lx, ly, 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      for (const road of visibleRoads) {
+        const pts = roadPtsMap.get(road.id) || [];
+        if (pts.length < 2) continue;
+        const innerW = road.lanes * laneW;
+        const outerOff = innerW / 2 + shoulder + kerbW + 1.4;
+        const poleOff = innerW / 2 + shoulder + kerbW + 0.55;
+        const isDivided = road.id.includes("_MAIN_") || road.id.includes("_CROSS_");
+        let accumTree = 0;
+        let accumPole = 12;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const segLen = Math.hypot(dx, dy);
+          if (segLen < 1) continue;
+          const nx = -dy / segLen;
+          const ny = dx / segLen;
+
+          for (let d = (26 - (accumTree % 26)) % 26; d < segLen; d += 26) {
+            const t = d / segLen;
+            const bx = a.x + dx * t;
+            const by = a.y + dy * t;
+            if (Math.hypot(bx, by) > rTotal || nearInter(bx, by)) continue;
+            const r = 1.35 + ((i + Math.round(d)) % 3) * 0.22;
+            drawTree(bx + nx * outerOff, by + ny * outerOff, r);
+            if (!isDivided) {
+              drawTree(bx - nx * outerOff, by - ny * outerOff, r);
+            } else if (road.id.includes("_NB") && Math.round(d) % 2 === 0) {
+              drawTree(bx - nx * (innerW / 2 + 0.9), by - ny * (innerW / 2 + 0.9), 1.15);
+            }
+          }
+          accumTree += segLen;
+
+          for (let d = (32 - (accumPole % 32)) % 32; d < segLen; d += 32) {
+            const t = d / segLen;
+            const bx = a.x + dx * t;
+            const by = a.y + dy * t;
+            if (Math.hypot(bx, by) > rTotal || nearInter(bx, by)) continue;
+            drawLightPole(bx + nx * poleOff, by + ny * poleOff);
+          }
+          accumPole += segLen;
         }
       }
     }
