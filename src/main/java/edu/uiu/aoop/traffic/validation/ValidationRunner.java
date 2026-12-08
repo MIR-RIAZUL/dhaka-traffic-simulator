@@ -13,7 +13,6 @@ import edu.uiu.aoop.traffic.simulation.SimulationEngine;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
-import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
@@ -642,40 +641,6 @@ public class ValidationRunner implements ApplicationRunner {
                 lowStats.mean(), lowStats.stdDev(),
                 highStats.mean(), highStats.stdDev(),
                 swing, significant);
-    }
-
-    private double runWindowAvgSpeed(
-            DayType dayType,
-            int hour,
-            long seed,
-            double durationSec,
-            double warmupSec,
-            double headwayScale,
-            double speedScale,
-            double spawnScale,
-            double pedScale,
-            int chaosLevel) {
-        SimulationEngine eng = SimulationEngine.createHeadless(
-                network, coordinateConverter, timeOfDayProfile, seed, "FIXED",
-                EnumSet.of(ScenarioType.NORMAL), TrafficProfile.TIME_OF_DAY);
-        eng.setTimeOfDay(dayType, hour, 0);
-        eng.setHeadwayMultiplierOverride(headwayScale);
-        eng.setSpeedScaleMultiplierOverride(speedScale);
-        eng.setSpawnRateMultiplierOverride(spawnScale);
-        eng.setPedestrianDemandMultiplierOverride(pedScale);
-        eng.setChaosLevel(chaosLevel);
-        int totalTicks = (int) Math.round(durationSec / SimulationEngine.FIXED_DT_SECONDS);
-        int warmupTicks = (int) Math.round(warmupSec / SimulationEngine.FIXED_DT_SECONDS);
-        double sum = 0.0;
-        int n = 0;
-        for (int t = 0; t < totalTicks; t++) {
-            eng.step(SimulationEngine.FIXED_DT_SECONDS);
-            if (t >= warmupTicks && t % 15 == 0) {
-                sum += eng.getMetricsCollector().getLatest().avgSpeedKmh();
-                n++;
-            }
-        }
-        return n > 0 ? sum / n : 0.0;
     }
 
     private static void writeMarkdown(Path out, ValidationReport r) throws IOException {

@@ -46,7 +46,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -707,8 +706,6 @@ public class SimulationEngine {
         double nightHeadwayMult = isNight ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
         double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult * headwayMultiplierOverride;
 
-        Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
-
         // 4b. Optional flow-diagnosis green/phase tracking
         if (diagnosisEnabled) {
             for (Intersection inter : network.getIntersections()) {
@@ -907,8 +904,6 @@ public class SimulationEngine {
             double prevX = vehicle.getX();
             double prevY = vehicle.getY();
             double prevSpeed = vehicle.getSpeed();
-            String prevRoadId = vehicle.getCurrentRoadId();
-            double prevPos = vehicle.getPositionAlongRoad();
 
             if (nextRoadObj != null && nextRoadObj.getLanes() < road.getLanes()
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() < 75.0
@@ -1016,15 +1011,6 @@ public class SimulationEngine {
         } else {
             notifyListeners(buildSnapshot());
         }
-    }
-
-    private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {
-        List<Vehicle> existing = byRoadLane.get(candidate.getCurrentRoadId() + "#" + candidate.getLane());
-        if (existing == null || existing.isEmpty()) {
-            return true;
-        }
-        Vehicle rearmost = existing.get(0);
-        return (rearmost.getPositionAlongRoad() - rearmost.getLength()) > 2.2;
     }
 
     private void triggerBrokenDownBus() {
@@ -1318,33 +1304,6 @@ public class SimulationEngine {
             }
         }
         return new double[] { bestSa, bestSb, minDist };
-    }
-
-    private static Vehicle findVehicleAhead(Vehicle self, List<Vehicle> sortedLaneVehicles) {
-        for (int i = 0; i < sortedLaneVehicles.size(); i++) {
-            if (sortedLaneVehicles.get(i) == self) {
-                return (i + 1 < sortedLaneVehicles.size()) ? sortedLaneVehicles.get(i + 1) : null;
-            }
-        }
-        return null;
-    }
-
-    private static boolean isLaneClear(
-            Map<String, List<Vehicle>> byRoadLane, String roadId, int targetLane, Vehicle self) {
-        if (targetLane < 0) {
-            return false;
-        }
-        List<Vehicle> targetVehicles = byRoadLane.get(roadId + "#" + targetLane);
-        if (targetVehicles == null) {
-            return true;
-        }
-        double clearance = self.getLength() + 3.0;
-        for (Vehicle other : targetVehicles) {
-            if (Math.abs(other.getPositionAlongRoad() - self.getPositionAlongRoad()) < clearance) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private VehicleSnapshot toSnapshot(Vehicle v) {

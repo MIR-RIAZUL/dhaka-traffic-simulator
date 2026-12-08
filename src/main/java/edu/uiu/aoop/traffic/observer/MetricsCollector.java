@@ -22,7 +22,6 @@ public final class MetricsCollector implements SimulationListener {
     private final Map<String, String> roadToIntersectionName = new HashMap<>();
     private final Map<String, String> intersectionNames = new LinkedHashMap<>();
     private final Map<String, Double> vehicleWaitSeconds = new HashMap<>();
-    private final Map<String, double[]> vehicleDimsByType = new HashMap<>();
     private final double totalRoadAreaSqMeters;
     private final AtomicInteger completedCount = new AtomicInteger(0);
     private final AtomicInteger nearMissCount = new AtomicInteger(0);

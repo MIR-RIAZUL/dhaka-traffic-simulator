@@ -6,7 +6,6 @@ import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationEngine;
-import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
