@@ -198,7 +198,8 @@ export class SceneRenderer {
       this.camY = 0;
       this.minPxPerMeter = scene.type === "junction" ? 2.6 : 1.9;
       this.maxPxPerMeter = 8.5;
-      this.pxPerMeter = scene.zoom >= 20 ? 4.8 : 3.2;
+      // Junction scenes default to 4.8 px/m (4.4 m car >= 21 px); stretch scenes one zoom step (1.2x) lower
+      this.pxPerMeter = scene.type === "junction" ? 4.8 : 4.0;
       this.followingVehicleId = null;
       this.clearVehicles();
       this.callbacks.onCameraZoomChange(this.pxPerMeter);
@@ -243,7 +244,7 @@ export class SceneRenderer {
   resetCamera(): void {
     this.camX = 0;
     this.camY = 0;
-    this.pxPerMeter = this.scene && this.scene.zoom >= 20 ? 4.8 : 3.2;
+    this.pxPerMeter = this.scene?.type === "junction" ? 4.8 : 4.0;
     this.followingVehicleId = null;
     this.updateCameraTransform();
     this.callbacks.onCameraZoomChange(this.pxPerMeter);
@@ -506,8 +507,8 @@ export class SceneRenderer {
         }
       }
 
-      // Other roads (plain asphalt, no markings)
-      ctx.strokeStyle = "#9ca3af";
+      // Other roads (neutral plain asphalt, no markings)
+      ctx.strokeStyle = "#5a5c60";
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       for (const f of this.geoJson.features) {
@@ -525,8 +526,10 @@ export class SceneRenderer {
       const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
       const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
       const laneW = 3.0;
-      const shoulder = 0.55;
-      const sidewalk = 2.2;
+      const shoulder = 0.35;
+      const kerbW = 0.25;
+      const sidewalk = 2.5;
+      const minMarkingW = (meters: number) => Math.max(meters, 1.5 / Math.max(2.0, this.pxPerMeter));
 
       const tracePts = (pts: Array<{ x: number; y: number }>, close = false) => {
         if (pts.length < 2) return;
@@ -566,7 +569,7 @@ export class SceneRenderer {
           : [];
       const ringVisible = ringPts.some((p) => Math.hypot(p.x, p.y) <= rTotal + 80);
 
-      // Identify open network endpoints (not at any intersection or joined to another road) so they never terminate with a round cap inside the view
+      // Identify open network endpoints so they never terminate with a round cap inside the view
       const connectedNodes = new Set<string>();
       const nodeDegree = new Map<string, number>();
       for (const r of this.network.roads) {
@@ -610,48 +613,63 @@ export class SceneRenderer {
         }
       }
 
-      // 3a. Footpaths & kerbs (union of roads, connectors, roundabout ring, and plain continuations)
+      // 3a. Footpaths (#c9c8c3, 2.5 m) with faint paving grid, and concrete kerbs (#9a9a96, 0.25 m)
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
-      const strokeFootpathAndKerb = (pts: Array<{ x: number; y: number }>, roadW: number, close = false) => {
-        ctx.strokeStyle = "#cbd5e1";
-        ctx.lineWidth = roadW + sidewalk * 2;
+      const strokeFootpath = (pts: Array<{ x: number; y: number }>, roadW: number, close = false) => {
+        ctx.strokeStyle = "#c9c8c3";
+        ctx.lineWidth = roadW + (kerbW + sidewalk) * 2;
         tracePts(pts, close);
         ctx.stroke();
 
-        ctx.strokeStyle = "#64748b";
-        ctx.lineWidth = roadW + 1.1;
+        // Faint paving grid lines along footpath edges
+        ctx.save();
+        ctx.strokeStyle = "rgba(110, 110, 104, 0.18)";
+        ctx.lineWidth = 0.14;
+        ctx.setLineDash([0.12, 1.13]);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      const strokeKerb = (pts: Array<{ x: number; y: number }>, roadW: number, close = false) => {
+        ctx.strokeStyle = "#9a9a96";
+        ctx.lineWidth = roadW + kerbW * 2;
         tracePts(pts, close);
         ctx.stroke();
       };
 
-      for (const cont of plainContinuations) {
-        strokeFootpathAndKerb(cont.pts, cont.width);
-      }
+      for (const cont of plainContinuations) strokeFootpath(cont.pts, cont.width);
       for (const road of visibleRoads) {
         const pts = roadPtsMap.get(road.id) || [];
-        if (pts.length < 2) continue;
-        strokeFootpathAndKerb(pts, road.lanes * laneW + shoulder * 2);
+        if (pts.length >= 2) strokeFootpath(pts, road.lanes * laneW + shoulder * 2);
       }
       for (const conn of visibleConnectors) {
         const pts = connectorPtsMap.get(conn.id) || [];
-        if (pts.length < 2) continue;
-        strokeFootpathAndKerb(pts, conn.lanes * laneW + shoulder * 2);
+        if (pts.length >= 2) strokeFootpath(pts, conn.lanes * laneW + shoulder * 2);
       }
-      if (ring && ringVisible) {
-        strokeFootpathAndKerb(ringPts, ring.lanes * laneW + shoulder * 2, true);
-      }
+      if (ring && ringVisible) strokeFootpath(ringPts, ring.lanes * laneW + shoulder * 2, true);
 
-      // 3b. Asphalt with subtle noise pattern (union of roads, connectors, roundabout ring)
+      for (const cont of plainContinuations) strokeKerb(cont.pts, cont.width);
+      for (const road of visibleRoads) {
+        const pts = roadPtsMap.get(road.id) || [];
+        if (pts.length >= 2) strokeKerb(pts, road.lanes * laneW + shoulder * 2);
+      }
+      for (const conn of visibleConnectors) {
+        const pts = connectorPtsMap.get(conn.id) || [];
+        if (pts.length >= 2) strokeKerb(pts, conn.lanes * laneW + shoulder * 2);
+      }
+      if (ring && ringVisible) strokeKerb(ringPts, ring.lanes * laneW + shoulder * 2, true);
+
+      // 3b. Neutral dark grey asphalt (#4b4d50) with subtle noise & darker wheel-track bands
       const noiseCanvas = document.createElement("canvas");
       noiseCanvas.width = 32;
       noiseCanvas.height = 32;
       const nctx = noiseCanvas.getContext("2d")!;
-      nctx.fillStyle = "#374151";
+      nctx.fillStyle = "#4b4d50";
       nctx.fillRect(0, 0, 32, 32);
       for (let i = 0; i < 140; i++) {
-        nctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.065)";
+        nctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.032)" : "rgba(0,0,0,0.055)";
         nctx.fillRect((i * 11) % 32, (i * 19) % 32, 1, 1);
       }
       const asphaltPat = ctx.createPattern(noiseCanvas, "repeat");
@@ -660,7 +678,7 @@ export class SceneRenderer {
       ctx.lineCap = "butt";
       ctx.lineJoin = "round";
       for (const cont of plainContinuations) {
-        ctx.strokeStyle = "#4b5563";
+        ctx.strokeStyle = "#585a5e";
         ctx.lineWidth = cont.width;
         tracePts(cont.pts);
         ctx.stroke();
@@ -671,7 +689,7 @@ export class SceneRenderer {
       for (const road of visibleRoads) {
         const pts = roadPtsMap.get(road.id) || [];
         if (pts.length < 2) continue;
-        ctx.strokeStyle = asphaltPat || "#374151";
+        ctx.strokeStyle = asphaltPat || "#4b4d50";
         ctx.lineWidth = road.lanes * laneW + shoulder * 2;
         tracePts(pts);
         ctx.stroke();
@@ -679,19 +697,71 @@ export class SceneRenderer {
       for (const conn of visibleConnectors) {
         const pts = connectorPtsMap.get(conn.id) || [];
         if (pts.length < 2) continue;
-        ctx.strokeStyle = asphaltPat || "#374151";
+        ctx.strokeStyle = asphaltPat || "#4b4d50";
         ctx.lineWidth = conn.lanes * laneW + shoulder * 2;
         tracePts(pts);
         ctx.stroke();
       }
       if (ring && ringVisible) {
-        ctx.strokeStyle = asphaltPat || "#374151";
+        ctx.strokeStyle = asphaltPat || "#4b4d50";
         ctx.lineWidth = ring.lanes * laneW + shoulder * 2;
         tracePts(ringPts, true);
         ctx.stroke();
       }
 
+      // Smooth rounded junction asphalt apron (corner radii 8 m) for signalized junctions
+      for (const inter of this.network.intersections) {
+        if (inter.id === "I_KARWAN_BAZAR") continue;
+        const node = nodeById.get(inter.nodeId);
+        if (!node) continue;
+        const cp = this.latLonToMeters(node.lat, node.lon);
+        if (Math.hypot(cp.x, cp.y) > rTotal) continue;
+        ctx.fillStyle = asphaltPat || "#4b4d50";
+        ctx.beginPath();
+        ctx.roundRect(cp.x - 14, cp.y - 14, 28, 28, 8);
+        ctx.fill();
+      }
+
+      // Slightly darker wheel-track bands in each lane
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = "rgba(32, 34, 36, 0.24)";
+      ctx.lineWidth = 0.55;
+      for (const road of visibleRoads) {
+        const pts = roadPtsMap.get(road.id) || [];
+        if (pts.length < 2) continue;
+        for (let l = 0; l < road.lanes; l++) {
+          const laneCenter = (l + 0.5 - road.lanes / 2) * laneW;
+          tracePts(offsetPolyline(pts, laneCenter - 0.65));
+          ctx.stroke();
+          tracePts(offsetPolyline(pts, laneCenter + 0.65));
+          ctx.stroke();
+        }
+      }
+      if (ring && ringVisible) {
+        for (let l = 0; l < ring.lanes; l++) {
+          const laneCenter = (l + 0.5 - ring.lanes / 2) * laneW;
+          tracePts(offsetPolyline(ringPts, laneCenter - 0.65), true);
+          ctx.stroke();
+          tracePts(offsetPolyline(ringPts, laneCenter + 0.65), true);
+          ctx.stroke();
+        }
+      }
+
       // 3c. Lane markings on simulated roads, connectors, and roundabout ring
+      const setbackByRoadId = new Map<string, number>();
+      const movementsByRoadId = new Map<string, Set<string>>();
+      for (const c of this.network.connectors || []) {
+        if (!setbackByRoadId.has(c.from)) {
+          setbackByRoadId.set(c.from, c.fromSetbackMeters);
+        }
+        let set = movementsByRoadId.get(c.from);
+        if (!set) {
+          set = new Set<string>();
+          movementsByRoadId.set(c.from, set);
+        }
+        set.add(c.movement);
+      }
+
       if (this.showLanes) {
         ctx.lineCap = "butt";
         ctx.lineJoin = "round";
@@ -699,26 +769,47 @@ export class SceneRenderer {
           const pts = roadPtsMap.get(road.id) || [];
           if (pts.length < 2) continue;
           const innerW = road.lanes * laneW;
-          ctx.strokeStyle = road.assumed ? "rgba(245, 158, 11, 0.78)" : "rgba(248, 250, 252, 0.74)";
-          ctx.lineWidth = 0.22;
+
+          // Solid white edge lines (0.15 m)
+          ctx.strokeStyle = road.assumed ? "rgba(245, 158, 11, 0.82)" : "rgba(248, 250, 252, 0.82)";
+          ctx.lineWidth = minMarkingW(0.15);
           ctx.setLineDash(road.assumed ? [2.5, 2.0] : []);
           tracePts(offsetPolyline(pts, -innerW / 2));
           ctx.stroke();
           tracePts(offsetPolyline(pts, innerW / 2));
           ctx.stroke();
 
-          if (road.id.includes("_MAIN_") || road.id.includes("_CROSS_")) {
-            ctx.strokeStyle = "rgba(251, 191, 36, 0.78)";
-            ctx.lineWidth = 0.26;
+          // Yellow double centre line (0.12 m each) on two-way roads without a median
+          const isDividedCorridor = road.id.includes("_MAIN_") || road.id.includes("_CROSS_");
+          if (!isDividedCorridor && (road.id.endsWith("_IN") || road.id.endsWith("_OUT"))) {
+            ctx.strokeStyle = "rgba(234, 179, 8, 0.88)";
+            ctx.lineWidth = minMarkingW(0.12);
             ctx.setLineDash([]);
-            tracePts(offsetPolyline(pts, -innerW / 2 - shoulder * 0.5));
+            tracePts(offsetPolyline(pts, -innerW / 2 - 0.14));
+            ctx.stroke();
+            tracePts(offsetPolyline(pts, -innerW / 2 + 0.14));
             ctx.stroke();
           }
 
+          // Divided corridor median with concrete kerb (#9a9a96) & refuge nose
+          if (isDividedCorridor && road.id.includes("_NB")) {
+            const medPts = offsetPolyline(pts, -innerW / 2 - 0.9);
+            ctx.strokeStyle = "#9a9a96";
+            ctx.lineWidth = 1.3;
+            ctx.setLineDash([]);
+            tracePts(medPts);
+            ctx.stroke();
+            ctx.strokeStyle = "#c9c8c3";
+            ctx.lineWidth = 0.8;
+            tracePts(medPts);
+            ctx.stroke();
+          }
+
+          // White lane dashes (0.15 m wide, 3 m long, 6 m gap)
           if (road.lanes > 1) {
-            ctx.strokeStyle = "rgba(248, 250, 252, 0.72)";
-            ctx.lineWidth = 0.2;
-            ctx.setLineDash([3.0, 4.5]);
+            ctx.strokeStyle = "rgba(248, 250, 252, 0.78)";
+            ctx.lineWidth = minMarkingW(0.15);
+            ctx.setLineDash([3.0, 6.0]);
             for (let l = 1; l < road.lanes; l++) {
               const shift = (l - road.lanes / 2) * laneW;
               tracePts(offsetPolyline(pts, shift));
@@ -727,13 +818,13 @@ export class SceneRenderer {
           }
         }
 
-        // Connector lane guide markings
+        // Thin dotted guides along connector paths
         for (const conn of visibleConnectors) {
           const pts = connectorPtsMap.get(conn.id) || [];
           if (pts.length < 2) continue;
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.36)";
-          ctx.lineWidth = 0.16;
-          ctx.setLineDash([1.8, 2.6]);
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
+          ctx.lineWidth = minMarkingW(0.1);
+          ctx.setLineDash([0.7, 1.4]);
           if (conn.lanes > 1) {
             for (let l = 1; l < conn.lanes; l++) {
               const shift = (l - conn.lanes / 2) * laneW;
@@ -746,11 +837,11 @@ export class SceneRenderer {
           }
         }
 
-        // Roundabout circulating lane markings
+        // Roundabout circulating lane markings (0.15 m, 3 m dash, 6 m gap)
         if (ring && ringVisible && ring.lanes > 1) {
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.62)";
-          ctx.lineWidth = 0.2;
-          ctx.setLineDash([2.5, 3.2]);
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.72)";
+          ctx.lineWidth = minMarkingW(0.15);
+          ctx.setLineDash([3.0, 6.0]);
           for (let l = 1; l < ring.lanes; l++) {
             const shift = (l - ring.lanes / 2) * laneW;
             tracePts(offsetPolyline(ringPts, shift), true);
@@ -760,14 +851,7 @@ export class SceneRenderer {
         ctx.setLineDash([]);
       }
 
-      // 3d. Intersections: Karwan Bazar central island, stop lines, zebra crossings & kerb aprons
-      const setbackByRoadId = new Map<string, number>();
-      for (const c of visibleConnectors) {
-        if (!setbackByRoadId.has(c.from)) {
-          setbackByRoadId.set(c.from, c.fromSetbackMeters);
-        }
-      }
-
+      // 3d. Intersections: Karwan Bazar central island, stop lines, zebra crossings, lane arrows & refuge noses
       for (const inter of this.network.intersections) {
         const node = nodeById.get(inter.nodeId);
         if (!node) continue;
@@ -786,9 +870,9 @@ export class SceneRenderer {
             innerR = Math.max(8.0, avgR - ringHalfW - 0.8);
           }
 
-          ctx.fillStyle = "#64748b";
+          ctx.fillStyle = "#9a9a96";
           ctx.beginPath();
-          ctx.arc(islandCenter.x, islandCenter.y, innerR + 1.1, 0, Math.PI * 2);
+          ctx.arc(islandCenter.x, islandCenter.y, innerR + 0.5, 0, Math.PI * 2);
           ctx.fill();
 
           ctx.fillStyle = "#9db89d";
@@ -796,12 +880,12 @@ export class SceneRenderer {
           ctx.arc(islandCenter.x, islandCenter.y, innerR, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = "#64748b";
+          ctx.fillStyle = "#9a9a96";
           ctx.beginPath();
           ctx.arc(islandCenter.x, islandCenter.y, Math.max(4.5, innerR * 0.44), 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = "#93c5fd";
+          ctx.fillStyle = "#bfd6e8";
           ctx.beginPath();
           ctx.arc(islandCenter.x, islandCenter.y, Math.max(3.8, innerR * 0.38), 0, Math.PI * 2);
           ctx.fill();
@@ -827,30 +911,83 @@ export class SceneRenderer {
           const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
           const rw = road.lanes * laneW;
 
-          // White stop bar
+          // Refuge island painted nose at stop line on divided roads
+          if (road.id.includes("_MAIN_") || road.id.includes("_CROSS_")) {
+            ctx.fillStyle = "#eab308";
+            ctx.beginPath();
+            ctx.arc(sx - nx * (rw / 2 + 0.9), sy - ny * (rw / 2 + 0.9), 0.75, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // White stop bar (0.5 m wide across approach lanes, 1.5 m before zebra crossing)
           ctx.strokeStyle = "rgba(248, 250, 252, 0.94)";
-          ctx.lineWidth = 0.55;
+          ctx.lineWidth = minMarkingW(0.5);
           ctx.beginPath();
           ctx.moveTo(sx - nx * (rw / 2), sy - ny * (rw / 2));
           ctx.lineTo(sx + nx * (rw / 2), sy + ny * (rw / 2));
           ctx.stroke();
 
-          // Zebra crossing stripes immediately downstream of stop bar
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.78)";
-          ctx.lineWidth = 0.65;
-          for (let y = -rw / 2 + 0.45; y < rw / 2 - 0.35; y += 1.2) {
-            const z0x = sx + ux * 1.1 + nx * y;
-            const z0y = sy + uy * 1.1 + ny * y;
+          // Zebra crossing stripes (0.5 m wide, 0.5 m gap, 3.0 m long) 1.5 m downstream of stop bar
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
+          ctx.lineWidth = minMarkingW(0.5);
+          for (let y = -rw / 2 + 0.4; y < rw / 2 - 0.3; y += 1.0) {
+            const z0x = sx + ux * 1.5 + nx * y;
+            const z0y = sy + uy * 1.5 + ny * y;
             ctx.beginPath();
             ctx.moveTo(z0x, z0y);
-            ctx.lineTo(z0x + ux * 3.4, z0y + uy * 3.4);
+            ctx.lineTo(z0x + ux * 3.0, z0y + uy * 3.0);
             ctx.stroke();
+          }
+
+          // Painted lane arrows (left, straight, right) 20 m before stop line
+          if (this.showLanes && segLen > 24) {
+            const allowed = movementsByRoadId.get(roadId) || new Set(["THROUGH"]);
+            const axBase = sx - ux * 20.0;
+            const ayBase = sy - uy * 20.0;
+            ctx.strokeStyle = "rgba(248, 250, 252, 0.72)";
+            ctx.fillStyle = "rgba(248, 250, 252, 0.72)";
+            ctx.lineWidth = minMarkingW(0.18);
+            for (let l = 0; l < road.lanes; l++) {
+              const laneOff = (l + 0.5 - road.lanes / 2) * laneW;
+              const cx = axBase + nx * laneOff;
+              const cy = ayBase + ny * laneOff;
+              const isLeftLane = l === 0 && allowed.has("LEFT");
+              const isRightLane = l === road.lanes - 1 && allowed.has("RIGHT");
+
+              // Straight shaft
+              ctx.beginPath();
+              ctx.moveTo(cx - ux * 1.1, cy - uy * 1.1);
+              ctx.lineTo(cx + ux * 1.1, cy + uy * 1.1);
+              ctx.stroke();
+
+              // Straight arrowhead
+              if (!isLeftLane && !isRightLane || allowed.has("THROUGH")) {
+                ctx.beginPath();
+                ctx.moveTo(cx + ux * 1.5, cy + uy * 1.5);
+                ctx.lineTo(cx + ux * 0.7 + nx * 0.45, cy + uy * 0.7 + ny * 0.45);
+                ctx.lineTo(cx + ux * 0.7 - nx * 0.45, cy + uy * 0.7 - ny * 0.45);
+                ctx.closePath();
+                ctx.fill();
+              }
+              if (isLeftLane) {
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx - nx * 0.9 + ux * 0.4, cy - ny * 0.9 + uy * 0.4);
+                ctx.stroke();
+              }
+              if (isRightLane) {
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + nx * 0.9 + ux * 0.4, cy + ny * 0.9 + uy * 0.4);
+                ctx.stroke();
+              }
+            }
           }
         }
       }
     }
 
-    // 4. Elevated Metro Viaduct & Flyovers (decoration only, drawn above ground roads)
+    // 4. Elevated Metro Viaduct & Flyovers (45% opacity deck + soft shadow + median square piers; vehicles draw above)
     if (this.geoJson?.features) {
       const traceElev = (coords: Array<[number, number]>, dx = 0, dy = 0) => {
         ctx.beginPath();
@@ -861,57 +998,68 @@ export class SceneRenderer {
         });
       };
 
+      const drawMedianPiers = (coords: Array<[number, number]>) => {
+        let accum = 0;
+        for (let i = 0; i < coords.length - 1; i++) {
+          const a = this.latLonToMeters(coords[i][1], coords[i][0]);
+          const b = this.latLonToMeters(coords[i + 1][1], coords[i + 1][0]);
+          const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+          if (segLen < 1) continue;
+          for (let d = (28 - (accum % 28)) % 28; d < segLen; d += 28) {
+            const t = d / segLen;
+            const px = a.x + (b.x - a.x) * t;
+            const py = a.y + (b.y - a.y) * t;
+            ctx.fillStyle = "rgba(24, 26, 28, 0.25)";
+            ctx.fillRect(px - 0.7, py - 0.7, 1.8, 1.8);
+            ctx.fillStyle = "#9a9a96";
+            ctx.fillRect(px - 0.9, py - 0.9, 1.8, 1.8);
+          }
+          accum += segLen;
+        }
+      };
+
       ctx.lineCap = "butt";
       ctx.lineJoin = "round";
       for (const f of this.geoJson.features) {
         if (f.geometry.type !== "LineString") continue;
         const cat = f.properties.category;
-        if (cat === "bridge_flyover") {
-          ctx.strokeStyle = "rgba(15, 23, 42, 0.24)";
-          ctx.lineWidth = 8.5;
+        if (cat === "bridge_flyover" || cat === "railway_metro") {
+          drawMedianPiers(f.geometry.coordinates);
+
+          const deckW = cat === "railway_metro" ? 9.0 : 7.5;
+          ctx.strokeStyle = "rgba(20, 22, 24, 0.22)";
+          ctx.lineWidth = deckW + 1.2;
           traceElev(f.geometry.coordinates, 2.2, 2.6);
           ctx.stroke();
 
-          ctx.strokeStyle = "rgba(100, 116, 139, 0.78)";
-          ctx.lineWidth = 7.5;
+          ctx.save();
+          ctx.globalAlpha = 0.45;
+          ctx.strokeStyle = "#8a8e94";
+          ctx.lineWidth = deckW;
           traceElev(f.geometry.coordinates);
           ctx.stroke();
-        } else if (cat === "railway_metro") {
-          ctx.strokeStyle = "rgba(15, 23, 42, 0.26)";
-          ctx.lineWidth = 10.5;
-          traceElev(f.geometry.coordinates, 2.2, 2.6);
-          ctx.stroke();
-
-          ctx.strokeStyle = "rgba(148, 163, 184, 0.82)";
-          ctx.lineWidth = 9.0;
-          traceElev(f.geometry.coordinates);
-          ctx.stroke();
-
-          ctx.strokeStyle = "rgba(71, 85, 105, 0.85)";
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([1.4, 1.4]);
-          traceElev(f.geometry.coordinates);
-          ctx.stroke();
-          ctx.setLineDash([]);
+          if (cat === "railway_metro") {
+            ctx.strokeStyle = "#4b4d50";
+            ctx.lineWidth = 1.2;
+            ctx.setLineDash([1.4, 1.4]);
+            traceElev(f.geometry.coordinates);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
         }
       }
     }
 
-    // 5. Smooth Scene Border Fade-Out Mask (roads & map fade gently at mask edge)
+    // 5. Outer 12% Border Fade-Out Mask (never fades road area inside scene radius)
     const sr = this.scene.radiusMeters || 240;
     const fadeW = Math.max(24, this.scene.borderMeters || 70);
-    const fadeGrad = ctx.createRadialGradient(0, 0, Math.max(10, sr - 12), 0, 0, sr + fadeW);
-    fadeGrad.addColorStop(0, "rgba(15, 23, 42, 0)");
-    fadeGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.35)");
-    fadeGrad.addColorStop(1, "rgba(15, 23, 42, 0.88)");
+    const fadeStart = sr + fadeW * 0.88;
+    const fadeGrad = ctx.createRadialGradient(0, 0, fadeStart, 0, 0, sr + fadeW);
+    fadeGrad.addColorStop(0, "rgba(38, 40, 42, 0)");
+    fadeGrad.addColorStop(1, "rgba(38, 40, 42, 0.9)");
     ctx.fillStyle = fadeGrad;
     ctx.fillRect(-rTotal, -rTotal, rTotal * 2, rTotal * 2);
-
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.arc(0, 0, sr, 0, Math.PI * 2);
-    ctx.stroke();
 
     const baseSprite = new Sprite(Texture.from(off));
     baseSprite.anchor.set(0.5);
