@@ -759,24 +759,29 @@ public class SimulationEngine {
             JunctionConnector currConn = road.isConnector() ? network.getConnector(road.getId()).orElse(null) : null;
             Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
 
+            double exitThreshold = nextConn != null
+                    ? Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters())
+                    : road.getLengthMeters();
+            vehicle.setApproachStopLinePos(road.isConnector() ? Double.POSITIVE_INFINITY : exitThreshold);
+
             double entryPosOnNext = currConn != null ? currConn.getToSetbackMeters() : 0.0;
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, entryPosOnNext, vehicle);
-            if (downstreamClear && nextConn != null) {
+            if (downstreamClear && nextConn != null && nextConn.getLengthMeters() < 25.0) {
                 Road exitRoad = network.getRoad(nextConn.getTo()).orElse(null);
                 if (exitRoad != null && !spatialGrid.hasDownstreamEntryClearance(exitRoad, nextConn.getToSetbackMeters(), vehicle)) {
                     downstreamClear = false;
                 }
             }
 
-            // Conflict & gap-acceptance check before entering a junction connector (right turns, U-turns, roundabout)
+            // Conflict & gap-acceptance check right at the stop line (right turns, U-turns, roundabout)
             boolean yieldBlocked = false;
             if (!road.isConnector() && nextConn != null) {
                 boolean needYield = nextConn.getMovement() == JunctionConnector.Movement.RIGHT
                         || nextConn.getMovement() == JunctionConnector.Movement.U_TURN
                         || "I2".equals(nextConn.getIntersectionId());
-                double distToExit = Math.max(0.0, (road.getLengthMeters() - nextConn.getFromSetbackMeters()) - vehicle.getPositionAlongRoad());
-                if (needYield && distToExit <= 22.0 && phase == SignalPhase.GREEN
+                double distToExit = Math.max(0.0, exitThreshold - vehicle.getPositionAlongRoad());
+                if (needYield && distToExit <= 14.0 && phase == SignalPhase.GREEN
                         && hasConflictingConnectorTraffic(nextConn, vehicle, distToExit)) {
                     phase = SignalPhase.RED;
                     yieldBlocked = true;
@@ -839,7 +844,7 @@ public class SimulationEngine {
                 } else {
                     vehicle.setIndicator("NONE");
                 }
-                if (distToStop >= 38.0 && distToStop <= 64.0) {
+                if (distToStop >= 24.0 && distToStop <= 75.0) {
                     vehicle.prepareTurnLane(road, sameRoad, nextConn.getMovement(), dt);
                 }
             } else if (currConn != null) {
@@ -932,9 +937,6 @@ public class SimulationEngine {
                     crossLeader[0],
                     crossLeader[1]);
 
-            double exitThreshold = nextConn != null
-                    ? Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters())
-                    : road.getLengthMeters();
             if (vehicle.getPositionAlongRoad() >= exitThreshold) {
                 if (nextRoadId == null) {
                     metricsCollector.recordVehicleCompleted(
@@ -954,7 +956,7 @@ public class SimulationEngine {
                         && pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) <= 6.0;
                 boolean entryClear = spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle);
                 boolean obbClear = spatialGrid.hasDownstreamOBBClearance(nextRoad, entryPosOnNext, vehicle);
-                boolean exitClear = nextConn == null || network.getRoad(nextConn.getTo())
+                boolean exitClear = nextConn == null || nextConn.getLengthMeters() >= 25.0 || network.getRoad(nextConn.getTo())
                         .map(er -> spatialGrid.hasDownstreamEntryClearance(er, nextConn.getToSetbackMeters(), vehicle))
                         .orElse(true);
                 if (conflictHold || pedHold || !entryClear || !obbClear || !exitClear) {
@@ -1173,7 +1175,14 @@ public class SimulationEngine {
                     continue;
                 }
                 double headingDot = Math.cos(other.getHeading()) * cosH + Math.sin(other.getHeading()) * sinH;
-                if (other.getCurrentRoadId().equals(currentRoad.getId()) && headingDot >= 0.3) {
+                String otherRoadId = other.getCurrentRoadId();
+                if (otherRoadId.equals(currentRoad.getId()) && headingDot >= 0.3) {
+                    continue;
+                }
+                Road otherRoadObj = network.getRoad(otherRoadId).orElse(null);
+                if (currentRoad.isConnector() && otherRoadObj != null && !otherRoadObj.isConnector()
+                        && !otherRoadId.equals(firstNextId)) {
+                    // Never brake for red-light queues on opposing/unrelated approach roads
                     continue;
                 }
                 if (!currentRoad.isConnector() && headingDot < 0.5) {
@@ -1189,8 +1198,20 @@ public class SimulationEngine {
                 double relCos = Math.abs(headingDot);
                 double otherProjFwd = relCos * halfOtherL + relSin * halfOtherW;
                 double otherProjLat = relSin * halfOtherL + relCos * halfOtherW;
-                double latBuf = currentRoad.isConnector() ? 0.55 : 0.45;
-                if (fwd > -otherProjFwd && Math.abs(lat) < self.getWidth() * 0.5 + otherProjLat + latBuf) {
+                if (currentRoad.isConnector() && otherRoadObj != null && otherRoadObj.isConnector()
+                        && !otherRoadId.equals(currentRoad.getId())
+                        && self.getSpeed() < 0.2 && other.getSpeed() < 0.2 && headingDot < 0.25
+                        && !SpatialGrid.obbIntersects(self, other, 0.65)) {
+                    double selfFrac = self.getPositionAlongRoad() / Math.max(1.0, currentRoad.getLengthMeters());
+                    double otherFrac = other.getPositionAlongRoad() / Math.max(1.0, otherRoadObj.getLengthMeters());
+                    if (selfFrac > otherFrac + 0.02 || (Math.abs(selfFrac - otherFrac) <= 0.02 && self.getId().compareTo(other.getId()) > 0)) {
+                        continue;
+                    }
+                }
+                double latBuf = currentRoad.isConnector() ? 0.45 : 0.40;
+                // Only treat as a leader if genuinely ahead of our center and not a mutual side-by-side deadlock
+                boolean aheadOfSelf = fwd > -otherProjFwd;
+                if (aheadOfSelf && Math.abs(lat) < self.getWidth() * 0.5 + otherProjLat + latBuf) {
                     double gap = Math.max(0.05, fwd - halfSelfL - otherProjFwd);
                     if (gap < bestGap) {
                         bestGap = gap;
@@ -1204,25 +1225,34 @@ public class SimulationEngine {
 
     private boolean hasConflictingConnectorTraffic(JunctionConnector target, Vehicle self, double distToExit) {
         List<ConnectorConflict> conflicts = getConnectorConflicts(target);
+        boolean isRoundabout = "I2".equals(target.getIntersectionId());
+        boolean isYieldMovement = isRoundabout
+                || target.getMovement() == JunctionConnector.Movement.RIGHT
+                || target.getMovement() == JunctionConnector.Movement.U_TURN;
         for (ConnectorConflict c : conflicts) {
             for (Vehicle other : spatialGrid.getOnRoad(c.other.getId())) {
                 if (other == self) {
                     continue;
                 }
                 double otherPos = other.getPositionAlongRoad();
-                if (otherPos > c.otherCrossDist + other.getLength() + 1.5) {
+                if (otherPos > c.otherCrossDist + other.getLength() + 1.0) {
+                    continue;
+                }
+                if (!isYieldMovement && other.getSpeed() < 0.3) {
                     continue;
                 }
                 if (otherPos >= c.otherCrossDist - 3.5) {
                     return true;
                 }
-                if (target.getMovement() == JunctionConnector.Movement.THROUGH
-                        && !"I2".equals(target.getIntersectionId())) {
+                if (other.getSpeed() < 0.5) {
                     continue;
                 }
-                double tSelf = (distToExit + c.selfCrossDist) / Math.max(2.0, self.getSpeed());
-                double tOther = Math.max(0.0, (c.otherCrossDist - otherPos) / Math.max(1.5, other.getSpeed()));
-                if (tOther <= tSelf + 0.9) {
+                if (!isYieldMovement) {
+                    continue;
+                }
+                double tSelf = (distToExit + c.selfCrossDist) / Math.max(3.5, self.getSpeed());
+                double tOther = Math.max(0.0, (c.otherCrossDist - otherPos) / other.getSpeed());
+                if (tOther <= Math.min(2.6, tSelf + 0.8)) {
                     return true;
                 }
             }

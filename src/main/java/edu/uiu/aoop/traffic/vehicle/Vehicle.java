@@ -38,6 +38,7 @@ public abstract class Vehicle {
     private int lane;
     private double lateralOffsetMeters;
     private boolean lateralInitialized;
+    private double approachStopLinePos = Double.NaN;
     private double positionAlongRoad;
     private double speed;
     private double acceleration;
@@ -284,7 +285,9 @@ public abstract class Vehicle {
         // 3. Signal compliance, yellow-light dilemma, and blocking-the-box prevention
         double stopLinePos = currentRoad.isConnector()
                 ? Double.POSITIVE_INFINITY
-                : Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
+                : (Double.isFinite(approachStopLinePos)
+                        ? Math.max(0.0, Math.min(currentRoad.getLengthMeters(), approachStopLinePos))
+                        : Math.max(0.0, currentRoad.getLengthMeters() - 14.0));
         double distToStop = stopLinePos - positionAlongRoad;
         boolean mustStopForSignal = false;
 
@@ -301,8 +304,8 @@ public abstract class Vehicle {
                 double stoppingDist = (speed * speed) / (2.0 * Math.max(1.0, idm.comfortDecelMps2()));
                 boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
                 mustStopForSignal = !inDilemmaClear && !decidedRunRedLight;
-            } else if (!downstreamClear && distToStop <= 14.0) {
-                // Prevent blocking the box unless high-chaos vehicle creeps in
+            } else if (!downstreamClear && distToStop <= 2.5) {
+                // Prevent blocking the box at the stop line unless high-chaos vehicle creeps in
                 mustStopForSignal = random.nextDouble() >= chaos.getJunctionBlockChance();
                 if (!mustStopForSignal && metrics != null && blockCooldown <= 0.0) {
                     metrics.recordBlockedJunction();
@@ -352,6 +355,14 @@ public abstract class Vehicle {
         double nextSpeed = Math.max(0.0, Math.min(targetDesiredSpeed, speed + acceleration * dt));
         double prevPos = positionAlongRoad;
         double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
+        if (crossSegmentGap <= 0.6) {
+            nextSpeed = Math.min(nextSpeed, Math.max(0.0, crossSegmentSpeed));
+            double maxAdv = Math.max(0.0, crossSegmentGap - 0.2);
+            if (nextPos - positionAlongRoad > maxAdv) {
+                nextPos = positionAlongRoad + maxAdv;
+                nextSpeed = Math.min(nextSpeed, maxAdv / Math.max(1e-4, dt));
+            }
+        }
 
         // 6. Strict no-overlap bounding-box invariant guard against all same-road vehicles
         boolean curvedConn = currentRoad.isConnector()
@@ -370,8 +381,10 @@ public abstract class Vehicle {
                 if (other.positionAlongRoad > positionAlongRoad
                         || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
                     double maxAllowedPos = (other.positionAlongRoad - other.length) - step6LonMargin;
-                    if (nextPos > maxAllowedPos) {
-                        nextPos = Math.max(positionAlongRoad, maxAllowedPos);
+                    boolean worldClose = curvedConn
+                            && Math.hypot(x - other.x, y - other.y) < (length + other.length) * 0.55 + 0.6;
+                    if (nextPos > maxAllowedPos || worldClose) {
+                        nextPos = worldClose ? positionAlongRoad : Math.max(positionAlongRoad, maxAllowedPos);
                         nextSpeed = Math.min(nextSpeed, Math.max(0.0, other.speed));
                         if (nextPos <= positionAlongRoad + 0.01) {
                             nextSpeed = 0.0;
@@ -674,6 +687,7 @@ public abstract class Vehicle {
         }
         routeIndex++;
         currentRoadId = route.get(routeIndex);
+        approachStopLinePos = Double.NaN;
         positionAlongRoad = Math.max(0.0, Math.min(nextRoad.getLengthMeters(), initialPositionMeters));
         double nextHalfW = (nextRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         lane = Math.max(0, Math.min(nextRoad.getLanes() - 1,
@@ -848,6 +862,10 @@ public abstract class Vehicle {
         this.stateTimerSeconds = durationSeconds;
         this.speed = 0.0;
         this.acceleration = 0.0;
+    }
+
+    public void setApproachStopLinePos(double approachStopLinePos) {
+        this.approachStopLinePos = approachStopLinePos;
     }
 
     public String getId() {

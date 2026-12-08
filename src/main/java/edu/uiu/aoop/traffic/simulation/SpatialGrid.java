@@ -167,7 +167,9 @@ public final class SpatialGrid {
         double aHw = candidate.getWidth() * 0.5 + 0.45;
 
         for (Vehicle other : queryNearby(cx, cy, candidate.getLength() + 12.0)) {
-            if (other == candidate) {
+            if (other == candidate
+                    || (other.getCurrentRoadId().equals(candidate.getCurrentRoadId())
+                            && other.getPositionAlongRoad() <= candidate.getPositionAlongRoad())) {
                 continue;
             }
             double odx = other.getX() - cx;
