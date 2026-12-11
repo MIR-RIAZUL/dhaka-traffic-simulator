@@ -12,16 +12,27 @@ public final class RoadNetwork {
     private final List<Node> nodes;
     private final List<Road> roads;
     private final List<Intersection> intersections;
+    private final List<JunctionPath> junctionPaths;
     private final Map<String, Node> nodesById;
     private final Map<String, Road> roadsById;
+    private final Map<String, JunctionPath> junctionPathByFromTo;
     private final Map<String, Intersection> intersectionsById;
     private final Map<String, List<Road>> roadsFromNode;
     private final Map<String, List<Road>> roadsToNode;
 
     RoadNetwork(List<Node> nodes, List<Road> roads, List<Intersection> intersections) {
+        this(nodes, roads, intersections, List.of());
+    }
+
+    RoadNetwork(
+            List<Node> nodes,
+            List<Road> roads,
+            List<Intersection> intersections,
+            List<JunctionPath> junctionPaths) {
         this.nodes = List.copyOf(nodes);
         this.roads = List.copyOf(roads);
         this.intersections = List.copyOf(intersections);
+        this.junctionPaths = junctionPaths == null ? List.of() : List.copyOf(junctionPaths);
 
         Map<String, Node> nodeMap = new LinkedHashMap<>();
         for (Node node : this.nodes) {
@@ -46,6 +57,12 @@ public final class RoadNetwork {
             intersectionMap.put(intersection.getId(), intersection);
         }
         this.intersectionsById = Map.copyOf(intersectionMap);
+
+        Map<String, JunctionPath> jpMap = new LinkedHashMap<>();
+        for (JunctionPath jp : this.junctionPaths) {
+            jpMap.put(jp.fromRoadId() + "->" + jp.toRoadId(), jp);
+        }
+        this.junctionPathByFromTo = Map.copyOf(jpMap);
     }
 
     public static RoadNetworkBuilder builder() {
@@ -62,6 +79,17 @@ public final class RoadNetwork {
 
     public List<Intersection> getIntersections() {
         return intersections;
+    }
+
+    public List<JunctionPath> getJunctionPaths() {
+        return junctionPaths;
+    }
+
+    public Optional<JunctionPath> getJunctionPath(String fromRoadId, String toRoadId) {
+        if (fromRoadId == null || toRoadId == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(junctionPathByFromTo.get(fromRoadId + "->" + toRoadId));
     }
 
     public Optional<Node> getNode(String nodeId) {

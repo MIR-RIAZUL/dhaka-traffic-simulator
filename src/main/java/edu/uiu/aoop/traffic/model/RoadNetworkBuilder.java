@@ -11,6 +11,12 @@ public final class RoadNetworkBuilder {
     private final Map<String, Node> nodes = new LinkedHashMap<>();
     private final Map<String, RoadSpec> roads = new LinkedHashMap<>();
     private final Map<String, IntersectionSpec> intersections = new LinkedHashMap<>();
+    private RoundaboutRing roundaboutRing;
+
+    public RoadNetworkBuilder setRoundaboutRing(RoundaboutRing roundaboutRing) {
+        this.roundaboutRing = roundaboutRing;
+        return this;
+    }
 
     public RoadNetworkBuilder addNode(Node node) {
         if (node == null) {
@@ -220,7 +226,10 @@ public final class RoadNetworkBuilder {
                     incoming));
         }
 
-        return new RoadNetwork(List.copyOf(nodes.values()), builtRoads, builtIntersections);
+        List<Node> builtNodes = List.copyOf(nodes.values());
+        List<JunctionPath> junctionPaths = JunctionPathBuilder.build(
+                builtNodes, builtRoads, builtIntersections, roundaboutRing);
+        return new RoadNetwork(builtNodes, builtRoads, builtIntersections, junctionPaths);
     }
 
     private static double computePolylineLength(List<RoadPoint> points) {
