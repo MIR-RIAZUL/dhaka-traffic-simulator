@@ -96,11 +96,12 @@ public final class SpatialGrid {
     }
 
     public boolean hasDownstreamEntryClearance(Road nextRoad, double entryPosMeters, Vehicle candidate) {
-        return hasDownstreamEntryClearance(nextRoad.getId(), nextRoad.getLanes(), entryPosMeters, candidate);
+        return hasDownstreamEntryClearance(
+                nextRoad.getId(), nextRoad.getLanes(), nextRoad.getLengthMeters(), entryPosMeters, candidate);
     }
 
     private boolean hasDownstreamEntryClearance(
-            String nextRoadId, int nextLanes, double entryPosMeters, Vehicle candidate) {
+            String nextRoadId, int nextLanes, double nextLengthMeters, double entryPosMeters, Vehicle candidate) {
         List<Vehicle> onNext = byRoad.get(nextRoadId);
         if (onNext == null || onNext.isEmpty()) {
             return true;
@@ -113,6 +114,8 @@ public final class SpatialGrid {
         }
         double entryFront = entryPosMeters + candidate.getLength() + 1.8;
         double entryBack = entryPosMeters - candidate.getLength() - 0.55;
+        boolean isRing = "R_I2_RING".equals(nextRoadId);
+        double ringLen = Math.max(10.0, nextLengthMeters);
         for (Vehicle other : onNext) {
             if (Math.abs(other.getLateralOffsetMeters() - targetLat)
                     < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.55) {
@@ -120,6 +123,13 @@ public final class SpatialGrid {
                 double otherFront = other.getPositionAlongRoad();
                 if (otherBack < entryFront && otherFront > entryBack) {
                     return false;
+                }
+                if (isRing) {
+                    double d1 = Math.abs((otherFront - entryPosMeters + ringLen) % ringLen);
+                    double d2 = Math.abs((entryPosMeters - otherFront + ringLen) % ringLen);
+                    if (Math.min(d1, d2) < candidate.getLength() + other.getLength() + 2.0) {
+                        return false;
+                    }
                 }
             }
         }

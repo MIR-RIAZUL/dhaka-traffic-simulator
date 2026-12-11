@@ -748,6 +748,10 @@ public class SimulationEngine {
                     : (signal != null ? signal.getPhaseForApproach(road.getId()) : SignalPhase.GREEN);
             SignalPhase phase = rawPhase;
 
+            boolean onRing = "R_I2_RING".equals(road.getId());
+            if (onRing || road.isConnector()) {
+                phase = SignalPhase.GREEN;
+            }
             int nextIdx = vehicle.getRoute().indexOf(road.getId()) + 1;
             String nextRoadId = (nextIdx > 0 && nextIdx < vehicle.getRoute().size())
                     ? vehicle.getRoute().get(nextIdx)
@@ -756,12 +760,21 @@ public class SimulationEngine {
             JunctionConnector currConn = road.isConnector() ? network.getConnector(road.getId()).orElse(null) : null;
             Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
 
-            double exitThreshold = nextConn != null
-                    ? Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters())
-                    : road.getLengthMeters();
-            vehicle.setApproachStopLinePos(road.isConnector() ? Double.POSITIVE_INFINITY : exitThreshold);
+            boolean needsRingWrap = onRing && nextConn != null
+                    && vehicle.getPositionAlongRoad() > nextConn.getFromSetbackMeters() + 6.0;
+            double exitThreshold;
+            if (onRing && nextConn != null) {
+                exitThreshold = needsRingWrap ? road.getLengthMeters() : Math.max(2.0, nextConn.getFromSetbackMeters());
+            } else if (nextConn != null) {
+                exitThreshold = Math.max(4.0, road.getLengthMeters() - nextConn.getFromSetbackMeters());
+            } else {
+                exitThreshold = road.getLengthMeters();
+            }
+            vehicle.setApproachStopLinePos((onRing || road.isConnector()) ? Double.POSITIVE_INFINITY : exitThreshold);
 
-            double entryPosOnNext = currConn != null ? currConn.getToSetbackMeters() : 0.0;
+            double entryPosOnNext = (currConn != null && !"R_I2_RING".equals(currConn.getFrom()))
+                    ? currConn.getToSetbackMeters()
+                    : 0.0;
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, entryPosOnNext, vehicle);
             if (downstreamClear && nextConn != null && nextConn.getLengthMeters() < 25.0) {
@@ -933,6 +946,11 @@ public class SimulationEngine {
                     crossLeader[1]);
 
             if (vehicle.getPositionAlongRoad() >= exitThreshold) {
+                if (needsRingWrap) {
+                    vehicle.setPositionAlongRoad(vehicle.getPositionAlongRoad() - road.getLengthMeters());
+                    updateVehicleCoordinates(vehicle);
+                    continue;
+                }
                 if (nextRoadId == null) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
@@ -947,6 +965,9 @@ public class SimulationEngine {
                     continue;
                 }
                 boolean conflictHold = nextConn != null && hasConflictingConnectorTraffic(nextConn, vehicle, 0.0);
+                if (!conflictHold && !road.isConnector() && nextConn != null && "I2".equals(nextConn.getIntersectionId())) {
+                    conflictHold = hasRoundaboutRingEntryConflict(nextConn, vehicle);
+                }
                 boolean pedHold = pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) >= 0.0
                         && pedestrianManager.nearestBlockingDistance(vehicle, nextRoad, SignalPhase.GREEN) <= 6.0;
                 boolean entryClear = spatialGrid.hasDownstreamEntryClearance(nextRoad, entryPosOnNext, vehicle);
@@ -1106,6 +1127,23 @@ public class SimulationEngine {
         if (idx < 0 || idx + 1 >= route.size()) {
             return new double[] { bestGap, bestSpeed };
         }
+        if ("R_I2_RING".equals(currentRoad.getId())) {
+            double ringLen = currentRoad.getLengthMeters();
+            for (Vehicle other : spatialGrid.getOnRoad("R_I2_RING")) {
+                if (other == self) {
+                    continue;
+                }
+                double d = (other.getPositionAlongRoad() - other.getLength() - self.getPositionAlongRoad() + ringLen) % ringLen;
+                if (d < ringLen * 0.5 && Math.abs(other.getLateralOffsetMeters() - self.getLateralOffsetMeters())
+                        < (self.getWidth() + other.getWidth()) * 0.5 + 0.45) {
+                    double gap = Math.max(0.05, d);
+                    if (gap < bestGap) {
+                        bestGap = gap;
+                        bestSpeed = other.getSpeed();
+                    }
+                }
+            }
+        }
         String firstNextId = route.get(idx + 1);
         JunctionConnector firstNextConn = network.getConnector(firstNextId).orElse(null);
         double exitDist = firstNextConn != null
@@ -1207,6 +1245,41 @@ public class SimulationEngine {
             }
         }
         return new double[] { bestGap, bestSpeed };
+    }
+
+    private boolean hasRoundaboutRingEntryConflict(JunctionConnector mergeConn, Vehicle self) {
+        Road ringRoad = network.getRoad("R_I2_RING").orElse(null);
+        if (ringRoad == null) {
+            return false;
+        }
+        double ringLen = ringRoad.getLengthMeters();
+        int maxCap = Math.max(8, (int) Math.floor((0.60 * ringLen) / 4.2));
+        int ringCount = spatialGrid.getOnRoad("R_I2_RING").size();
+        for (JunctionConnector c : network.connectorsAt("I2")) {
+            if ("R_I2_RING".equals(c.getTo())) {
+                ringCount += spatialGrid.getOnRoad(c.getId()).size();
+            }
+        }
+        if (ringCount >= maxCap) {
+            return true;
+        }
+        double mergePos = mergeConn.getToSetbackMeters();
+        if (!spatialGrid.hasDownstreamEntryClearance(ringRoad, mergePos, self)) {
+            return true;
+        }
+        double reqGapSec = (self.getType() == VehicleType.MOTORBIKE || self.getType() == VehicleType.RICKSHAW) ? 1.6 : 2.5;
+        double tSelf = mergeConn.getLengthMeters() / Math.max(2.5, mergeConn.getSpeedLimitKmh() / 3.6);
+        for (Vehicle other : spatialGrid.getOnRoad("R_I2_RING")) {
+            double distBehind = (mergePos - other.getPositionAlongRoad() + ringLen) % ringLen;
+            if (distBehind < 8.0) {
+                return true;
+            }
+            double tOther = distBehind / Math.max(other.getSpeed(), 1.5);
+            if (tOther < reqGapSec || Math.abs(tOther - tSelf) < reqGapSec) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasConflictingConnectorTraffic(JunctionConnector target, Vehicle self, double distToExit) {

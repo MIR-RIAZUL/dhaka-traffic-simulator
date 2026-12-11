@@ -36,7 +36,7 @@ class JunctionAndOverlapTest {
     @Test
     void buildsConnectorsRoundaboutAndExtendsStubsOutsideScenes() throws Exception {
         assertEquals(12, roadNetwork.connectorsAt("I1").size(), "Farmgate connectors");
-        assertEquals(16, roadNetwork.connectorsAt("I2").size(), "Karwan Bazar roundabout connectors");
+        assertEquals(8, roadNetwork.connectorsAt("I2").size(), "Karwan Bazar roundabout merge/diverge connectors");
         assertEquals(12, roadNetwork.connectorsAt("I3").size(), "Bangla Motor connectors");
         assertEquals(12, roadNetwork.connectorsAt("I4").size(), "Shahbag connectors");
         assertNotNull(roadNetwork.getRoundaboutRing(), "Karwan Bazar roundaboutRing");
@@ -98,6 +98,18 @@ class JunctionAndOverlapTest {
                     if ((t + 1) % 15 == 0) {
                         int ov = engine.getMetricsCollector().getLatest().overlapCount();
                         maxOverlapSeen = Math.max(maxOverlapSeen, ov);
+                        for (Vehicle v : engine.getSpatialGrid().getOnRoad("R_I2_RING")) {
+                            List<String> route = v.getRoute();
+                            int rIdx = route.indexOf("R_I2_RING");
+                            if (rIdx >= 2 && rIdx + 2 < route.size()) {
+                                String inArm = route.get(rIdx - 2);
+                                String outArm = route.get(rIdx + 2);
+                                if ((inArm.equals("R_KB_W_IN") && outArm.equals("R_KB_W_OUT"))
+                                        || (inArm.equals("R_MAIN_SB_1") && outArm.equals("R_MAIN_NB_1"))) {
+                                    usedMovements.add(JunctionConnector.Movement.U_TURN);
+                                }
+                            }
+                        }
                         for (JunctionConnector conn : roadNetwork.getConnectors()) {
                             for (Vehicle v : engine.getSpatialGrid().getOnRoad(conn.getId())) {
                                 usedMovements.add(conn.getMovement());

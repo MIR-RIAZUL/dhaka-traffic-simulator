@@ -54,6 +54,7 @@ frontend/dist/
 /.nb-gradle/
 
 # Logs and OS files
+logs/
 *.log
 .DS_Store
 Thumbs.db

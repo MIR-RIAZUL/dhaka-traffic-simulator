@@ -241,7 +241,7 @@ public abstract class Vehicle {
                 && (currentRoad.getId().startsWith("C_I2_")
                         || currentRoad.getName() == null
                         || !currentRoad.getName().contains("THROUGH"));
-        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader);
+        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader, currentRoad);
         double leaderGap = leader != null
                 ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                 : Double.POSITIVE_INFINITY;
@@ -273,7 +273,7 @@ public abstract class Vehicle {
                     squeezeCooldown = 3.0;
                 }
                 wasSqueezing = isSqueeze;
-                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader);
+                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters, curvedConnLeader, currentRoad);
                 leaderGap = leader != null
                         ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                         : Double.POSITIVE_INFINITY;
@@ -385,6 +385,8 @@ public abstract class Vehicle {
                 && (currentRoad.getId().startsWith("C_I2_")
                         || currentRoad.getName() == null
                         || !currentRoad.getName().contains("THROUGH"));
+        boolean isRing = "R_I2_RING".equals(currentRoad.getId());
+        double ringLen = isRing ? currentRoad.getLengthMeters() : 0.0;
         double step6LonMargin = curvedConn ? 4.2 : 0.45;
         for (Vehicle other : sameRoadVehicles) {
             if (other == this) {
@@ -394,9 +396,13 @@ public abstract class Vehicle {
                     ? 10.0
                     : Math.max(0.35, 0.09 * Math.max(length, other.length));
             if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + step6LatMargin) {
-                if (other.positionAlongRoad > positionAlongRoad
-                        || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
-                    double maxAllowedPos = (other.positionAlongRoad - other.length) - step6LonMargin;
+                double otherPos = other.positionAlongRoad;
+                if (isRing && otherPos < positionAlongRoad && (positionAlongRoad - otherPos) > ringLen * 0.5) {
+                    otherPos += ringLen;
+                }
+                if (otherPos > positionAlongRoad
+                        || (otherPos == positionAlongRoad && other.id.compareTo(id) > 0)) {
+                    double maxAllowedPos = (otherPos - other.length) - step6LonMargin;
                     boolean worldClose = curvedConn
                             && Math.hypot(x - other.x, y - other.y) < (length + other.length) * 0.55 + 0.6;
                     if (nextPos > maxAllowedPos || worldClose) {
@@ -446,11 +452,21 @@ public abstract class Vehicle {
         }
     }
 
-    private Vehicle findOverlappingLeader(List<Vehicle> sameRoadVehicles, double lat, boolean isConnector) {
+    private Vehicle findOverlappingLeader(
+            List<Vehicle> sameRoadVehicles, double lat, boolean isConnector, Road currentRoad) {
         Vehicle best = null;
         double bestPos = Double.POSITIVE_INFINITY;
+        boolean isRing = currentRoad != null && "R_I2_RING".equals(currentRoad.getId());
+        double ringLen = isRing ? currentRoad.getLengthMeters() : 0.0;
         for (Vehicle other : sameRoadVehicles) {
-            if (other == this || other.positionAlongRoad <= positionAlongRoad) {
+            if (other == this) {
+                continue;
+            }
+            double otherPos = other.positionAlongRoad;
+            if (isRing && otherPos <= positionAlongRoad && (positionAlongRoad - otherPos) > ringLen * 0.5) {
+                otherPos += ringLen;
+            }
+            if (otherPos <= positionAlongRoad) {
                 continue;
             }
             double latMargin = isConnector
@@ -458,8 +474,8 @@ public abstract class Vehicle {
                     : LATERAL_CLEARANCE_METERS;
             double latDist = Math.abs(other.lateralOffsetMeters - lat);
             if (latDist < (width + other.width) * 0.5 + latMargin) {
-                if (other.positionAlongRoad < bestPos) {
-                    bestPos = other.positionAlongRoad;
+                if (otherPos < bestPos) {
+                    bestPos = otherPos;
                     best = other;
                 }
             }

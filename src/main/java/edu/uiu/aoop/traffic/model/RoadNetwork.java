@@ -74,6 +74,26 @@ public final class RoadNetwork {
             fromToMap.put(c.getFrom() + "->" + c.getTo(), c);
             byInter.computeIfAbsent(c.getIntersectionId(), k -> new ArrayList<>()).add(c);
         }
+        if (this.roundaboutRing != null && this.roundaboutRing.getPoints().size() >= 3) {
+            List<RoadPoint> cwPts = RoadNetworkBuilder.toClockwiseClosedRing(this.roundaboutRing.getPoints());
+            double ringLen = 0.0;
+            for (int i = 1; i < cwPts.size(); i++) {
+                ringLen += Math.hypot(cwPts.get(i).x() - cwPts.get(i - 1).x(), cwPts.get(i).y() - cwPts.get(i - 1).y());
+            }
+            Road ringRoad = new Road(
+                    "R_I2_RING",
+                    this.roundaboutRing.getName(),
+                    "N_KARWAN_BAZAR",
+                    "N_KARWAN_BAZAR",
+                    this.roundaboutRing.getLanes(),
+                    Math.max(10.0, ringLen),
+                    30,
+                    true,
+                    false,
+                    false,
+                    cwPts);
+            connRoadMap.put("R_I2_RING", ringRoad);
+        }
         this.connectorRoadsById = Map.copyOf(connRoadMap);
         this.connectorsById = Map.copyOf(connMap);
         this.connectorByFromTo = Map.copyOf(fromToMap);

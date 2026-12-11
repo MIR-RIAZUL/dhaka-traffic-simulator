@@ -307,6 +307,10 @@ public final class RoadNetworkBuilder {
         for (Intersection inter : intersections) {
             boolean isRoundabout = ring != null && inter.getId().equals(ring.getIntersectionId());
             List<Road> outgoing = fromNode.getOrDefault(inter.getNodeId(), List.of());
+            if (isRoundabout) {
+                buildRoundaboutConnectors(inter, byId, outgoing, ring, result);
+                continue;
+            }
             for (String inId : inter.getIncomingRoadIds()) {
                 Road inRoad = byId.get(inId);
                 if (inRoad == null) {
@@ -372,6 +376,115 @@ public final class RoadNetworkBuilder {
             }
         }
         return result;
+    }
+
+    private static void buildRoundaboutConnectors(
+            Intersection inter,
+            Map<String, Road> byId,
+            List<Road> outgoing,
+            RoundaboutRing ring,
+            List<JunctionConnector> result) {
+        List<RoadPoint> cwPts = toClockwiseClosedRing(ring.getPoints());
+        int n = Math.max(1, cwPts.size() - 1);
+        double[] cumDist = new double[cwPts.size()];
+        for (int i = 1; i < cwPts.size(); i++) {
+            cumDist[i] = cumDist[i - 1] + Math.hypot(cwPts.get(i).x() - cwPts.get(i - 1).x(), cwPts.get(i).y() - cwPts.get(i - 1).y());
+        }
+        double ringLen = Math.max(1.0, cumDist[cwPts.size() - 1]);
+
+        for (String inId : inter.getIncomingRoadIds()) {
+            Road inRoad = byId.get(inId);
+            if (inRoad == null) {
+                continue;
+            }
+            double inSetback = Math.min(28.0, inRoad.getLengthMeters() * 0.35);
+            SampledPoint start = sampleRoad(inRoad, Math.max(0.0, inRoad.getLengthMeters() - inSetback));
+            int idx = nearestIdx(cwPts, n, start.pt());
+            RoadPoint rp = cwPts.get(idx);
+            if ((rp.x() - start.pt().x()) * start.dx() + (rp.y() - start.pt().y()) * start.dy() < 4.0) {
+                idx = (idx + 1) % n;
+            }
+            int nextIdx = (idx + 1) % n;
+            double tx = cwPts.get(nextIdx).x() - cwPts.get(idx).x();
+            double ty = cwPts.get(nextIdx).y() - cwPts.get(idx).y();
+            double tlen = Math.max(1e-6, Math.hypot(tx, ty));
+            SampledPoint ringSample = new SampledPoint(cwPts.get(idx), tx / tlen, ty / tlen);
+            List<RoadPoint> curve = buildBezierCurve(start, ringSample);
+            double len = Math.max(4.0, computePolylineLength(curve));
+            double mergePos = cumDist[idx] % ringLen;
+            int lanes = Math.max(1, Math.min(inRoad.getLanes(), ring.getLanes()));
+            result.add(new JunctionConnector(
+                    "C_I2_MERGE_" + inRoad.getId(),
+                    inRoad.getId(),
+                    "R_I2_RING",
+                    inter.getId(),
+                    JunctionConnector.Movement.LEFT,
+                    inSetback,
+                    mergePos,
+                    len,
+                    lanes,
+                    25,
+                    curve));
+        }
+
+        for (Road outRoad : outgoing) {
+            double outSetback = Math.min(28.0, outRoad.getLengthMeters() * 0.35);
+            SampledPoint end = sampleRoad(outRoad, Math.min(outRoad.getLengthMeters(), outSetback));
+            int idx = nearestIdx(cwPts, n, end.pt());
+            RoadPoint rp = cwPts.get(idx);
+            if ((end.pt().x() - rp.x()) * end.dx() + (end.pt().y() - rp.y()) * end.dy() < 4.0) {
+                idx = Math.floorMod(idx - 1, n);
+            }
+            int prevIdx = Math.floorMod(idx - 1, n);
+            double tx = cwPts.get(idx).x() - cwPts.get(prevIdx).x();
+            double ty = cwPts.get(idx).y() - cwPts.get(prevIdx).y();
+            double tlen = Math.max(1e-6, Math.hypot(tx, ty));
+            SampledPoint ringSample = new SampledPoint(cwPts.get(idx), tx / tlen, ty / tlen);
+            List<RoadPoint> curve = buildBezierCurve(ringSample, end);
+            double len = Math.max(4.0, computePolylineLength(curve));
+            double divPos = cumDist[idx] % ringLen;
+            int lanes = Math.max(1, Math.min(outRoad.getLanes(), ring.getLanes()));
+            result.add(new JunctionConnector(
+                    "C_I2_DIV_" + outRoad.getId(),
+                    "R_I2_RING",
+                    outRoad.getId(),
+                    inter.getId(),
+                    JunctionConnector.Movement.LEFT,
+                    divPos,
+                    outSetback,
+                    len,
+                    lanes,
+                    25,
+                    curve));
+        }
+    }
+
+    public static List<RoadPoint> toClockwiseClosedRing(List<RoadPoint> pts) {
+        if (pts == null || pts.size() < 3) {
+            return pts == null ? List.of() : pts;
+        }
+        int n = Math.hypot(pts.get(0).x() - pts.get(pts.size() - 1).x(),
+                pts.get(0).y() - pts.get(pts.size() - 1).y()) < 1.0
+                ? pts.size() - 1
+                : pts.size();
+        double area = 0.0;
+        for (int i = 0; i < n; i++) {
+            RoadPoint a = pts.get(i);
+            RoadPoint b = pts.get((i + 1) % n);
+            area += (a.x() * b.y() - b.x() * a.y());
+        }
+        List<RoadPoint> cw = new ArrayList<>(n + 1);
+        if (area >= 0.0) {
+            for (int i = 0; i < n; i++) {
+                cw.add(pts.get(i));
+            }
+        } else {
+            for (int i = n - 1; i >= 0; i--) {
+                cw.add(pts.get(i));
+            }
+        }
+        cw.add(cw.get(0));
+        return List.copyOf(cw);
     }
 
     private record SampledPoint(RoadPoint pt, double dx, double dy) {}

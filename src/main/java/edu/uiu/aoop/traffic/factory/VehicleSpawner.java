@@ -66,7 +66,18 @@ public final class VehicleSpawner {
             expanded.add(cur);
             if (i + 1 < route.size()) {
                 String next = route.get(i + 1);
-                network.getConnectorBetween(cur, next).ifPresent(c -> expanded.add(c.getId()));
+                var directConn = network.getConnectorBetween(cur, next);
+                if (directConn.isPresent()) {
+                    expanded.add(directConn.get().getId());
+                } else {
+                    var mergeConn = network.getConnectorBetween(cur, "R_I2_RING");
+                    var divergeConn = network.getConnectorBetween("R_I2_RING", next);
+                    if (mergeConn.isPresent() && divergeConn.isPresent()) {
+                        expanded.add(mergeConn.get().getId());
+                        expanded.add("R_I2_RING");
+                        expanded.add(divergeConn.get().getId());
+                    }
+                }
             }
         }
         return List.copyOf(expanded);
