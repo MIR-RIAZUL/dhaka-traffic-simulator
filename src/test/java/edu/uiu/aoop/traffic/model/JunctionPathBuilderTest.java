@@ -64,12 +64,41 @@ class JunctionPathBuilderTest {
             Road inRoad = roadNetwork.getRoad(jp.fromRoadId()).orElseThrow();
             Road outRoad = roadNetwork.getRoad(jp.toRoadId()).orElseThrow();
             double h = jp.windowHalfMeters();
-            RoadPoint expStart = JunctionPathBuilder.sampleRoadAt(inRoad, inRoad.getLengthMeters() - h, nodesById).pt();
-            RoadPoint expEnd = JunctionPathBuilder.sampleRoadAt(outRoad, h, nodesById).pt();
-            double dStart = Math.hypot(p0.x() - expStart.x(), p0.y() - expStart.y());
-            double dEnd = Math.hypot(pN.x() - expEnd.x(), pN.y() - expEnd.y());
-            assertTrue(dStart <= 0.3, "Start endpoint > 0.3 m from road on " + jp.id() + ": " + dStart);
-            assertTrue(dEnd <= 0.3, "End endpoint > 0.3 m from road on " + jp.id() + ": " + dEnd);
+            var expStart = JunctionPathBuilder.sampleRoadAt(inRoad, inRoad.getLengthMeters() - h, nodesById);
+            var expEnd = JunctionPathBuilder.sampleRoadAt(outRoad, h, nodesById);
+            double dStart = Math.hypot(p0.x() - expStart.pt().x(), p0.y() - expStart.pt().y());
+            double dEnd = Math.hypot(pN.x() - expEnd.pt().x(), pN.y() - expEnd.pt().y());
+            assertTrue(dStart <= 0.1, "Start endpoint > 0.1 m from road on " + jp.id() + ": " + dStart);
+            assertTrue(dEnd <= 0.1, "End endpoint > 0.1 m from road on " + jp.id() + ": " + dEnd);
+
+            RoadPoint p1 = jp.points().get(1);
+            RoadPoint pPrev = jp.points().get(jp.points().size() - 2);
+            double pathStartH = Math.atan2(p1.y() - p0.y(), p1.x() - p0.x());
+            double roadStartH = Math.atan2(expStart.dy(), expStart.dx());
+            double pathEndH = Math.atan2(pN.y() - pPrev.y(), pN.x() - pPrev.x());
+            double roadEndH = Math.atan2(expEnd.dy(), expEnd.dx());
+            double startDeg = Math.toDegrees(Math.abs(normalizeAngle(pathStartH - roadStartH)));
+            double endDeg = Math.toDegrees(Math.abs(normalizeAngle(pathEndH - roadEndH)));
+            assertTrue(startDeg <= 5.0, "Start heading diff > 5 deg on " + jp.id() + ": " + startDeg);
+            assertTrue(endDeg <= 5.0, "End heading diff > 5 deg on " + jp.id() + ": " + endDeg);
         }
+
+        for (String iid : List.of("I1", "I2", "I3", "I4")) {
+            double aIn = 0.0, maxP = 0.0, maxRatio = 0.0;
+            for (JunctionPath jp : paths) {
+                if (jp.id().startsWith("JP_" + iid + "_")) {
+                    aIn = jp.windowHalfMeters();
+                    maxP = Math.max(maxP, jp.length());
+                    maxRatio = Math.max(maxRatio, jp.length() / (2.0 * jp.windowHalfMeters()));
+                }
+            }
+            System.out.printf("JP_STATS %s a_in=%.2f P=%.2f max_ratio=%.2f%n", iid, aIn, maxP, maxRatio);
+        }
+    }
+
+    private static double normalizeAngle(double a) {
+        while (a > Math.PI) a -= 2.0 * Math.PI;
+        while (a < -Math.PI) a += 2.0 * Math.PI;
+        return a;
     }
 }

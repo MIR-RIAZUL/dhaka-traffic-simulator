@@ -50,27 +50,23 @@ public final class JunctionPathBuilder {
                     if (sameOppositeArm && !isRoundabout) {
                         continue;
                     }
-                    double h = Math.min(
-                            DEFAULT_WINDOW_HALF_METERS,
-                            Math.min(inRoad.getLengthMeters(), outRoad.getLengthMeters()) / 3.0);
-                    if (h <= 0.5) {
-                        continue;
-                    }
-                    SampledPoint start = sampleRoadAt(inRoad, inRoad.getLengthMeters() - h, nodesById);
-                    SampledPoint end = sampleRoadAt(outRoad, h, nodesById);
-                    double turnAngle = normalizeAngle(Math.atan2(end.dy, end.dx) - Math.atan2(start.dy, start.dx));
+                    double aIn = Math.max(
+                            2.0,
+                            Math.min(
+                                    inRoad.getStopLineBufferMeters() - 4.0,
+                                    Math.min(inRoad.getLengthMeters(), outRoad.getLengthMeters()) / 3.0));
+                    SampledPoint start = sampleRoadAt(inRoad, inRoad.getLengthMeters() - aIn, nodesById);
+                    SampledPoint end = sampleRoadAt(outRoad, aIn, nodesById);
 
                     List<RoadPoint> pts;
                     if (isRoundabout) {
                         pts = buildRoundaboutArc(start, end, ring);
-                    } else if (Math.abs(turnAngle) < 0.25 && !sameOppositeArm) {
-                        pts = buildStraightLine(start.pt, end.pt);
                     } else {
                         pts = buildBezierCurve(start, end);
                     }
                     double len = computePolylineLength(pts);
                     String id = "JP_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();
-                    result.add(new JunctionPath(id, inRoad.getId(), outRoad.getId(), List.copyOf(pts), len, h));
+                    result.add(new JunctionPath(id, inRoad.getId(), outRoad.getId(), List.copyOf(pts), len, aIn));
                 }
             }
         }
@@ -126,7 +122,7 @@ public final class JunctionPathBuilder {
     }
 
     private static List<RoadPoint> buildStraightLine(RoadPoint start, RoadPoint end) {
-        int steps = 16;
+        int steps = 64;
         List<RoadPoint> out = new ArrayList<>(steps + 1);
         for (int i = 0; i <= steps; i++) {
             double t = (double) i / steps;
@@ -147,7 +143,7 @@ public final class JunctionPathBuilder {
         double c2x = end.pt.x() - end.dx * handle;
         double c2y = end.pt.y() - end.dy * handle;
 
-        int steps = 16;
+        int steps = 64;
         List<RoadPoint> out = new ArrayList<>(steps + 1);
         for (int i = 0; i <= steps; i++) {
             double t = (double) i / steps;
