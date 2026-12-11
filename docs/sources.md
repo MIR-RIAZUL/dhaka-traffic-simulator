@@ -32,3 +32,34 @@ The following values were obtained from search summaries or secondary citations 
 | Nighttime visibility factor | `NIGHT_SPEED_MULTIPLIER = 0.92`, `NIGHT_HEADWAY_MULTIPLIER = 1.12` (`20:00–05:59`) | *Engineering baseline* | **ASSUMPTION**: represents reduced nighttime street-lighting visibility |
 | Ambulance lateral filtering | `1.35 m/s` lateral weaving + `130 m` preemption + `48 m` yielding | *Engineering baseline* | **ASSUMPTION**: represents siren-assisted corridor clearing |
 | Side friction, turning & weather | `35%` bus stops (`5–10s`), `0.90m` curb stand, `2.5–5s` informal stops, `20.2 km/h` turn cap, Rain `0.75x`, Waterlogging `0.40x` | *Engineering baseline* | **ASSUMPTION**: explicit local friction mechanisms |
+
+
+## Geometry Arm Extensions (`geometry.json`)
+
+Every extension below is an **ASSUMPTION** (OSM way ends short of the junction/stub node, straight segment assumed to close the polyline gap to `0.00 m` without moving `N_*` nodes; see `docs/geometry-gaps.md`):
+
+- `R_MAIN_SB_0` (start -> `N_FG_N`): `+16.48 m`
+- `R_MAIN_NB_0` (start -> `N_FG`): `+64.44 m`; (end -> `N_FG_N`): `+25.07 m`
+- `R_MAIN_SB_1` (start -> `N_FG`): `+40.32 m`; (end -> `N_KB`): `+22.94 m`
+- `R_MAIN_NB_1` (start -> `N_KB`): `+23.33 m`
+- `R_MAIN_SB_2` (start -> `N_KB`): `+22.27 m`; (end -> `N_BM`): `+27.41 m`
+- `R_MAIN_NB_2` (start -> `N_BM`): `+35.93 m`; (end -> `N_KB`): `+22.64 m`
+- `R_MAIN_SB_3` (start -> `N_BM`): `+20.89 m`; (end -> `N_SB`): `+6.06 m`
+- `R_MAIN_NB_3` (start -> `N_SB`): `+6.28 m`; (end -> `N_BM`): `+35.93 m`
+- `R_MAIN_SB_4` (start -> `N_SB`): `+8.64 m`; (end -> `N_SB_S`): `+19.02 m`
+- `R_MAIN_NB_4` (start -> `N_SB_S`): `+47.51 m`; (end -> `N_SB`): `+9.39 m`
+- `R_FG_W_IN` (start -> `N_FG_W`): `+65.37 m`; (end -> `N_FG`): `+70.42 m`
+- `R_FG_W_OUT` (end -> `N_FG_W`): `+29.43 m`
+- `R_FG_SW_IN` (start -> `N_FG_SW`): `+66.64 m`; (end -> `N_FG`): `+52.70 m`
+- `R_KB_E_IN` (start -> `N_KB_E`): `+35.92 m`; (end -> `N_KB`): `+22.49 m`
+- `R_KB_E_OUT` (start -> `N_KB`): `+22.66 m`; (end -> `N_KB_E`): `+48.21 m`
+- `R_KB_W_IN` (start -> `N_KB_W`): `+80.11 m`; (end -> `N_KB`): `+23.44 m`
+- `R_KB_W_OUT` (start -> `N_KB`): `+23.35 m`; (end -> `N_KB_W`): `+23.20 m`
+- `R_BM_E_IN` (start -> `N_BM_E`): `+60.59 m`; (end -> `N_BM`): `+13.40 m`
+- `R_BM_E_OUT` (start -> `N_BM`): `+22.33 m`; (end -> `N_BM_E`): `+61.97 m`
+- `R_BM_W_IN` (start -> `N_BM_W`): `+13.05 m`; (end -> `N_BM`): `+20.89 m`
+- `R_BM_W_OUT` (start -> `N_BM`): `+27.41 m`; (end -> `N_BM_W`): `+5.73 m`
+- `R_SB_E_IN` (start -> `N_SB_E`): `+15.57 m`; (end -> `N_SB`): `+12.63 m`
+- `R_SB_E_OUT` (end -> `N_SB_E`): `+7.77 m`
+- `R_SB_W_IN` (start -> `N_SB_W`): `+73.47 m`
+- `R_SB_W_OUT` (start -> `N_SB`): `+12.63 m`; (end -> `N_SB_W`): `+70.72 m`

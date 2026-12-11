@@ -1,0 +1,52 @@
+# Geometry Gaps Audit
+
+| Pair | Node | Gap Before (m) | Gap After (m) |
+| :--- | :--- | ---: | ---: |
+| R_FG_SW_IN -> R_MAIN_NB_0 | N_FG | 116.08 | 0.00 |
+| R_FG_SW_IN -> R_MAIN_SB_1 | N_FG | 90.56 | 0.00 |
+| R_FG_W_IN -> R_FG_SW_OUT | N_FG | 70.42 | 0.00 |
+| R_MAIN_NB_1 -> R_MAIN_NB_0 | N_FG | 64.08 | 0.38 |
+| R_FG_SW_IN -> R_FG_W_OUT | N_FG | 53.01 | 0.38 |
+| R_KB_E_IN -> R_KB_W_OUT | N_KB | 45.84 | 0.00 |
+| R_KB_W_IN -> R_MAIN_SB_2 | N_KB | 45.57 | 0.00 |
+| R_MAIN_NB_2 -> R_MAIN_NB_1 | N_KB | 45.33 | 0.00 |
+| R_KB_W_IN -> R_KB_E_OUT | N_KB | 40.90 | 0.00 |
+| R_MAIN_SB_1 -> R_KB_W_OUT | N_KB | 40.64 | 0.00 |
+| R_MAIN_SB_0 -> R_MAIN_SB_1 | N_FG | 39.94 | 0.38 |
+| R_MAIN_NB_2 -> R_KB_E_OUT | N_KB | 38.77 | 0.00 |
+| R_KB_E_IN -> R_MAIN_NB_1 | N_KB | 37.13 | 0.00 |
+| R_FG_W_IN -> R_MAIN_SB_1 | N_FG | 36.21 | 0.00 |
+| R_MAIN_SB_1 -> R_MAIN_SB_2 | N_KB | 33.47 | 0.00 |
+| R_MAIN_NB_2 -> R_KB_W_OUT | N_KB | 31.87 | 0.00 |
+| R_MAIN_NB_3 -> R_BM_E_OUT | N_BM | 28.23 | 0.00 |
+| R_BM_E_IN -> R_MAIN_NB_2 | N_BM | 26.77 | 0.00 |
+| R_MAIN_NB_3 -> R_BM_W_OUT | N_BM | 18.32 | 0.00 |
+| R_KB_W_IN -> R_MAIN_NB_1 | N_KB | 17.40 | 0.00 |
+| R_BM_W_IN -> R_MAIN_NB_2 | N_BM | 16.35 | 0.00 |
+| R_BM_E_IN -> R_BM_W_OUT | N_BM | 14.30 | 0.00 |
+| R_BM_W_IN -> R_BM_E_OUT | N_BM | 14.27 | 0.00 |
+| R_KB_E_IN -> R_MAIN_SB_2 | N_KB | 14.17 | 0.00 |
+| R_MAIN_SB_3 -> R_SB_W_OUT | N_SB | 14.04 | 0.00 |
+| R_FG_W_IN -> R_MAIN_NB_0 | N_FG | 13.84 | 0.00 |
+| R_SB_E_IN -> R_MAIN_NB_3 | N_SB | 13.36 | 0.00 |
+| R_MAIN_SB_1 -> R_KB_E_OUT | N_KB | 12.47 | 0.00 |
+| R_MAIN_SB_2 -> R_BM_E_OUT | N_BM | 10.66 | 0.00 |
+| R_BM_E_IN -> R_MAIN_SB_3 | N_BM | 10.43 | 0.00 |
+| R_MAIN_SB_2 -> R_MAIN_SB_3 | N_BM | 9.49 | 0.00 |
+| R_SB_E_IN -> R_MAIN_SB_4 | N_SB | 9.04 | 0.00 |
+| R_MAIN_NB_4 -> R_SB_E_OUT | N_SB | 9.02 | 0.39 |
+| R_SB_W_IN -> R_MAIN_SB_4 | N_SB | 8.76 | 0.39 |
+| R_MAIN_NB_4 -> R_SB_W_OUT | N_SB | 8.39 | 0.00 |
+| R_MAIN_SB_3 -> R_SB_E_OUT | N_SB | 6.41 | 0.39 |
+| R_MAIN_NB_4 -> R_MAIN_NB_3 | N_SB | 6.20 | 0.00 |
+| R_MAIN_SB_3 -> R_MAIN_SB_4 | N_SB | 6.07 | 0.00 |
+| R_SB_W_IN -> R_MAIN_NB_3 | N_SB | 5.92 | 0.39 |
+| R_MAIN_SB_0 -> R_FG_SW_OUT | N_FG | 0.38 | 0.38 |
+| R_MAIN_NB_1 -> R_FG_SW_OUT | N_FG | 0.38 | 0.38 |
+| R_MAIN_SB_0 -> R_FG_W_OUT | N_FG | 0.00 | 0.00 |
+| R_MAIN_NB_1 -> R_FG_W_OUT | N_FG | 0.00 | 0.00 |
+| R_MAIN_SB_2 -> R_BM_W_OUT | N_BM | 0.00 | 0.00 |
+| R_MAIN_NB_3 -> R_MAIN_NB_2 | N_BM | 0.00 | 0.00 |
+| R_BM_W_IN -> R_MAIN_SB_3 | N_BM | 0.00 | 0.00 |
+| R_SB_E_IN -> R_SB_W_OUT | N_SB | 0.00 | 0.00 |
+| R_SB_W_IN -> R_SB_E_OUT | N_SB | 0.00 | 0.00 |
