@@ -245,7 +245,7 @@ public abstract class Vehicle {
         }
 
         // 3. Signal compliance, yellow-light dilemma, and blocking-the-box prevention
-        double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
+        double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters());
         double distToStop = stopLinePos - positionAlongRoad;
         boolean mustStopForSignal = false;
 

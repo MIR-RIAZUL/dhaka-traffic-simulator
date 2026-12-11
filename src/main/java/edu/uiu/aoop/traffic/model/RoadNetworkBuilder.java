@@ -160,6 +160,16 @@ public final class RoadNetworkBuilder {
     }
 
     public RoadNetwork build() {
+        String roundaboutNodeId = null;
+        double roundaboutStopBuffer = Road.DEFAULT_STOP_LINE_BUFFER_METERS;
+        if (roundaboutRing != null && roundaboutRing.getPoints().size() >= 3) {
+            IntersectionSpec rInter = intersections.get(roundaboutRing.getIntersectionId());
+            if (rInter != null) {
+                roundaboutNodeId = rInter.nodeId;
+                roundaboutStopBuffer = computeRoundaboutStopBuffer(roundaboutRing.getPoints());
+            }
+        }
+
         List<Road> builtRoads = new ArrayList<>(roads.size());
         for (RoadSpec spec : roads.values()) {
             Node fromNode = nodes.get(spec.fromNodeId);
@@ -182,6 +192,9 @@ public final class RoadNetworkBuilder {
                             new RoadPoint(fromNode.getX(), fromNode.getY(), fromNode.getLat(), fromNode.getLon()),
                             new RoadPoint(toNode.getX(), toNode.getY(), toNode.getLat(), toNode.getLon()));
             double lengthMeters = computePolylineLength(points);
+            double stopBuffer = (roundaboutNodeId != null && spec.toNodeId.equals(roundaboutNodeId))
+                    ? Math.min(roundaboutStopBuffer, lengthMeters * 0.60)
+                    : Math.min(Road.DEFAULT_STOP_LINE_BUFFER_METERS, lengthMeters * 0.60);
             builtRoads.add(new Road(
                     spec.id,
                     spec.name,
@@ -192,6 +205,7 @@ public final class RoadNetworkBuilder {
                     spec.speedLimitKmh,
                     spec.oneWay,
                     spec.assumed,
+                    stopBuffer,
                     points));
         }
 
@@ -230,6 +244,22 @@ public final class RoadNetworkBuilder {
         List<JunctionPath> junctionPaths = JunctionPathBuilder.build(
                 builtNodes, builtRoads, builtIntersections, roundaboutRing);
         return new RoadNetwork(builtNodes, builtRoads, builtIntersections, junctionPaths);
+    }
+
+    private static double computeRoundaboutStopBuffer(List<RoadPoint> pts) {
+        double cx = 0.0;
+        double cy = 0.0;
+        for (RoadPoint p : pts) {
+            cx += p.x();
+            cy += p.y();
+        }
+        cx /= pts.size();
+        cy /= pts.size();
+        double rSum = 0.0;
+        for (RoadPoint p : pts) {
+            rSum += Math.hypot(p.x() - cx, p.y() - cy);
+        }
+        return (rSum / pts.size()) + 1.5;
     }
 
     private static double computePolylineLength(List<RoadPoint> points) {
