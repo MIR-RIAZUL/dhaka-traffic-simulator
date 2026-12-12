@@ -272,19 +272,34 @@ export class SceneRenderer {
 
       const existing = this.vehicles.get(v.id);
       if (existing) {
+        let tx = x;
+        let ty = y;
         const jumpDist = Math.hypot(x - existing.targetX, y - existing.targetY);
         if (jumpDist > 15) {
           existing.prevX = x;
           existing.prevY = y;
           existing.prevHeading = v.heading;
         } else {
+          if (v.type === "MOTORBIKE" || v.type === "RICKSHAW") {
+            const dx = x - existing.targetX;
+            const dy = y - existing.targetY;
+            const ch = Math.cos(v.heading);
+            const sh = Math.sin(v.heading);
+            const dLong = dx * ch + dy * sh;
+            const dLat = -dx * sh + dy * ch;
+            if (Math.abs(dLat) < 1.5) {
+              const latGain = v.type === "MOTORBIKE" ? 0.28 : 0.45;
+              tx = existing.targetX + dLong * ch - dLat * latGain * sh;
+              ty = existing.targetY + dLong * sh + dLat * latGain * ch;
+            }
+          }
           const t = Math.min(1, (now - existing.lastUpdateMs) / INTERP_MS);
           existing.prevX = existing.prevX + (existing.targetX - existing.prevX) * t;
           existing.prevY = existing.prevY + (existing.targetY - existing.prevY) * t;
           existing.prevHeading = lerpAngle(existing.prevHeading, existing.targetHeading, t);
         }
-        existing.targetX = x;
-        existing.targetY = y;
+        existing.targetX = tx;
+        existing.targetY = ty;
         existing.targetHeading = v.heading;
         existing.data = v;
         existing.lastUpdateMs = now;
