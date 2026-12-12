@@ -1644,17 +1644,20 @@ export class SceneRenderer {
       if (Math.hypot(cp.x, cp.y) > sr) continue;
 
       const phases = signalMap.get(inter.id) || {};
-      const lampR = Math.max(0.56, 2.6 / Math.max(2.0, this.pxPerMeter));
-      const lampGap = lampR * 2.35;
+      const lampR = Math.max(0.24, Math.min(0.44, 1.35 / Math.max(2.0, this.pxPerMeter)));
+      const lampGap = lampR * 2.25;
 
       const drawSignalHead = (hx: number, hy: number, phase: SignalPhase, turnPhase?: SignalPhase) => {
-        const boxW = lampR * 2.7;
-        const boxH = lampGap * 3 + lampR * 0.9;
-        // Dark housing (red top, amber middle, green bottom)
+        const boxW = lampR * 2.55;
+        const boxH = lampGap * 3 + lampR * 0.85;
+        // Soft drop shadow + sleek dark signal housing (red top, amber middle, green bottom)
         this.signalsLayer
-          .roundRect(hx - boxW / 2, hy - boxH / 2, boxW, boxH, lampR * 0.65)
-          .fill(0x141619)
-          .stroke({ width: 0.24, color: 0x52525b });
+          .roundRect(hx - boxW / 2 + 0.16, hy - boxH / 2 + 0.18, boxW, boxH, lampR * 0.55)
+          .fill({ color: 0x09090b, alpha: 0.35 });
+        this.signalsLayer
+          .roundRect(hx - boxW / 2, hy - boxH / 2, boxW, boxH, lampR * 0.55)
+          .fill(0x18181b)
+          .stroke({ width: 0.14, color: 0x52525b });
 
         const bulbs: Array<{ k: SignalPhase; dy: number; on: number; off: number }> = [
           { k: "RED", dy: -lampGap, on: 0xef4444, off: 0x450a0a },
@@ -1664,48 +1667,54 @@ export class SceneRenderer {
         for (const b of bulbs) {
           const active = phase === b.k;
           if (active) {
-            this.signalsLayer.circle(hx, hy + b.dy, lampR * 1.75).fill({ color: b.on, alpha: 0.32 });
+            this.signalsLayer.circle(hx, hy + b.dy, lampR * 1.55).fill({ color: b.on, alpha: 0.28 });
           }
           this.signalsLayer.circle(hx, hy + b.dy, lampR).fill(active ? b.on : b.off);
         }
         if (turnPhase) {
           const tColor = turnPhase === "GREEN" ? 0x22c55e : turnPhase === "YELLOW" ? 0xfacc15 : 0xef4444;
-          const ax = hx + boxW / 2 + lampR * 0.95;
+          const ax = hx + boxW / 2 + lampR * 0.85;
           const ay = hy + lampGap;
-          this.signalsLayer.circle(ax, ay, lampR * 0.85).fill(0x141619).stroke({ width: 0.18, color: 0x52525b });
-          this.signalsLayer.circle(ax, ay, lampR * 0.55).fill(tColor);
+          this.signalsLayer.circle(ax, ay, lampR * 0.78).fill(0x18181b).stroke({ width: 0.12, color: 0x52525b });
+          this.signalsLayer.circle(ax, ay, lampR * 0.50).fill(tColor);
         }
       };
 
       const drawPedHead = (px: number, py: number, pedGreen: boolean) => {
+        const pw = lampR * 1.95;
+        const ph = lampR * 2.55;
         this.signalsLayer
-          .roundRect(px - 0.85, py - 1.05, 1.7, 2.1, 0.32)
-          .fill(0x141619)
-          .stroke({ width: 0.2, color: 0x52525b });
+          .roundRect(px - pw + 0.12, py - ph + 0.14, pw * 2, ph * 2, lampR * 0.45)
+          .fill({ color: 0x09090b, alpha: 0.30 });
+        this.signalsLayer
+          .roundRect(px - pw, py - ph, pw * 2, ph * 2, lampR * 0.45)
+          .fill(0x18181b)
+          .stroke({ width: 0.12, color: 0x52525b });
         const pedColor = pedGreen ? 0x22c55e : 0xef4444;
-        this.signalsLayer.circle(px, py - 0.52, 0.26).fill(pedColor);
+        const s = lampR * 2.2;
+        this.signalsLayer.circle(px, py - 0.52 * s, 0.24 * s).fill(pedColor);
         if (pedGreen) {
           this.signalsLayer
-            .moveTo(px, py - 0.24)
-            .lineTo(px, py + 0.32)
-            .moveTo(px - 0.3, py + 0.05)
-            .lineTo(px + 0.3, py - 0.08)
-            .moveTo(px, py + 0.32)
-            .lineTo(px - 0.3, py + 0.78)
-            .moveTo(px, py + 0.32)
-            .lineTo(px + 0.3, py + 0.78)
-            .stroke({ width: 0.22, color: pedColor, cap: "round" });
+            .moveTo(px, py - 0.24 * s)
+            .lineTo(px, py + 0.32 * s)
+            .moveTo(px - 0.28 * s, py + 0.05 * s)
+            .lineTo(px + 0.28 * s, py - 0.08 * s)
+            .moveTo(px, py + 0.32 * s)
+            .lineTo(px - 0.28 * s, py + 0.76 * s)
+            .moveTo(px, py + 0.32 * s)
+            .lineTo(px + 0.28 * s, py + 0.76 * s)
+            .stroke({ width: Math.max(0.12, 0.20 * s), color: pedColor, cap: "round" });
         } else {
           this.signalsLayer
-            .moveTo(px, py - 0.24)
-            .lineTo(px, py + 0.32)
-            .moveTo(px - 0.26, py + 0.05)
-            .lineTo(px + 0.26, py + 0.05)
-            .moveTo(px - 0.13, py + 0.32)
-            .lineTo(px - 0.13, py + 0.78)
-            .moveTo(px + 0.13, py + 0.32)
-            .lineTo(px + 0.13, py + 0.78)
-            .stroke({ width: 0.22, color: pedColor, cap: "round" });
+            .moveTo(px, py - 0.24 * s)
+            .lineTo(px, py + 0.32 * s)
+            .moveTo(px - 0.24 * s, py + 0.05 * s)
+            .lineTo(px + 0.24 * s, py + 0.05 * s)
+            .moveTo(px - 0.12 * s, py + 0.32 * s)
+            .lineTo(px - 0.12 * s, py + 0.76 * s)
+            .moveTo(px + 0.12 * s, py + 0.32 * s)
+            .lineTo(px + 0.12 * s, py + 0.76 * s)
+            .stroke({ width: Math.max(0.12, 0.20 * s), color: pedColor, cap: "round" });
         }
       };
 
