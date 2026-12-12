@@ -80,6 +80,12 @@ function drawPolyline(g: Graphics, pts: Array<{ x: number; y: number }>): void {
   }
 }
 
+const CORRIDOR_LAT = 23.748325;
+const CORRIDOR_LON = 90.39292;
+const CORRIDOR_COS_LAT = Math.cos((CORRIDOR_LAT * Math.PI) / 180);
+const CORRIDOR_HALF_W = 700;
+const CORRIDOR_HALF_H = 1600;
+
 export class SceneRenderer {
   private app: Application | null = null;
   private host: HTMLElement;
@@ -105,6 +111,7 @@ export class SceneRenderer {
   private geoJson: SceneGeoJson | null = null;
   private network: RoadNetwork | null = null;
   private simState: SimulationSnapshot | null = null;
+  private staticBuiltKey = "";
 
   private showLanes = true;
   private showCongestion = false;
@@ -195,19 +202,24 @@ export class SceneRenderer {
     this.network = network;
 
     if (sceneChanged) {
-      this.camX = 0;
-      this.camY = 0;
-      this.minPxPerMeter = scene.type === "junction" ? 2.6 : 1.9;
-      this.maxPxPerMeter = 8.5;
-      // Junction scenes default to 4.8 px/m (4.4 m car >= 21 px); stretch scenes one zoom step (1.2x) lower
-      this.pxPerMeter = scene.type === "junction" ? 4.8 : 4.0;
+      const target = this.latLonToMeters(scene.centerLat, scene.centerLon);
+      this.camX = target.x;
+      this.camY = target.y;
+      this.minPxPerMeter = 0.35;
+      this.maxPxPerMeter = 12.0;
+      this.pxPerMeter = scene.id === "corridor" ? 0.55 : scene.type === "junction" ? 4.8 : 4.0;
       this.followingVehicleId = null;
-      this.clearVehicles();
       this.callbacks.onCameraZoomChange(this.pxPerMeter);
     }
 
-    this.rebuildStaticBase();
+    const nextKey = `${geoJson?.metadata?.featureCount || 0}:${network?.roads.length || 0}:${this.showLanes}`;
+    if (nextKey !== this.staticBuiltKey) {
+      this.staticBuiltKey = nextKey;
+      this.rebuildStaticBase();
+    }
+    this.clampCamera();
     this.updateCameraTransform();
+    this.redrawSignalsAndCongestion();
   }
 
   setToggles(opts: {
@@ -243,10 +255,18 @@ export class SceneRenderer {
   }
 
   resetCamera(): void {
-    this.camX = 0;
-    this.camY = 0;
-    this.pxPerMeter = this.scene?.type === "junction" ? 4.8 : 4.0;
+    if (this.scene) {
+      const target = this.latLonToMeters(this.scene.centerLat, this.scene.centerLon);
+      this.camX = target.x;
+      this.camY = target.y;
+      this.pxPerMeter = this.scene.id === "corridor" ? 0.55 : this.scene.type === "junction" ? 4.8 : 4.0;
+    } else {
+      this.camX = 0;
+      this.camY = 0;
+      this.pxPerMeter = 4.5;
+    }
     this.followingVehicleId = null;
+    this.clampCamera();
     this.updateCameraTransform();
     this.callbacks.onCameraZoomChange(this.pxPerMeter);
   }
@@ -400,23 +420,9 @@ export class SceneRenderer {
     this.redrawSignalsAndCongestion();
   }
 
-  private clearVehicles(): void {
-    for (const item of this.vehicles.values()) {
-      item.sprite.destroy();
-      item.shadow.destroy();
-      item.hlLeft.destroy();
-      item.hlRight.destroy();
-      item.blLeft.destroy();
-      item.blRight.destroy();
-      item.flasher?.destroy();
-    }
-    this.vehicles.clear();
-  }
-
   private latLonToMeters(lat: number, lon: number): { x: number; y: number } {
-    if (!this.scene) return { x: 0, y: 0 };
-    const x = (lon - this.scene.centerLon) * 111320 * Math.cos((this.scene.centerLat * Math.PI) / 180);
-    const y = -(lat - this.scene.centerLat) * 111320;
+    const x = (lon - CORRIDOR_LON) * 111320 * CORRIDOR_COS_LAT;
+    const y = -(lat - CORRIDOR_LAT) * 111320;
     return { x, y };
   }
 
@@ -437,18 +443,11 @@ export class SceneRenderer {
     if (!this.app || !this.scene) return;
     this.staticBaseLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
-    const rTotal = (this.scene.radiusMeters || 240) + (this.scene.borderMeters || 70) + 40;
-    const texSize = 2048;
-    const pxPerM = texSize / (rTotal * 2);
+    const rTotal = 2000;
+    const tileW = 700;
+    const tileH = 800;
+    const pxPerM = 2.4;
 
-    const off = document.createElement("canvas");
-    off.width = texSize;
-    off.height = texSize;
-    const ctx = off.getContext("2d")!;
-    ctx.translate(texSize / 2, texSize / 2);
-    ctx.scale(pxPerM, pxPerM);
-
-    // 1. Neutral grey ground with subtle tonal variation
     const groundTile = document.createElement("canvas");
     groundTile.width = 48;
     groundTile.height = 48;
@@ -459,136 +458,174 @@ export class SceneRenderer {
       gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)";
       gctx.fillRect((i * 13) % 48, (i * 23) % 48, 2, 2);
     }
-    ctx.fillStyle = ctx.createPattern(groundTile, "repeat") || "#dfdfdc";
-    ctx.fillRect(-rTotal, -rTotal, rTotal * 2, rTotal * 2);
 
-    // 2. Offline OSM Vector Features (parks, water, buildings, footways, other roads)
-    if (this.geoJson?.features) {
-      const traceGeo = (coords: Array<[number, number]>, dx = 0, dy = 0) => {
-        ctx.beginPath();
-        coords.forEach((c, i) => {
-          const p = this.latLonToMeters(c[1], c[0]);
-          if (i === 0) ctx.moveTo(p.x + dx, p.y + dy);
-          else ctx.lineTo(p.x + dx, p.y + dy);
-        });
-      };
-
-      // Parks
-      ctx.fillStyle = "#cfe1cf";
-      ctx.strokeStyle = "#b4ccb4";
-      ctx.lineWidth = 0.6;
-      for (const f of this.geoJson.features) {
-        if (f.properties.category === "park" && f.geometry.type === "Polygon") {
-          traceGeo(f.geometry.coordinates[0]);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
+    const featureBounds = (this.geoJson?.features || []).map((f) => {
+      const coords =
+        f.geometry.type === "Polygon"
+          ? f.geometry.coordinates[0]
+          : f.geometry.type === "LineString"
+          ? f.geometry.coordinates
+          : [];
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const c of coords) {
+        const p = this.latLonToMeters(c[1], c[0]);
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
       }
+      return { f, minX, maxX, minY, maxY };
+    });
 
-      // Water
-      ctx.fillStyle = "#bfd6e8";
-      ctx.strokeStyle = "#9abdd8";
-      ctx.lineCap = "round";
-      for (const f of this.geoJson.features) {
-        if (f.properties.category !== "water") continue;
-        if (f.geometry.type === "Polygon") {
-          ctx.lineWidth = 0.8;
-          traceGeo(f.geometry.coordinates[0]);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = "#bfd6e8";
-          traceGeo(f.geometry.coordinates);
-          ctx.stroke();
-        }
-      }
+    const xTiles = [-700, 0];
+    const yTiles = [-1600, -800, 0, 800];
 
-      // Building drop shadows (south-east, scaled by building:levels or deterministic 3..7 levels)
-      const buildingInfo = (f: typeof this.geoJson.features[number]) => {
-        const coords = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : [];
-        let h = f.properties.osmId ? Math.abs(Math.imul(f.properties.osmId, 2654435761)) : 0;
-        if (!h && coords.length > 0) {
-          h = Math.abs(Math.round(coords[0][0] * 1e5) * 31 + Math.round(coords[0][1] * 1e5));
-        }
-        const parsedLevels = parseInt(f.properties["building:levels"] || f.properties.levels || "", 10);
-        const levels = Number.isFinite(parsedLevels) && parsedLevels >= 1 ? Math.min(20, parsedLevels) : 3 + (h % 5);
-        return { h, levels };
-      };
+    for (const x0 of xTiles) {
+      for (const y0 of yTiles) {
+        const x1 = x0 + tileW;
+        const y1 = y0 + tileH;
+        const off = document.createElement("canvas");
+        off.width = Math.round(tileW * pxPerM);
+        off.height = Math.round(tileH * pxPerM);
+        const ctx = off.getContext("2d")!;
+        ctx.scale(pxPerM, pxPerM);
+        ctx.translate(-x0, -y0);
 
-      ctx.fillStyle = "rgba(18, 20, 22, 0.18)";
-      for (const f of this.geoJson.features) {
-        if (f.properties.category === "building" && f.geometry.type === "Polygon") {
-          const { levels } = buildingInfo(f);
-          const off = 0.7 + levels * 0.42;
-          traceGeo(f.geometry.coordinates[0], off, off);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
+        // 1. Neutral grey ground with subtle tonal variation
+        ctx.fillStyle = ctx.createPattern(groundTile, "repeat") || "#dfdfdc";
+        ctx.fillRect(x0, y0, tileW, tileH);
 
-      // Buildings: darker outline, varied roof colours, small rooftop details
-      const roofPalette = ["#b8bab6", "#d2c5b0", "#c0846b", "#9aa5b1"];
-      ctx.strokeStyle = "#6b6e72";
-      ctx.lineWidth = 0.65;
-      for (const f of this.geoJson.features) {
-        if (f.properties.category === "building" && f.geometry.type === "Polygon") {
-          const ringCoords = f.geometry.coordinates[0];
-          const { h, levels } = buildingInfo(f);
-          ctx.fillStyle = roofPalette[h % roofPalette.length];
-          traceGeo(ringCoords);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
+        const tileFeatures = featureBounds
+          .filter((b) => b.maxX >= x0 - 30 && b.minX <= x1 + 30 && b.maxY >= y0 - 30 && b.minY <= y1 + 30)
+          .map((b) => b.f);
 
-          // Small rooftop detail (HVAC unit / water tank) when polygon is large enough
-          if (ringCoords.length >= 4) {
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            for (const c of ringCoords) {
+        // 2. Offline OSM Vector Features (parks, water, buildings, footways, other roads)
+        if (tileFeatures.length > 0) {
+          const traceGeo = (coords: Array<[number, number]>, dx = 0, dy = 0) => {
+            ctx.beginPath();
+            coords.forEach((c, i) => {
               const p = this.latLonToMeters(c[1], c[0]);
-              if (p.x < minX) minX = p.x;
-              if (p.x > maxX) maxX = p.x;
-              if (p.y < minY) minY = p.y;
-              if (p.y > maxY) maxY = p.y;
+              if (i === 0) ctx.moveTo(p.x + dx, p.y + dy);
+              else ctx.lineTo(p.x + dx, p.y + dy);
+            });
+          };
+
+          // Parks
+          ctx.fillStyle = "#cfe1cf";
+          ctx.strokeStyle = "#b4ccb4";
+          ctx.lineWidth = 0.6;
+          for (const f of tileFeatures) {
+            if (f.properties.category === "park" && f.geometry.type === "Polygon") {
+              traceGeo(f.geometry.coordinates[0]);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
             }
-            const bw = maxX - minX;
-            const bh = maxY - minY;
-            if (bw > 7 && bh > 7) {
-              const cx = (minX + maxX) / 2 + ((h % 3) - 1) * 0.9;
-              const cy = (minY + maxY) / 2 + (((h >> 2) % 3) - 1) * 0.9;
-              ctx.fillStyle = "rgba(30, 32, 34, 0.22)";
-              ctx.fillRect(cx - 0.8 + 0.35, cy - 0.6 + 0.35, 1.8, 1.4);
-              ctx.fillStyle = levels >= 5 ? "#8b8f94" : "#a3a6a1";
-              ctx.fillRect(cx - 0.8, cy - 0.6, 1.8, 1.4);
-              if (h % 2 === 0) {
-                ctx.fillStyle = "#5f6368";
-                ctx.beginPath();
-                ctx.arc(cx + 1.5, cy + 0.4, 0.55, 0, Math.PI * 2);
-                ctx.fill();
+          }
+
+          // Water
+          ctx.fillStyle = "#bfd6e8";
+          ctx.strokeStyle = "#9abdd8";
+          ctx.lineCap = "round";
+          for (const f of tileFeatures) {
+            if (f.properties.category !== "water") continue;
+            if (f.geometry.type === "Polygon") {
+              ctx.lineWidth = 0.8;
+              traceGeo(f.geometry.coordinates[0]);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            } else {
+              ctx.lineWidth = 2.5;
+              ctx.strokeStyle = "#bfd6e8";
+              traceGeo(f.geometry.coordinates);
+              ctx.stroke();
+            }
+          }
+
+          // Building drop shadows (south-east, scaled by building:levels or deterministic 3..7 levels)
+          const buildingInfo = (f: typeof tileFeatures[number]) => {
+            const coords = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : [];
+            let h = f.properties.osmId ? Math.abs(Math.imul(f.properties.osmId, 2654435761)) : 0;
+            if (!h && coords.length > 0) {
+              h = Math.abs(Math.round(coords[0][0] * 1e5) * 31 + Math.round(coords[0][1] * 1e5));
+            }
+            const parsedLevels = parseInt(f.properties["building:levels"] || f.properties.levels || "", 10);
+            const levels = Number.isFinite(parsedLevels) && parsedLevels >= 1 ? Math.min(20, parsedLevels) : 3 + (h % 5);
+            return { h, levels };
+          };
+
+          ctx.fillStyle = "rgba(18, 20, 22, 0.18)";
+          for (const f of tileFeatures) {
+            if (f.properties.category === "building" && f.geometry.type === "Polygon") {
+              const { levels } = buildingInfo(f);
+              const offD = 0.7 + levels * 0.42;
+              traceGeo(f.geometry.coordinates[0], offD, offD);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          // Buildings: darker outline, varied roof colours, small rooftop details
+          const roofPalette = ["#b8bab6", "#d2c5b0", "#c0846b", "#9aa5b1"];
+          ctx.strokeStyle = "#6b6e72";
+          ctx.lineWidth = 0.65;
+          for (const f of tileFeatures) {
+            if (f.properties.category === "building" && f.geometry.type === "Polygon") {
+              const ringCoords = f.geometry.coordinates[0];
+              const { h, levels } = buildingInfo(f);
+              ctx.fillStyle = roofPalette[h % roofPalette.length];
+              traceGeo(ringCoords);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+
+              // Small rooftop detail (HVAC unit / water tank) when polygon is large enough
+              if (ringCoords.length >= 4) {
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                for (const c of ringCoords) {
+                  const p = this.latLonToMeters(c[1], c[0]);
+                  if (p.x < minX) minX = p.x;
+                  if (p.x > maxX) maxX = p.x;
+                  if (p.y < minY) minY = p.y;
+                  if (p.y > maxY) maxY = p.y;
+                }
+                const bw = maxX - minX;
+                const bh = maxY - minY;
+                if (bw > 7 && bh > 7) {
+                  const cx = (minX + maxX) / 2 + ((h % 3) - 1) * 0.9;
+                  const cy = (minY + maxY) / 2 + (((h >> 2) % 3) - 1) * 0.9;
+                  ctx.fillStyle = "rgba(30, 32, 34, 0.22)";
+                  ctx.fillRect(cx - 0.8 + 0.35, cy - 0.6 + 0.35, 1.8, 1.4);
+                  ctx.fillStyle = levels >= 5 ? "#8b8f94" : "#a3a6a1";
+                  ctx.fillRect(cx - 0.8, cy - 0.6, 1.8, 1.4);
+                  if (h % 2 === 0) {
+                    ctx.fillStyle = "#5f6368";
+                    ctx.beginPath();
+                    ctx.arc(cx + 1.5, cy + 0.4, 0.55, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                }
               }
             }
           }
-        }
-      }
 
-      // Footways
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1.5;
-      ctx.lineCap = "round";
-      for (const f of this.geoJson.features) {
-        if (f.properties.category === "footway" && f.geometry.type === "LineString") {
-          traceGeo(f.geometry.coordinates);
-          ctx.stroke();
-        }
-      }
+          // Footways
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 1.5;
+          ctx.lineCap = "round";
+          for (const f of tileFeatures) {
+            if (f.properties.category === "footway" && f.geometry.type === "LineString") {
+              traceGeo(f.geometry.coordinates);
+              ctx.stroke();
+            }
+          }
 
-      // Other roads (neutral plain asphalt, no markings)
-      ctx.strokeStyle = "#5a5c60";
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      for (const f of this.geoJson.features) {
+          // Other roads (neutral plain asphalt, no markings)
+          ctx.strokeStyle = "#5a5c60";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          for (const f of tileFeatures) {
         if (f.properties.category === "other_road" && f.geometry.type === "LineString") {
           const lanes = Math.max(1, Math.min(4, parseInt(f.properties.lanes || "2", 10) || 2));
           ctx.lineWidth = lanes * 2.6;
@@ -1216,30 +1253,22 @@ export class SceneRenderer {
       }
     }
 
-    // 5. Outer 12% Border Fade-Out Mask (never fades road area inside scene radius)
-    const sr = this.scene.radiusMeters || 240;
-    const fadeW = Math.max(24, this.scene.borderMeters || 70);
-    const fadeStart = sr + fadeW * 0.88;
-    const fadeGrad = ctx.createRadialGradient(0, 0, fadeStart, 0, 0, sr + fadeW);
-    fadeGrad.addColorStop(0, "rgba(38, 40, 42, 0)");
-    fadeGrad.addColorStop(1, "rgba(38, 40, 42, 0.9)");
-    ctx.fillStyle = fadeGrad;
-    ctx.fillRect(-rTotal, -rTotal, rTotal * 2, rTotal * 2);
+        const baseSprite = new Sprite(Texture.from(off));
+        baseSprite.anchor.set(0, 0);
+        baseSprite.position.set(x0, y0);
+        baseSprite.width = tileW;
+        baseSprite.height = tileH;
+        this.staticBaseLayer.addChild(baseSprite);
+      }
+    }
 
-    const baseSprite = new Sprite(Texture.from(off));
-    baseSprite.anchor.set(0.5);
-    baseSprite.width = rTotal * 2;
-    baseSprite.height = rTotal * 2;
-    this.staticBaseLayer.addChild(baseSprite);
-
-    // 6. Crisp WebGL Junction Labels
+    // 6. Crisp WebGL Junction Labels (for all corridor intersections)
     if (this.network) {
       const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
       for (const inter of this.network.intersections) {
         const node = nodeById.get(inter.nodeId);
         if (!node) continue;
         const cp = this.latLonToMeters(node.lat, node.lon);
-        if (Math.hypot(cp.x, cp.y) > sr) continue;
         const txt = new Text({
           text: inter.name || inter.id,
           style: new TextStyle({
@@ -1610,10 +1639,8 @@ export class SceneRenderer {
   }
 
   private clampCamera(): void {
-    if (!this.scene) return;
-    const maxPan = (this.scene.radiusMeters || 240) * 0.85;
-    this.camX = Math.max(-maxPan, Math.min(maxPan, this.camX));
-    this.camY = Math.max(-maxPan, Math.min(maxPan, this.camY));
+    this.camX = Math.max(-CORRIDOR_HALF_W, Math.min(CORRIDOR_HALF_W, this.camX));
+    this.camY = Math.max(-CORRIDOR_HALF_H, Math.min(CORRIDOR_HALF_H, this.camY));
   }
 
   private updateCameraTransform(): void {
