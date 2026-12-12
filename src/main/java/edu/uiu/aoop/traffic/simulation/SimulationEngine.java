@@ -700,6 +700,18 @@ public class SimulationEngine {
             Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
+            if (downstreamClear && phase == SignalPhase.RED
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
+                Node toNode = network.getNode(road.getToNodeId()).orElse(null);
+                if (toNode != null) {
+                    for (Vehicle other : spatialGrid.queryNearby(toNode.getX(), toNode.getY(), 14.0)) {
+                        if (other != vehicle && !other.getCurrentRoadId().equals(road.getId())) {
+                            downstreamClear = false;
+                            break;
+                        }
+                    }
+                }
+            }
 
             // Bus stop dwell check (baseline 35% chance 5-10s; BUS_STOPS scenario intensifies to 100% 8-15s)
             if (vehicle.getType() == VehicleType.BUS && !vehicle.hasStoppedAtBusZone(road.getId())) {

@@ -257,7 +257,7 @@ public abstract class Vehicle {
 
         if (distToStop >= -1.0 && distToStop <= 55.0) {
             if (signalPhase == SignalPhase.RED) {
-                mustStopForSignal = !decidedRunRedLight;
+                mustStopForSignal = !decidedRunRedLight || !downstreamClear;
             } else if (signalPhase == SignalPhase.YELLOW) {
                 double stoppingDist = (speed * speed) / (2.0 * Math.max(1.0, idm.comfortDecelMps2()));
                 boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
