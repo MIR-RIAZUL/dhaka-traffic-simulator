@@ -63,9 +63,10 @@ class JunctionPathBuilderTest {
 
             Road inRoad = roadNetwork.getRoad(jp.fromRoadId()).orElseThrow();
             Road outRoad = roadNetwork.getRoad(jp.toRoadId()).orElseThrow();
-            double h = jp.windowHalfMeters();
-            var expStart = JunctionPathBuilder.sampleRoadAt(inRoad, inRoad.getLengthMeters() - h, nodesById);
-            var expEnd = JunctionPathBuilder.sampleRoadAt(outRoad, h, nodesById);
+            double hIn = jp.windowHalfMeters();
+            double hOut = jp.exitWindowMeters();
+            var expStart = JunctionPathBuilder.sampleRoadAt(inRoad, inRoad.getLengthMeters() - hIn, nodesById);
+            var expEnd = JunctionPathBuilder.sampleRoadAt(outRoad, hOut, nodesById);
             double dStart = Math.hypot(p0.x() - expStart.pt().x(), p0.y() - expStart.pt().y());
             double dEnd = Math.hypot(pN.x() - expEnd.pt().x(), pN.y() - expEnd.pt().y());
             assertTrue(dStart <= 0.1, "Start endpoint > 0.1 m from road on " + jp.id() + ": " + dStart);
@@ -89,7 +90,7 @@ class JunctionPathBuilderTest {
                 if (jp.id().startsWith("JP_" + iid + "_")) {
                     aIn = jp.windowHalfMeters();
                     maxP = Math.max(maxP, jp.length());
-                    maxRatio = Math.max(maxRatio, jp.length() / (2.0 * jp.windowHalfMeters()));
+                    maxRatio = Math.max(maxRatio, jp.length() / (jp.windowHalfMeters() + jp.exitWindowMeters()));
                 }
             }
             System.out.printf("JP_STATS %s a_in=%.2f P=%.2f max_ratio=%.2f%n", iid, aIn, maxP, maxRatio);

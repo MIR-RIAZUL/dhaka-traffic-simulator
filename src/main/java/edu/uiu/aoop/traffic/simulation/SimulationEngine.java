@@ -995,10 +995,10 @@ public class SimulationEngine {
             String prevRoadId = route.get(idx - 1);
             JunctionPath candidate = network.getJunctionPath(prevRoadId, curRoadId).orElse(null);
             if (candidate != null) {
-                double h = candidate.windowHalfMeters();
-                if (pos < h) {
+                double bOut = candidate.exitWindowMeters();
+                if (pos < bOut) {
                     jp = candidate;
-                    dInWindow = h + Math.max(0.0, pos);
+                    dInWindow = candidate.windowHalfMeters() + Math.max(0.0, pos);
                 }
             }
         }
@@ -1007,7 +1007,7 @@ public class SimulationEngine {
             return null;
         }
 
-        double w = 2.0 * jp.windowHalfMeters();
+        double w = jp.windowHalfMeters() + jp.exitWindowMeters();
         double u = w > 1e-6 ? Math.max(0.0, Math.min(1.0, dInWindow / w)) : 0.0;
         double curLat = v.getEffectiveLateralOffset();
         GlideEntry prevEntry = glideEntries.get(v.getId());
