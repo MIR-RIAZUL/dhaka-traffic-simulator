@@ -98,6 +98,7 @@ const barOptions: ChartOptions<"bar"> = {
 
 export function DashboardPanel() {
   const simState = useSimStore((s) => s.simState);
+  const activeSceneId = useSimStore((s) => s.activeSceneId);
   const setSimState = useSimStore((s) => s.setSimState);
   const chartHistory = useSimStore((s) => s.chartHistory);
   const sweep24h = useSimStore((s) => s.sweep24h);
@@ -119,6 +120,10 @@ export function DashboardPanel() {
   const [configName, setConfigName] = useState("");
   const [compareRes, setCompareRes] = useState<ComparisonResult | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
+  const [phaseTracker, setPhaseTracker] = useState<{ key: string; startSimSec: number }>({
+    key: "",
+    startSimSec: 0,
+  });
 
   const refreshRefs = () => api.listReferences().then(setReferences).catch(() => {});
   const refreshConfigs = () => api.listConfigs().then(setConfigs).catch(() => {});
@@ -249,11 +254,53 @@ export function DashboardPanel() {
 
   const activeScenarios = new Set(simState?.activeScenarios || []);
 
+  const sceneIntersectionId =
+    activeSceneId === "S_FARMGATE"
+      ? "I_FARMGATE"
+      : activeSceneId === "S_KARWAN_BAZAR"
+        ? "I_KARWAN_BAZAR"
+        : activeSceneId === "S_BANGLA_MOTOR"
+          ? "I_BANGLA_MOTOR"
+          : activeSceneId === "S_SHAHBAG"
+            ? "I_SHAHBAG"
+            : null;
+  const activeSignal =
+    (sceneIntersectionId
+      ? simState?.signals?.find((s) => s.intersectionId === sceneIntersectionId)
+      : simState?.signals?.[0]) || null;
+  const greenApproaches = activeSignal
+    ? Object.entries(activeSignal.approachPhases)
+        .filter(([, ph]) => ph === "GREEN" || ph === "YELLOW")
+        .map(([road, ph]) => `${road.replace(/^R_/, "")}:${ph}`)
+    : [];
+  const activePhaseLabel = activeSignal
+    ? activeSignal.policeOverride
+      ? "POLICE"
+      : greenApproaches.length > 0
+        ? greenApproaches[0]
+        : "ALL RED"
+    : "—";
+  const phaseKey = `${activeSignal?.intersectionId || ""}:${activePhaseLabel}`;
+  useEffect(() => {
+    if (simState && phaseKey !== phaseTracker.key) {
+      setPhaseTracker({ key: phaseKey, startSimSec: simState.simTimeSeconds });
+    }
+  }, [phaseKey, phaseTracker.key, simState]);
+  const phaseElapsed = simState ? Math.max(0, simState.simTimeSeconds - phaseTracker.startSimSec) : 0;
+  const phaseNominalDur = activePhaseLabel.endsWith(":YELLOW") ? 3 : 30;
+  const phaseRemainingSec = Math.max(0, Math.round(phaseNominalDur - phaseElapsed));
+
   return (
     <aside className={styles.dashboard}>
       <div>
         <div className={styles.sectionTitle}>Live Corridor Metrics</div>
         <div className={styles.cards}>
+          <div className={styles.card}>
+            <div className={styles.cardLabel}>Scene Signal</div>
+            <div className={styles.cardValue} style={{ fontSize: "0.78rem" }}>
+              {activeSignal ? `${activePhaseLabel} (~${phaseRemainingSec}s)` : "No signal"}
+            </div>
+          </div>
           <div className={styles.card}>
             <div className={styles.cardLabel}>Avg Speed</div>
             <div className={styles.cardValue}>{(m?.avgSpeedKmh ?? 0).toFixed(1)} km/h</div>

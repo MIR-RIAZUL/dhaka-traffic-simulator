@@ -17,10 +17,12 @@ export function SceneToolbar() {
   const showCongestion = useSimStore((s) => s.showCongestion);
   const showTimers = useSimStore((s) => s.showTimers);
   const showFps = useSimStore((s) => s.showFps);
+  const showCollisionBoxes = useSimStore((s) => s.showCollisionBoxes);
   const setShowLanes = useSimStore((s) => s.setShowLanes);
   const setShowCongestion = useSimStore((s) => s.setShowCongestion);
   const setShowTimers = useSimStore((s) => s.setShowTimers);
   const setShowFps = useSimStore((s) => s.setShowFps);
+  const setShowCollisionBoxes = useSimStore((s) => s.setShowCollisionBoxes);
 
   const [dayType, setDayType] = useState<DayType>("WEEKDAY");
   const [clockVal, setClockVal] = useState("09:00");
@@ -135,6 +137,14 @@ export function SceneToolbar() {
             onChange={(e) => setShowFps(e.target.checked)}
           />
           FPS
+        </label>
+        <label className={styles.toggleLabel}>
+          <input
+            type="checkbox"
+            checked={showCollisionBoxes}
+            onChange={(e) => setShowCollisionBoxes(e.target.checked)}
+          />
+          Show collision boxes
         </label>
       </div>
     </div>

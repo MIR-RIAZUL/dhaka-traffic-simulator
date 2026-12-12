@@ -5,9 +5,11 @@ import edu.uiu.aoop.traffic.config.CoordinateConverter.LatLon;
 import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.factory.VehicleSpawner;
 import edu.uiu.aoop.traffic.model.Intersection;
+import edu.uiu.aoop.traffic.model.JunctionPath;
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
+import edu.uiu.aoop.traffic.model.RoadPoint;
 import edu.uiu.aoop.traffic.observer.MetricsCollector;
 import edu.uiu.aoop.traffic.observer.SimulationListener;
 import edu.uiu.aoop.traffic.pedestrian.Pedestrian;
@@ -103,6 +105,10 @@ public class SimulationEngine {
     private double spawnRateMultiplierOverride = 1.0;
     private boolean headlessFastMode = false;
     private volatile boolean startEmpty = false;
+    private volatile boolean visualJunctionGlide = true;
+    private final Map<String, GlideEntry> glideEntries = new HashMap<>();
+
+    private record GlideEntry(String pathId, double entryLatOffset) {}
     private volatile boolean warmingUp = false;
     private volatile int warmStartProgress = 0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
@@ -296,6 +302,7 @@ public class SimulationEngine {
         warmStartProgress = 0;
         running = false;
         vehicles.clear();
+        glideEntries.clear();
         pedestrianManager.reset();
         spatialGrid.rebuild(vehicles);
         spawner.reset();
@@ -923,7 +930,18 @@ public class SimulationEngine {
     }
 
     private VehicleSnapshot toSnapshot(Vehicle v) {
-        LatLon geo = coordinateConverter.toLatLon(v.getX(), v.getY());
+        double renderX = v.getX();
+        double renderY = v.getY();
+        double renderHeading = v.getHeading();
+        if (visualJunctionGlide) {
+            double[] glided = computeGlidedRenderPose(v);
+            if (glided != null) {
+                renderX = glided[0];
+                renderY = glided[1];
+                renderHeading = glided[2];
+            }
+        }
+        LatLon geo = coordinateConverter.toLatLon(renderX, renderY);
         return new VehicleSnapshot(
                 v.getId(),
                 v.getType(),
@@ -931,7 +949,7 @@ public class SimulationEngine {
                 v.getDriverStyle().getName(),
                 Math.round(geo.lat() * 1_000_000.0) / 1_000_000.0,
                 Math.round(geo.lon() * 1_000_000.0) / 1_000_000.0,
-                Math.round(v.getHeading() * 100.0) / 100.0,
+                Math.round(renderHeading * 100.0) / 100.0,
                 Math.round(v.getSpeed() * 3.6 * 10.0) / 10.0,
                 v.getLength(),
                 v.getWidth(),
@@ -939,6 +957,87 @@ public class SimulationEngine {
                 v.getCurrentRoadId(),
                 v.getLane(),
                 Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0);
+    }
+
+    public boolean isVisualJunctionGlide() {
+        return visualJunctionGlide;
+    }
+
+    public void setVisualJunctionGlide(boolean visualJunctionGlide) {
+        this.visualJunctionGlide = visualJunctionGlide;
+    }
+
+    private double[] computeGlidedRenderPose(Vehicle v) {
+        List<String> route = v.getRoute();
+        int idx = v.getRouteIndex();
+        String curRoadId = v.getCurrentRoadId();
+        Road curRoad = network.getRoad(curRoadId).orElse(null);
+        if (curRoad == null || route.isEmpty()) {
+            return null;
+        }
+        double pos = v.getPositionAlongRoad();
+        JunctionPath jp = null;
+        double dInWindow = 0.0;
+
+        if (idx + 1 < route.size()) {
+            String nextRoadId = route.get(idx + 1);
+            JunctionPath candidate = network.getJunctionPath(curRoadId, nextRoadId).orElse(null);
+            if (candidate != null) {
+                double h = candidate.windowHalfMeters();
+                double distToEnd = curRoad.getLengthMeters() - pos;
+                if (distToEnd < h) {
+                    jp = candidate;
+                    dInWindow = Math.max(0.0, h - distToEnd);
+                }
+            }
+        }
+        if (jp == null && idx > 0) {
+            String prevRoadId = route.get(idx - 1);
+            JunctionPath candidate = network.getJunctionPath(prevRoadId, curRoadId).orElse(null);
+            if (candidate != null) {
+                double h = candidate.windowHalfMeters();
+                if (pos < h) {
+                    jp = candidate;
+                    dInWindow = h + Math.max(0.0, pos);
+                }
+            }
+        }
+        if (jp == null || jp.points().size() < 2) {
+            glideEntries.remove(v.getId());
+            return null;
+        }
+
+        double w = 2.0 * jp.windowHalfMeters();
+        double u = w > 1e-6 ? Math.max(0.0, Math.min(1.0, dInWindow / w)) : 0.0;
+        double curLat = v.getEffectiveLateralOffset();
+        GlideEntry prevEntry = glideEntries.get(v.getId());
+        if (prevEntry == null || !prevEntry.pathId().equals(jp.id())) {
+            prevEntry = new GlideEntry(jp.id(), curLat);
+            glideEntries.put(v.getId(), prevEntry);
+        }
+        double latOffset = (1.0 - u) * prevEntry.entryLatOffset() + u * curLat;
+
+        double targetArc = u * jp.length();
+        List<RoadPoint> pts = jp.points();
+        double walked = 0.0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            RoadPoint a = pts.get(i);
+            RoadPoint b = pts.get(i + 1);
+            double dx = b.x() - a.x();
+            double dy = b.y() - a.y();
+            double segLen = Math.hypot(dx, dy);
+            if (walked + segLen >= targetArc || i == pts.size() - 2) {
+                double ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen)) : 0.0;
+                double cx = a.x() + dx * ratio;
+                double cy = a.y() + dy * ratio;
+                double nx = segLen > 1e-6 ? dy / segLen : 0.0;
+                double ny = segLen > 1e-6 ? -dx / segLen : 0.0;
+                double heading = Math.atan2(dy, dx);
+                return new double[] {cx + nx * latOffset, cy + ny * latOffset, heading};
+            }
+            walked += segLen;
+        }
+        return null;
     }
 
     private SimulationSnapshot buildSnapshot() {

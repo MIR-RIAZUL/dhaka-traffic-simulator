@@ -194,13 +194,20 @@ function makeShadowTexture(): Texture {
 function makeHeadlightTexture(): Texture {
   const canvas = document.createElement("canvas");
   canvas.width = 24;
-  canvas.height = 24;
+  canvas.height = 16;
   const ctx = canvas.getContext("2d")!;
-  const grad = ctx.createRadialGradient(4, 12, 1, 12, 12, 12);
-  grad.addColorStop(0, "rgba(254, 240, 138, 0.92)");
+  const grad = ctx.createLinearGradient(0, 8, 22, 8);
+  grad.addColorStop(0, "rgba(254, 240, 138, 0.36)");
+  grad.addColorStop(0.55, "rgba(254, 240, 138, 0.14)");
   grad.addColorStop(1, "rgba(254, 240, 138, 0)");
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 24, 24);
+  ctx.beginPath();
+  ctx.moveTo(0, 6);
+  ctx.lineTo(22, 1);
+  ctx.lineTo(22, 15);
+  ctx.lineTo(0, 10);
+  ctx.closePath();
+  ctx.fill();
   return Texture.from(canvas);
 }
 
