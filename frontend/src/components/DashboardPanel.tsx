@@ -247,7 +247,7 @@ export function DashboardPanel() {
   const qByInt = m?.queueLengthByIntersection || {};
   const queueValues = [
     qByInt["Farmgate"] || 0,
-    qByInt["Karwan Bazar"] || 0,
+    qByInt["Karwan Bazar (SAARC Fountain)"] ?? qByInt["Karwan Bazar"] ?? 0,
     qByInt["Bangla Motor"] || 0,
     qByInt["Shahbag"] || 0,
   ];
@@ -255,14 +255,14 @@ export function DashboardPanel() {
   const activeScenarios = new Set(simState?.activeScenarios || []);
 
   const sceneIntersectionId =
-    activeSceneId === "S_FARMGATE"
-      ? "I_FARMGATE"
-      : activeSceneId === "S_KARWAN_BAZAR"
-        ? "I_KARWAN_BAZAR"
-        : activeSceneId === "S_BANGLA_MOTOR"
-          ? "I_BANGLA_MOTOR"
-          : activeSceneId === "S_SHAHBAG"
-            ? "I_SHAHBAG"
+    activeSceneId === "farmgate" || activeSceneId === "S_FARMGATE"
+      ? "I1"
+      : activeSceneId === "karwan-bazar" || activeSceneId === "S_KARWAN_BAZAR"
+        ? "I2"
+        : activeSceneId === "bangla-motor" || activeSceneId === "S_BANGLA_MOTOR"
+          ? "I3"
+          : activeSceneId === "shahbag" || activeSceneId === "S_SHAHBAG"
+            ? "I4"
             : null;
   const activeSignal =
     (sceneIntersectionId

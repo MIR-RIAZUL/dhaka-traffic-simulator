@@ -405,15 +405,17 @@ export class SceneRenderer {
     const qMap = state.metrics?.queueLengthByIntersection || {};
     const jNameMap: Record<string, string> = {
       I_FARMGATE: "Farmgate",
-      I_KARWAN_BAZAR: "Karwan Bazar",
+      I_KARWAN_BAZAR: "Karwan Bazar (SAARC Fountain)",
       I_BANGLA_MOTOR: "Bangla Motor",
       I_SHAHBAG: "Shahbag",
     };
     const qVal =
-      qMap[this.scene.junctionId] ??
-      qMap[jNameMap[this.scene.junctionId]] ??
-      qMap[this.scene.name] ??
-      0;
+      this.scene.id === "corridor"
+        ? Object.values(qMap).reduce((sum, n) => sum + n, 0)
+        : qMap[this.scene.junctionId] ??
+          qMap[jNameMap[this.scene.junctionId]] ??
+          qMap[this.scene.name] ??
+          0;
 
     this.callbacks.onSceneMetrics({
       vehiclesInScene: inSceneCount,
