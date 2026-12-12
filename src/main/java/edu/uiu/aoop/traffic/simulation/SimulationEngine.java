@@ -645,7 +645,8 @@ public class SimulationEngine {
         } else {
             baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
         }
-        baseSpeedMult *= speedScaleMultiplierOverride;
+        // Gentle 12% base speed reduction for calmer, more realistic urban corridor motion
+        baseSpeedMult *= 0.88 * speedScaleMultiplierOverride;
         boolean isNight = simHour >= 20 || simHour < 6;
         if (isNight) {
             baseSpeedMult *= IdmModel.NIGHT_SPEED_MULTIPLIER;
