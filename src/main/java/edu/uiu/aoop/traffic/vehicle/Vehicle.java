@@ -211,7 +211,10 @@ public abstract class Vehicle {
         // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment avoidance)
         if (lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
-        } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65) {
+        } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65
+                && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
+                    || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 18.0)
+                && (type == VehicleType.AMBULANCE || speed > 0.3 || leaderGap > 2.2)) {
             double chaosFactor = chaos.getChaosLevel() / 100.0;
             double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
                     ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
