@@ -1030,9 +1030,18 @@ public class SimulationEngine {
                 double ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen)) : 0.0;
                 double cx = a.x() + dx * ratio;
                 double cy = a.y() + dy * ratio;
-                double nx = segLen > 1e-6 ? dy / segLen : 0.0;
-                double ny = segLen > 1e-6 ? -dx / segLen : 0.0;
-                double heading = Math.atan2(dy, dx);
+                double hCur = Math.atan2(dy, dx);
+                double heading = hCur;
+                if (i + 1 < pts.size() - 1) {
+                    RoadPoint c = pts.get(i + 2);
+                    double hNext = Math.atan2(c.y() - b.y(), c.x() - b.x());
+                    double dH = hNext - hCur;
+                    while (dH > Math.PI) dH -= 2.0 * Math.PI;
+                    while (dH < -Math.PI) dH += 2.0 * Math.PI;
+                    heading = hCur + dH * Math.max(0.0, ratio - 0.5);
+                }
+                double nx = Math.sin(heading);
+                double ny = -Math.cos(heading);
                 return new double[] {cx + nx * latOffset, cy + ny * latOffset, heading};
             }
             walked += segLen;

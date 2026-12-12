@@ -58,10 +58,10 @@ public final class JunctionPathBuilder {
                     SampledPoint inEnd = sampleRoadAt(inRoad, inRoad.getLengthMeters(), nodesById);
                     SampledPoint outStart = sampleRoadAt(outRoad, 0.0, nodesById);
                     double gap = Math.hypot(outStart.pt().x() - inEnd.pt().x(), outStart.pt().y() - inEnd.pt().y());
-                    double ringExtra = isRoundabout && ring != null ? ring.getLengthMeters() * 0.25 : 0.0;
+                    double ringExtra = isRoundabout && ring != null ? ring.getLengthMeters() * 0.75 : 0.0;
                     double bOut = Math.max(
                             aIn,
-                            Math.min(outRoad.getLengthMeters() * 0.55, aIn + gap * 0.9 + ringExtra));
+                            Math.min(outRoad.getLengthMeters() * 0.85, aIn + gap * 0.9 + ringExtra));
                     SampledPoint start = sampleRoadAt(inRoad, inRoad.getLengthMeters() - aIn, nodesById);
                     SampledPoint end = sampleRoadAt(outRoad, bOut, nodesById);
 
