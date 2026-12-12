@@ -601,6 +601,14 @@ public abstract class Vehicle {
         return route;
     }
 
+    public int getRouteIndex() {
+        return routeIndex;
+    }
+
+    public double getEffectiveLateralOffset() {
+        return lateralOffsetMeters + lateralDriftMeters;
+    }
+
     public String getCurrentRoadId() {
         return currentRoadId;
     }
