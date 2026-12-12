@@ -60,6 +60,14 @@ public final class JunctionPathBuilder {
                     double gap = Math.hypot(outStart.pt().x() - inEnd.pt().x(), outStart.pt().y() - inEnd.pt().y());
                     double ringExtra = isRoundabout && ring != null ? ring.getLengthMeters() * 0.75 : 0.0;
                     double baseOut = Math.max(2.0, Math.min(aIn, outRoad.getLengthMeters() / 3.0));
+                    if (isRoundabout) {
+                        baseOut = Math.max(baseOut, Math.min(outRoad.getLengthMeters() * 0.4, 32.0));
+                    } else {
+                        double projOut = projectDistAlong(outRoad, inEnd.pt(), nodesById);
+                        if (projOut > baseOut && projOut + 15.0 < outRoad.getLengthMeters() * 0.65) {
+                            baseOut = projOut + 15.0;
+                        }
+                    }
                     double bOut = Math.max(
                             baseOut,
                             Math.min(outRoad.getLengthMeters() * 0.85, aIn + gap * 0.9 + ringExtra));
@@ -213,7 +221,7 @@ public final class JunctionPathBuilder {
             RoadPoint rp = ringPts.get(idx);
             double dStart = Math.hypot(rp.x() - start.x(), rp.y() - start.y());
             double dEnd = Math.hypot(rp.x() - end.x(), rp.y() - end.y());
-            if (dStart > 3.0 && dEnd > 3.0
+            if (dStart > 6.0 && dEnd > 6.0
                     && (ringArc.isEmpty() || Math.hypot(rp.x() - ringArc.get(ringArc.size() - 1).x(), rp.y() - ringArc.get(ringArc.size() - 1).y()) > 1.5)) {
                 ringArc.add(rp);
                 ringIndices.add(idx);
@@ -266,6 +274,40 @@ public final class JunctionPathBuilder {
             }
         }
         return best;
+    }
+
+    private static double projectDistAlong(Road road, RoadPoint pt, Map<String, Node> nodesById) {
+        List<RoadPoint> pts = road.getShapePoints();
+        if (pts.size() < 2) {
+            Node from = nodesById.get(road.getFromNodeId());
+            Node to = nodesById.get(road.getToNodeId());
+            if (from == null || to == null) {
+                return 0.0;
+            }
+            pts = List.of(
+                    new RoadPoint(from.getX(), from.getY(), from.getLat(), from.getLon()),
+                    new RoadPoint(to.getX(), to.getY(), to.getLat(), to.getLon()));
+        }
+        double bestD = Double.POSITIVE_INFINITY;
+        double bestS = 0.0;
+        double walked = 0.0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            RoadPoint a = pts.get(i);
+            RoadPoint b = pts.get(i + 1);
+            double dx = b.x() - a.x();
+            double dy = b.y() - a.y();
+            double segLen = Math.hypot(dx, dy);
+            if (segLen > 1e-6) {
+                double t = Math.max(0.0, Math.min(1.0, ((pt.x() - a.x()) * dx + (pt.y() - a.y()) * dy) / (segLen * segLen)));
+                double d = Math.hypot(pt.x() - (a.x() + t * dx), pt.y() - (a.y() + t * dy));
+                if (d < bestD) {
+                    bestD = d;
+                    bestS = walked + t * segLen;
+                }
+            }
+            walked += segLen;
+        }
+        return bestS;
     }
 
     private static double normalizeAngle(double a) {
