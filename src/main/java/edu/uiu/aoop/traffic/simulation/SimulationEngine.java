@@ -699,6 +699,40 @@ public class SimulationEngine {
                     ? vehicle.getRoute().get(nextIdx)
                     : null;
             Road nextRoadObj = nextRoadId != null ? network.getRoad(nextRoadId).orElse(null) : null;
+            // Right-turn oncoming-flow yield in LHT at signalized junctions (I1, I3, I4)
+            if (phase == SignalPhase.GREEN && nextRoadObj != null && signal != null
+                    && !"I2".equals(signal.getIntersectionId())
+                    && !"I_KARWAN_BAZAR".equals(signal.getIntersectionId())
+                    && !signal.isPoliceOverrideActive()
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
+                Node fromN = network.getNode(road.getFromNodeId()).orElse(null);
+                Node toN = network.getNode(road.getToNodeId()).orElse(null);
+                Node nextToN = network.getNode(nextRoadObj.getToNodeId()).orElse(null);
+                if (fromN != null && toN != null && nextToN != null) {
+                    double dx1 = toN.getX() - fromN.getX();
+                    double dy1 = toN.getY() - fromN.getY();
+                    double dx2 = nextToN.getX() - toN.getX();
+                    double dy2 = nextToN.getY() - toN.getY();
+                    double l1 = Math.hypot(dx1, dy1);
+                    double l2 = Math.hypot(dx2, dy2);
+                    double cross = (l1 > 1e-3 && l2 > 1e-3) ? (dx1 * dy2 - dy1 * dx2) / (l1 * l2) : 0.0;
+                    if (cross > 0.35) {
+                        for (Vehicle other : spatialGrid.queryNearby(toN.getX(), toN.getY(), 26.0)) {
+                            if (other != vehicle
+                                    && !other.getCurrentRoadId().equals(road.getId())
+                                    && !other.getCurrentRoadId().equals(nextRoadId)
+                                    && other.getSpeed() > 1.5) {
+                                Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
+                                if (otherRoad != null && otherRoad.getToNodeId().equals(road.getToNodeId())
+                                        && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 25.0) {
+                                    phase = SignalPhase.RED;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
             if (downstreamClear && phase == SignalPhase.RED
