@@ -1,6 +1,6 @@
 # Dhaka Traffic Chaos Simulator
 
-A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Avenue** corridor (**Farmgate → Karwan Bazar → Bangla Motor → Shahbag**) in Dhaka, Bangladesh, built with **Java 17 / Spring Boot 3.5.3** and a **React 18 + TypeScript + PixiJS v8 (WebGL) + Chart.js** web interface.
+A real-time, microscopic urban traffic simulator for the **Kazi Nazrul Islam Avenue** corridor (**Farmgate → Karwan Bazar → Bangla Motor → Shahbag**) in Dhaka, Bangladesh, built with **Java 17 / Spring Boot 3.5.3** and a **React 18 + TypeScript + PixiJS v8 (WebGL) + Chart.js** live web interface.
 
 ## Key Features
 
