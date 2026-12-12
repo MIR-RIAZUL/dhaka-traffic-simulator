@@ -184,7 +184,8 @@ export type GeoCategory =
   | "bridge_flyover"
   | "railway_metro"
   | "metro_station"
-  | "tree";
+  | "tree"
+  | "poi";
 
 export interface GeoFeature {
   type: "Feature";
@@ -192,6 +193,7 @@ export interface GeoFeature {
     osmId?: number;
     category: GeoCategory;
     name?: string;
+    poiType?: "metro" | "hospital" | "edu" | "park" | "mall" | "landmark";
     highway?: string;
     railway?: string;
     landuse?: string;

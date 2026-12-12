@@ -94,6 +94,8 @@ export class SceneRenderer {
 
   private world = new Container();
   private staticBaseLayer = new Container();
+  private labelsLayer = new Container();
+  private labelEntries: Array<{ obj: Container; minZoom: number; baseScale: number }> = [];
   private dynamicLayer = new Container();
   private congestionLayer = new Graphics();
   private queueLabelsContainer = new Container();
@@ -164,6 +166,7 @@ export class SceneRenderer {
       this.textures = createVehicleTextureBank();
 
       this.world.addChild(this.staticBaseLayer);
+      this.world.addChild(this.labelsLayer);
       this.dynamicLayer.addChild(
         this.congestionLayer,
         this.queueLabelsContainer,
@@ -1434,28 +1437,161 @@ export class SceneRenderer {
       }
     }
 
-    // 6. Crisp WebGL Junction Labels (for all corridor intersections)
+    // 6. Crisp WebGL Junction Labels, Street Names & Landmark POIs (Google-Maps-style)
+    this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.labelEntries = [];
+    const placedLabels: Array<{ x: number; y: number; r: number }> = [];
+    const canPlaceLabel = (x: number, y: number, r: number) => {
+      for (const p of placedLabels) {
+        if (Math.hypot(p.x - x, p.y - y) < p.r + r) return false;
+      }
+      placedLabels.push({ x, y, r });
+      return true;
+    };
+
     if (this.network) {
       const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
       for (const inter of this.network.intersections) {
         const node = nodeById.get(inter.nodeId);
         if (!node) continue;
         const cp = this.latLonToMeters(node.lat, node.lon);
+        placedLabels.push({ x: cp.x, y: cp.y, r: 55 });
         const txt = new Text({
           text: inter.name || inter.id,
           style: new TextStyle({
             fontFamily: "Inter, system-ui, sans-serif",
             fontSize: 13,
-            fontWeight: "600",
+            fontWeight: "700",
             fill: 0xf8fafc,
-            stroke: { color: 0x0f172a, width: 3.5 },
+            stroke: { color: 0x0f172a, width: 3.8 },
           }),
         });
-        txt.scale.set(0.32);
-        txt.position.set(cp.x + 6, cp.y - 8);
-        this.staticBaseLayer.addChild(txt);
+        txt.anchor.set(0, 0.5);
+        txt.position.set(cp.x + 8, cp.y - 8);
+        this.labelsLayer.addChild(txt);
+        this.labelEntries.push({ obj: txt, minZoom: 0, baseScale: 1.0 });
       }
     }
+
+    if (this.geoJson?.features) {
+      // 6a. Landmark & MRT Station POI Badges
+      const poiMeta: Record<string, { color: number; glyph: string; minZoom: number; prio: number }> = {
+        metro: { color: 0x0284c7, glyph: "M", minZoom: 0, prio: 1 },
+        park: { color: 0x16a34a, glyph: "P", minZoom: 0, prio: 2 },
+        hospital: { color: 0xdc2626, glyph: "H", minZoom: 0.85, prio: 3 },
+        edu: { color: 0x7c3aed, glyph: "U", minZoom: 1.05, prio: 4 },
+        mall: { color: 0xd97706, glyph: "S", minZoom: 1.15, prio: 5 },
+        landmark: { color: 0x334155, glyph: "★", minZoom: 1.0, prio: 4 },
+      };
+
+      const pois = this.geoJson.features
+        .filter((f) => f.properties.category === "poi" && f.geometry.type === "Point" && f.properties.name)
+        .sort((a, b) => {
+          const pa = poiMeta[a.properties.poiType || "landmark"]?.prio ?? 9;
+          const pb = poiMeta[b.properties.poiType || "landmark"]?.prio ?? 9;
+          return pa - pb;
+        });
+
+      for (const f of pois) {
+        const coords = (f.geometry as { type: "Point"; coordinates: [number, number] }).coordinates;
+        const p = this.latLonToMeters(coords[1], coords[0]);
+        const pt = f.properties.poiType || "landmark";
+        const meta = poiMeta[pt] || poiMeta.landmark;
+        const minGap = pt === "metro" || pt === "park" ? 65 : 48;
+        if (!canPlaceLabel(p.x, p.y, minGap)) continue;
+
+        const grp = new Container();
+        grp.position.set(p.x, p.y);
+
+        const badge = new Graphics();
+        badge.circle(0, 0, 7.5).fill(meta.color).stroke({ width: 1.5, color: 0xffffff });
+        grp.addChild(badge);
+
+        const glyphTxt = new Text({
+          text: meta.glyph,
+          style: new TextStyle({
+            fontFamily: "Inter, system-ui, sans-serif",
+            fontSize: 9,
+            fontWeight: "700",
+            fill: 0xffffff,
+          }),
+        });
+        glyphTxt.anchor.set(0.5);
+        grp.addChild(glyphTxt);
+
+        const nameTxt = new Text({
+          text: f.properties.name || "",
+          style: new TextStyle({
+            fontFamily: "Inter, system-ui, sans-serif",
+            fontSize: 11,
+            fontWeight: "600",
+            fill: pt === "park" ? 0x14532d : pt === "metro" ? 0x0369a1 : 0x1e293b,
+            stroke: { color: 0xf8fafc, width: 3.4 },
+          }),
+        });
+        nameTxt.anchor.set(0, 0.5);
+        nameTxt.position.set(10, 0);
+        grp.addChild(nameTxt);
+
+        this.labelsLayer.addChild(grp);
+        this.labelEntries.push({ obj: grp, minZoom: meta.minZoom, baseScale: 0.92 });
+      }
+
+      // 6b. Street Name Labels along major OSM roads
+      const bestRoadByName = new Map<string, { name: string; hw: string; len: number; mx: number; my: number; angle: number }>();
+      for (const f of this.geoJson.features) {
+        if (f.properties.category !== "other_road" || f.geometry.type !== "LineString") continue;
+        const nm = (f.properties.name || "").trim();
+        const hw = f.properties.highway || "";
+        if (!nm || nm.length > 32) continue;
+        if (hw === "service" || hw.endsWith("_link")) continue;
+        const coords = f.geometry.coordinates;
+        if (coords.length < 2) continue;
+        let totalLen = 0;
+        for (let i = 0; i < coords.length - 1; i++) {
+          const a = this.latLonToMeters(coords[i][1], coords[i][0]);
+          const b = this.latLonToMeters(coords[i + 1][1], coords[i + 1][0]);
+          totalLen += Math.hypot(b.x - a.x, b.y - a.y);
+        }
+        if (totalLen < 55) continue;
+        const midIdx = Math.floor((coords.length - 1) / 2);
+        const ma = this.latLonToMeters(coords[midIdx][1], coords[midIdx][0]);
+        const mb = this.latLonToMeters(coords[midIdx + 1][1], coords[midIdx + 1][0]);
+        let angle = Math.atan2(mb.y - ma.y, mb.x - ma.x);
+        if (angle > Math.PI / 2) angle -= Math.PI;
+        if (angle < -Math.PI / 2) angle += Math.PI;
+        const prev = bestRoadByName.get(nm);
+        if (!prev || totalLen > prev.len) {
+          bestRoadByName.set(nm, { name: nm, hw, len: totalLen, mx: (ma.x + mb.x) / 2, my: (ma.y + mb.y) / 2, angle });
+        }
+      }
+
+      const hwPrio = (hw: string) =>
+        hw === "trunk" || hw === "primary" ? 1 : hw === "secondary" ? 2 : hw === "tertiary" ? 3 : 4;
+      const sortedStreets = Array.from(bestRoadByName.values()).sort((a, b) => hwPrio(a.hw) - hwPrio(b.hw) || b.len - a.len);
+
+      for (const st of sortedStreets) {
+        const p = hwPrio(st.hw);
+        const minZoom = p <= 2 ? 0.45 : p === 3 ? 1.15 : 2.1;
+        if (!canPlaceLabel(st.mx, st.my, p <= 2 ? 75 : 55)) continue;
+        const sTxt = new Text({
+          text: st.name,
+          style: new TextStyle({
+            fontFamily: "Inter, system-ui, sans-serif",
+            fontSize: p <= 2 ? 11 : 10,
+            fontWeight: p <= 2 ? "700" : "600",
+            fill: 0xf8fafc,
+            stroke: { color: 0x1e293b, width: 3.2 },
+          }),
+        });
+        sTxt.anchor.set(0.5);
+        sTxt.position.set(st.mx, st.my);
+        sTxt.rotation = st.angle;
+        this.labelsLayer.addChild(sTxt);
+        this.labelEntries.push({ obj: sTxt, minZoom, baseScale: 0.9 });
+      }
+    }
+    this.updateCameraTransform();
   }
 
   private redrawSignalsAndCongestion(): void {
@@ -1820,6 +1956,14 @@ export class SceneRenderer {
     const h = this.host.clientHeight || 600;
     this.world.scale.set(this.pxPerMeter);
     this.world.position.set(w / 2 - this.camX * this.pxPerMeter, h / 2 - this.camY * this.pxPerMeter);
+
+    const invScale = 1 / Math.max(0.45, this.pxPerMeter);
+    for (const entry of this.labelEntries) {
+      entry.obj.visible = this.pxPerMeter >= entry.minZoom;
+      if (entry.obj.visible) {
+        entry.obj.scale.set(invScale * entry.baseScale);
+      }
+    }
   }
 
   private attachInteractions(canvas: HTMLCanvasElement): void {
