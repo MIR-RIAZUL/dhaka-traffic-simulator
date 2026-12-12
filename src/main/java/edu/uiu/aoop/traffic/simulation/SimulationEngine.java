@@ -773,19 +773,23 @@ public class SimulationEngine {
                         break;
                     }
                 }
-                if (downstreamClear && myGlide != null) {
+                if (downstreamClear) {
                     for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
                         String oid = e.getKey();
-                        if (oid.equals(vehicle.getId()) || oid.compareTo(vehicle.getId()) >= 0) {
+                        if (oid.equals(vehicle.getId())) {
                             continue;
                         }
                         double[] og = e.getValue();
+                        if (myGlide == null && og == null) {
+                            continue;
+                        }
                         double dx = og[0] - vx;
                         double dy = og[1] - vy;
                         double fwd = dx * cosH + dy * sinH;
                         double lat = Math.abs(-dx * sinH + dy * cosH);
                         double minLatSep = (vehicle.getWidth() + og[4]) * 0.5 + 0.45;
-                        if (fwd > 0.2 && fwd < og[3] + 2.2 && lat < minLatSep) {
+                        if (fwd > 0.2 && fwd < og[3] + 2.2 && lat < minLatSep
+                                && (myGlide == null || oid.compareTo(vehicle.getId()) < 0)) {
                             downstreamClear = false;
                             phase = SignalPhase.RED;
                             break;

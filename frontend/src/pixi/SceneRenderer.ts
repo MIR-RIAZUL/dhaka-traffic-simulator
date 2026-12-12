@@ -1736,9 +1736,8 @@ export class SceneRenderer {
         const lx = uy;
         const ly = -ux;
         const isRing = inter.id === "I2" || inter.id === "I_KARWAN_BAZAR";
-        const defaultStop = isRing ? 26.5 : 14.5;
-        const rawSetback = setbackByRoadId.get(roadId);
-        const stopDist = Math.max(defaultStop, rawSetback ?? defaultStop);
+        const defaultStop = isRing ? 26.5 : 12.0;
+        const stopDist = defaultStop;
         const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
         const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
         const rw = road.lanes * 3.0;
