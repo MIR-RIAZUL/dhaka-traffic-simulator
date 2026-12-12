@@ -83,8 +83,8 @@ function drawPolyline(g: Graphics, pts: Array<{ x: number; y: number }>): void {
 const CORRIDOR_LAT = 23.748325;
 const CORRIDOR_LON = 90.39292;
 const CORRIDOR_COS_LAT = Math.cos((CORRIDOR_LAT * Math.PI) / 180);
-const CORRIDOR_HALF_W = 700;
-const CORRIDOR_HALF_H = 1600;
+const CORRIDOR_HALF_W = 1400;
+const CORRIDOR_HALF_H = 1800;
 
 export class SceneRenderer {
   private app: Application | null = null;
@@ -444,20 +444,25 @@ export class SceneRenderer {
     if (!this.app || !this.scene) return;
     this.staticBaseLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
-    const rTotal = 2000;
+    const rTotal = 2500;
     const tileW = 700;
-    const tileH = 800;
-    const pxPerM = 2.4;
+    const tileH = 900;
+    const pxPerM = 2.0;
 
     const groundTile = document.createElement("canvas");
-    groundTile.width = 48;
-    groundTile.height = 48;
+    groundTile.width = 128;
+    groundTile.height = 128;
     const gctx = groundTile.getContext("2d")!;
-    gctx.fillStyle = "#dfdfdc";
-    gctx.fillRect(0, 0, 48, 48);
-    for (let i = 0; i < 160; i++) {
-      gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)";
-      gctx.fillRect((i * 13) % 48, (i * 23) % 48, 2, 2);
+    gctx.fillStyle = "#dbd9d2";
+    gctx.fillRect(0, 0, 128, 128);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 650; i++) {
+      gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.03)";
+      gctx.fillRect(Math.floor(rand() * 128), Math.floor(rand() * 128), 2, 2);
     }
 
     const featureBounds = (this.geoJson?.features || []).map((f) => {
@@ -466,6 +471,8 @@ export class SceneRenderer {
           ? f.geometry.coordinates[0]
           : f.geometry.type === "LineString"
           ? f.geometry.coordinates
+          : f.geometry.type === "Point"
+          ? [f.geometry.coordinates]
           : [];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const c of coords) {
@@ -478,8 +485,8 @@ export class SceneRenderer {
       return { f, minX, maxX, minY, maxY };
     });
 
-    const xTiles = [-700, 0];
-    const yTiles = [-1600, -800, 0, 800];
+    const xTiles = [-1400, -700, 0, 700];
+    const yTiles = [-1800, -900, 0, 900];
 
     for (const x0 of xTiles) {
       for (const y0 of yTiles) {
@@ -511,12 +518,19 @@ export class SceneRenderer {
             });
           };
 
-          // Parks
-          ctx.fillStyle = "#cfe1cf";
-          ctx.strokeStyle = "#b4ccb4";
-          ctx.lineWidth = 0.6;
+          // Urban landuse blocks (residential, commercial, campus, hospital)
+          const landuseFill = (lu: string): string => {
+            if (lu === "commercial" || lu === "retail" || lu === "marketplace") return "#d6d0c6";
+            if (lu === "university" || lu === "college" || lu === "school" || lu === "education") return "#d6dbc8";
+            if (lu === "hospital") return "#dcd3d2";
+            if (lu === "industrial") return "#cecfd1";
+            return "#d4d2cb";
+          };
+          ctx.strokeStyle = "#c4c2ba";
+          ctx.lineWidth = 0.8;
           for (const f of tileFeatures) {
-            if (f.properties.category === "park" && f.geometry.type === "Polygon") {
+            if (f.properties.category === "landuse" && f.geometry.type === "Polygon") {
+              ctx.fillStyle = landuseFill(f.properties.landuse || "");
               traceGeo(f.geometry.coordinates[0]);
               ctx.closePath();
               ctx.fill();
@@ -524,21 +538,89 @@ export class SceneRenderer {
             }
           }
 
-          // Water
-          ctx.fillStyle = "#bfd6e8";
-          ctx.strokeStyle = "#9abdd8";
+          // Parks + natural tree canopies
+          for (const f of tileFeatures) {
+            if (f.properties.category === "park" && f.geometry.type === "Polygon") {
+              const ringCoords = f.geometry.coordinates[0];
+              ctx.fillStyle = "#c3d8b8";
+              ctx.strokeStyle = "#9fbc94";
+              ctx.lineWidth = 0.8;
+              traceGeo(ringCoords);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+
+              // Scatter realistic tree clusters inside large parks
+              let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+              for (const c of ringCoords) {
+                const p = this.latLonToMeters(c[1], c[0]);
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+              }
+              const areaApprox = (maxX - minX) * (maxY - minY);
+              if (areaApprox > 450) {
+                const step = 16;
+                const treePal = ["#5a8f4d", "#4c7d40", "#6c9e5b"];
+                ctx.save();
+                traceGeo(ringCoords);
+                ctx.closePath();
+                ctx.clip();
+                let ti = (f.properties.osmId || 17) >>> 0;
+                for (let gx = minX + 6; gx < maxX - 4; gx += step) {
+                  for (let gy = minY + 6; gy < maxY - 4; gy += step) {
+                    ti = (ti * 1664525 + 1013904223) >>> 0;
+                    if ((ti % 10) < 4) continue;
+                    const jx = gx + ((ti % 9) - 4) * 1.1;
+                    const jy = gy + (((ti >> 4) % 9) - 4) * 1.1;
+                    const r = 2.6 + ((ti >> 8) % 3) * 0.9;
+                    ctx.fillStyle = "rgba(18, 26, 18, 0.22)";
+                    ctx.beginPath();
+                    ctx.arc(jx + 1.0, jy + 1.2, r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = treePal[ti % treePal.length];
+                    ctx.beginPath();
+                    ctx.arc(jx, jy, r, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                }
+                ctx.restore();
+              }
+            }
+          }
+
+          // Individual OSM trees (natural=tree)
+          for (const f of tileFeatures) {
+            if (f.properties.category === "tree" && f.geometry.type === "Point") {
+              const p = this.latLonToMeters(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+              const r = 2.6 + ((f.properties.osmId || 0) % 3) * 0.6;
+              ctx.fillStyle = "rgba(18, 24, 18, 0.22)";
+              ctx.beginPath();
+              ctx.arc(p.x + 0.9, p.y + 1.1, r, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = "#568a49";
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // Water with natural bank shoreline
+          ctx.fillStyle = "#8fbcd4";
+          ctx.strokeStyle = "#76a3bc";
           ctx.lineCap = "round";
           for (const f of tileFeatures) {
             if (f.properties.category !== "water") continue;
             if (f.geometry.type === "Polygon") {
-              ctx.lineWidth = 0.8;
+              ctx.lineWidth = 1.6;
               traceGeo(f.geometry.coordinates[0]);
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
-            } else {
-              ctx.lineWidth = 2.5;
-              ctx.strokeStyle = "#bfd6e8";
+            } else if (f.geometry.type === "LineString") {
+              ctx.lineWidth = 3.2;
+              ctx.strokeStyle = "#8fbcd4";
               traceGeo(f.geometry.coordinates);
               ctx.stroke();
             }
@@ -556,32 +638,32 @@ export class SceneRenderer {
             return { h, levels };
           };
 
-          ctx.fillStyle = "rgba(18, 20, 22, 0.18)";
+          ctx.fillStyle = "rgba(16, 18, 20, 0.15)";
           for (const f of tileFeatures) {
             if (f.properties.category === "building" && f.geometry.type === "Polygon") {
               const { levels } = buildingInfo(f);
-              const offD = 0.7 + levels * 0.42;
+              const offD = 0.8 + levels * 0.48;
               traceGeo(f.geometry.coordinates[0], offD, offD);
               ctx.closePath();
               ctx.fill();
             }
           }
 
-          // Buildings: darker outline, varied roof colours, small rooftop details
-          const roofPalette = ["#b8bab6", "#d2c5b0", "#c0846b", "#9aa5b1"];
-          ctx.strokeStyle = "#6b6e72";
-          ctx.lineWidth = 0.65;
+          // Buildings: weathered Dhaka roof tones, soft outlines, inner parapet rim, rooftop details
+          const roofPalette = ["#c4c3be", "#b8b6b0", "#cec4b2", "#b88972", "#9da6ae", "#aeb4ba"];
           for (const f of tileFeatures) {
             if (f.properties.category === "building" && f.geometry.type === "Polygon") {
               const ringCoords = f.geometry.coordinates[0];
               const { h, levels } = buildingInfo(f);
               ctx.fillStyle = roofPalette[h % roofPalette.length];
+              ctx.strokeStyle = "#8a8984";
+              ctx.lineWidth = 0.45;
               traceGeo(ringCoords);
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
 
-              // Small rooftop detail (HVAC unit / water tank) when polygon is large enough
+              // Rooftop parapet & details when polygon is large enough
               if (ringCoords.length >= 4) {
                 let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
                 for (const c of ringCoords) {
@@ -593,15 +675,26 @@ export class SceneRenderer {
                 }
                 const bw = maxX - minX;
                 const bh = maxY - minY;
-                if (bw > 7 && bh > 7) {
+                if (bw > 8 && bh > 8) {
+                  ctx.save();
+                  traceGeo(ringCoords);
+                  ctx.closePath();
+                  ctx.clip();
+                  ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+                  ctx.lineWidth = 1.6;
+                  traceGeo(ringCoords);
+                  ctx.closePath();
+                  ctx.stroke();
+                  ctx.restore();
+
                   const cx = (minX + maxX) / 2 + ((h % 3) - 1) * 0.9;
                   const cy = (minY + maxY) / 2 + (((h >> 2) % 3) - 1) * 0.9;
-                  ctx.fillStyle = "rgba(30, 32, 34, 0.22)";
+                  ctx.fillStyle = "rgba(24, 26, 28, 0.2)";
                   ctx.fillRect(cx - 0.8 + 0.35, cy - 0.6 + 0.35, 1.8, 1.4);
                   ctx.fillStyle = levels >= 5 ? "#8b8f94" : "#a3a6a1";
                   ctx.fillRect(cx - 0.8, cy - 0.6, 1.8, 1.4);
                   if (h % 2 === 0) {
-                    ctx.fillStyle = "#5f6368";
+                    ctx.fillStyle = "#62666b";
                     ctx.beginPath();
                     ctx.arc(cx + 1.5, cy + 0.4, 0.55, 0, Math.PI * 2);
                     ctx.fill();
@@ -611,10 +704,19 @@ export class SceneRenderer {
             }
           }
 
-          // Footways
-          ctx.strokeStyle = "#cbd5e1";
-          ctx.lineWidth = 1.5;
+          // Footways (paved paths)
           ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "#b3b1aa";
+          ctx.lineWidth = 2.1;
+          for (const f of tileFeatures) {
+            if (f.properties.category === "footway" && f.geometry.type === "LineString") {
+              traceGeo(f.geometry.coordinates);
+              ctx.stroke();
+            }
+          }
+          ctx.strokeStyle = "#cbc9c2";
+          ctx.lineWidth = 1.5;
           for (const f of tileFeatures) {
             if (f.properties.category === "footway" && f.geometry.type === "LineString") {
               traceGeo(f.geometry.coordinates);
@@ -622,19 +724,58 @@ export class SceneRenderer {
             }
           }
 
-          // Other roads (neutral plain asphalt, no markings)
-          ctx.strokeStyle = "#5a5c60";
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          for (const f of tileFeatures) {
-        if (f.properties.category === "other_road" && f.geometry.type === "LineString") {
-          const lanes = Math.max(1, Math.min(4, parseInt(f.properties.lanes || "2", 10) || 2));
-          ctx.lineWidth = lanes * 2.6;
-          traceGeo(f.geometry.coordinates);
-          ctx.stroke();
+          // Other OSM roads: realistic street hierarchy (kerb casing + asphalt + subtle center dashes)
+          const roadStyle = (f: typeof tileFeatures[number]) => {
+            const hw = f.properties.highway || "";
+            const parsedLanes = parseInt(f.properties.lanes || "", 10);
+            const hasLanes = Number.isFinite(parsedLanes) && parsedLanes >= 1;
+            if (hw === "motorway" || hw === "trunk" || hw === "primary") {
+              return { w: hasLanes ? Math.min(14, parsedLanes * 2.9) : 9.2, kerb: 2.4, fill: "#505256", casing: "#b5b3ac", dashed: true };
+            }
+            if (hw === "secondary" || hw.endsWith("_link")) {
+              return { w: hasLanes ? Math.min(11, parsedLanes * 2.8) : 7.4, kerb: 2.0, fill: "#54565a", casing: "#b8b6af", dashed: true };
+            }
+            if (hw === "tertiary") {
+              return { w: hasLanes ? Math.min(9.5, parsedLanes * 2.7) : 6.0, kerb: 1.6, fill: "#585a5e", casing: "#bcbab3", dashed: true };
+            }
+            if (hw === "service") {
+              return { w: 3.2, kerb: 0.8, fill: "#6b6d72", casing: "#c4c2bb", dashed: false };
+            }
+            return { w: hasLanes ? Math.min(7.5, parsedLanes * 2.5) : 4.6, kerb: 1.2, fill: "#606266", casing: "#c0beb7", dashed: false };
+          };
+
+          const otherRoads = tileFeatures.filter(
+            (f) => f.properties.category === "other_road" && f.geometry.type === "LineString"
+          );
+          // Pass 1: Kerb / shoulder casing
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            ctx.strokeStyle = st.casing;
+            ctx.lineWidth = st.w + st.kerb;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          // Pass 2: Asphalt fill
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            ctx.strokeStyle = st.fill;
+            ctx.lineWidth = st.w;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          // Pass 3: Subtle dashed centerlines on major side roads
+          ctx.save();
+          ctx.strokeStyle = "rgba(242, 240, 232, 0.48)";
+          ctx.lineWidth = 0.22;
+          ctx.setLineDash([3.0, 5.5]);
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            if (!st.dashed) continue;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-      }
-    }
 
     // 3. Simulated Roads, Junction Unions, Connectors & Roundabout Ring
     if (this.network) {
@@ -1190,8 +1331,8 @@ export class SceneRenderer {
       }
     }
 
-    // 4. Elevated Metro Viaduct & Flyovers (45% opacity deck + soft shadow + median square piers; vehicles draw above)
-    if (this.geoJson?.features) {
+    // 4. Elevated Metro Viaduct, MRT Stations & Flyovers (translucent deck + concrete barriers + median piers)
+    if (tileFeatures.length > 0) {
       const traceElev = (coords: Array<[number, number]>, dx = 0, dy = 0) => {
         ctx.beginPath();
         coords.forEach((c, i) => {
@@ -1223,24 +1364,31 @@ export class SceneRenderer {
 
       ctx.lineCap = "butt";
       ctx.lineJoin = "round";
-      for (const f of this.geoJson.features) {
+      for (const f of tileFeatures) {
         if (f.geometry.type !== "LineString") continue;
         const cat = f.properties.category;
         if (cat === "bridge_flyover" || cat === "railway_metro") {
           drawMedianPiers(f.geometry.coordinates);
 
-          const deckW = cat === "railway_metro" ? 9.0 : 7.5;
+          const deckW = cat === "railway_metro" ? 9.0 : 8.2;
           ctx.strokeStyle = "rgba(20, 22, 24, 0.22)";
-          ctx.lineWidth = deckW + 1.2;
+          ctx.lineWidth = deckW + 1.4;
           traceElev(f.geometry.coordinates, 2.2, 2.6);
           ctx.stroke();
 
           ctx.save();
+          ctx.globalAlpha = 0.50;
+          ctx.strokeStyle = "#a5a9ae";
+          ctx.lineWidth = deckW + 0.9;
+          traceElev(f.geometry.coordinates);
+          ctx.stroke();
+
           ctx.globalAlpha = 0.45;
-          ctx.strokeStyle = "#8a8e94";
+          ctx.strokeStyle = cat === "railway_metro" ? "#8b9096" : "#6b6e73";
           ctx.lineWidth = deckW;
           traceElev(f.geometry.coordinates);
           ctx.stroke();
+
           if (cat === "railway_metro") {
             ctx.strokeStyle = "#4b4d50";
             ctx.lineWidth = 1.2;
@@ -1248,7 +1396,30 @@ export class SceneRenderer {
             traceElev(f.geometry.coordinates);
             ctx.stroke();
             ctx.setLineDash([]);
+          } else {
+            ctx.strokeStyle = "rgba(245, 243, 232, 0.55)";
+            ctx.lineWidth = 0.25;
+            ctx.setLineDash([3.0, 5.0]);
+            traceElev(f.geometry.coordinates);
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
+          ctx.restore();
+        }
+      }
+
+      // MRT Line 6 station roofs
+      for (const f of tileFeatures) {
+        if (f.properties.category === "metro_station" && f.geometry.type === "Polygon") {
+          ctx.save();
+          ctx.globalAlpha = 0.58;
+          ctx.fillStyle = "#d4d9df";
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 0.9;
+          traceElev(f.geometry.coordinates[0]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
           ctx.restore();
         }
       }

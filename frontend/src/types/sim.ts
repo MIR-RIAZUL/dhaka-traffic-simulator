@@ -177,11 +177,14 @@ export interface ScenesConfig {
 export type GeoCategory =
   | "building"
   | "park"
+  | "landuse"
   | "water"
   | "footway"
   | "other_road"
   | "bridge_flyover"
-  | "railway_metro";
+  | "railway_metro"
+  | "metro_station"
+  | "tree";
 
 export interface GeoFeature {
   type: "Feature";
@@ -191,6 +194,7 @@ export interface GeoFeature {
     name?: string;
     highway?: string;
     railway?: string;
+    landuse?: string;
     layer?: string;
     bridge?: string;
     lanes?: string;
@@ -199,7 +203,8 @@ export interface GeoFeature {
   };
   geometry:
     | { type: "Polygon"; coordinates: [number, number][][] }
-    | { type: "LineString"; coordinates: [number, number][] };
+    | { type: "LineString"; coordinates: [number, number][] }
+    | { type: "Point"; coordinates: [number, number] };
 }
 
 export interface SceneGeoJson {
