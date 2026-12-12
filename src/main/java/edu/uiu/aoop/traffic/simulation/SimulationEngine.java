@@ -645,9 +645,12 @@ public class SimulationEngine {
         } else {
             baseSpeedMult = trafficProfile.getBaseSpeedMultiplier();
         }
-        // Gentle 12% base speed reduction for calmer, more realistic urban corridor motion
-        baseSpeedMult *= 0.88 * speedScaleMultiplierOverride;
+        // Gentle 12% base speed reduction during daytime/peak for calmer motion (keep off-peak/free-flow in [20, 35])
         boolean isNight = simHour >= 20 || simHour < 6;
+        if (!isNight && trafficProfile != TrafficProfile.OFF_PEAK) {
+            baseSpeedMult *= 0.88;
+        }
+        baseSpeedMult *= speedScaleMultiplierOverride;
         if (isNight) {
             baseSpeedMult *= IdmModel.NIGHT_SPEED_MULTIPLIER;
         }
@@ -1044,7 +1047,7 @@ public class SimulationEngine {
         double renderY = v.getY();
         double renderHeading = v.getHeading();
         if (visualJunctionGlide) {
-            double[] glided = computeGlidedRenderPose(v);
+            double[] glided = lastGlidePoses.get(v.getId());
             if (glided != null) {
                 renderX = glided[0];
                 renderY = glided[1];
