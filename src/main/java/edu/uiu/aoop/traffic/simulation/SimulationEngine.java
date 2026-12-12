@@ -735,6 +735,30 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
+            // Cross-road world-space collision guard inside junctions and roundabout
+            if (downstreamClear && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 26.0
+                    || vehicle.getPositionAlongRoad() <= 26.0)) {
+                double cosH = Math.cos(vehicle.getHeading());
+                double sinH = Math.sin(vehicle.getHeading());
+                double checkRange = vehicle.getLength() + 6.5;
+                for (Vehicle other : spatialGrid.queryNearby(vehicle.getX(), vehicle.getY(), checkRange)) {
+                    if (other == vehicle || other.getCurrentRoadId().equals(road.getId())) {
+                        continue;
+                    }
+                    double dx = other.getX() - vehicle.getX();
+                    double dy = other.getY() - vehicle.getY();
+                    double fwd = dx * cosH + dy * sinH;
+                    double lat = Math.abs(-dx * sinH + dy * cosH);
+                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.45;
+                    if (fwd > 0.2 && fwd < other.getLength() + 2.5 && lat < minLatSep) {
+                        if (other.getSpeed() < 0.8 || other.getId().compareTo(vehicle.getId()) < 0 || other.getSpeed() > vehicle.getSpeed()) {
+                            downstreamClear = false;
+                            phase = SignalPhase.RED;
+                            break;
+                        }
+                    }
+                }
+            }
             if (downstreamClear && phase == SignalPhase.RED
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
                 Node toNode = network.getNode(road.getToNodeId()).orElse(null);

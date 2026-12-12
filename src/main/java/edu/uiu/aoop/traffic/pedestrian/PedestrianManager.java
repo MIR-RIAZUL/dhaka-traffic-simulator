@@ -184,14 +184,11 @@ public final class PedestrianManager {
         double halfBand = v.getWidth() * 0.5 + 0.85;
         double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
         for (Pedestrian p : list) {
-            if (phase == SignalPhase.GREEN && !p.isJaywalking()) {
-                continue;
-            }
             if (Math.abs(p.getLateralOffsetMeters()) > halfW + 0.35) {
                 continue;
             }
             double dist = p.getPositionAlongRoad() - v.getPositionAlongRoad();
-            if (dist > 0.0 && dist <= 14.0 && Math.abs(p.getLateralOffsetMeters() - v.getLateralOffsetMeters()) <= halfBand) {
+            if (dist > 0.0 && dist <= 16.0 && Math.abs(p.getLateralOffsetMeters() - v.getLateralOffsetMeters()) <= halfBand) {
                 if (dist < best) {
                     best = dist;
                 }
