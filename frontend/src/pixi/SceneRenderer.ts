@@ -83,8 +83,8 @@ function drawPolyline(g: Graphics, pts: Array<{ x: number; y: number }>): void {
 const CORRIDOR_LAT = 23.748325;
 const CORRIDOR_LON = 90.39292;
 const CORRIDOR_COS_LAT = Math.cos((CORRIDOR_LAT * Math.PI) / 180);
-const CORRIDOR_HALF_W = 700;
-const CORRIDOR_HALF_H = 1600;
+const CORRIDOR_HALF_W = 1400;
+const CORRIDOR_HALF_H = 1800;
 
 export class SceneRenderer {
   private app: Application | null = null;
@@ -444,10 +444,10 @@ export class SceneRenderer {
     if (!this.app || !this.scene) return;
     this.staticBaseLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
-    const rTotal = 2000;
+    const rTotal = 2500;
     const tileW = 700;
-    const tileH = 800;
-    const pxPerM = 2.4;
+    const tileH = 900;
+    const pxPerM = 2.0;
 
     const groundTile = document.createElement("canvas");
     groundTile.width = 48;
@@ -466,6 +466,8 @@ export class SceneRenderer {
           ? f.geometry.coordinates[0]
           : f.geometry.type === "LineString"
           ? f.geometry.coordinates
+          : f.geometry.type === "Point"
+          ? [f.geometry.coordinates]
           : [];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const c of coords) {
@@ -478,8 +480,8 @@ export class SceneRenderer {
       return { f, minX, maxX, minY, maxY };
     });
 
-    const xTiles = [-700, 0];
-    const yTiles = [-1600, -800, 0, 800];
+    const xTiles = [-1400, -700, 0, 700];
+    const yTiles = [-1800, -900, 0, 900];
 
     for (const x0 of xTiles) {
       for (const y0 of yTiles) {
@@ -536,7 +538,7 @@ export class SceneRenderer {
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
-            } else {
+            } else if (f.geometry.type === "LineString") {
               ctx.lineWidth = 2.5;
               ctx.strokeStyle = "#bfd6e8";
               traceGeo(f.geometry.coordinates);

@@ -3,7 +3,9 @@ import os
 import xml.etree.ElementTree as ET
 
 PARK_LEISURE = {"park", "garden", "playground", "pitch", "recreation_ground"}
-PARK_LANDUSE = {"grass", "recreation_ground", "meadow", "forest"}
+PARK_LANDUSE = {"grass", "recreation_ground", "meadow", "forest", "village_green"}
+URBAN_LANDUSE = {"residential", "commercial", "retail", "industrial", "institutional", "education", "military", "cemetery", "construction"}
+URBAN_AMENITY = {"university", "college", "school", "hospital", "marketplace"}
 FOOTWAY_HW = {"footway", "pedestrian", "path", "steps"}
 ROAD_HW = {
     "motorway", "trunk", "primary", "secondary", "tertiary",
@@ -28,6 +30,24 @@ def main():
     min_lon, max_lon = 180.0, -180.0
 
     for el in root:
+        if el.tag == "node":
+            tags = {t.attrib["k"]: t.attrib["v"] for t in el.findall("tag")}
+            lo, la = nodes[el.attrib["id"]]
+            if tags.get("natural") == "tree":
+                features.append({
+                    "type": "Feature",
+                    "properties": {"osmId": int(el.attrib["id"]), "category": "tree", "name": ""},
+                    "geometry": {"type": "Point", "coordinates": [lo, la]},
+                })
+                counts["tree"] = counts.get("tree", 0) + 1
+            elif tags.get("railway") == "station" or tags.get("station") == "subway":
+                features.append({
+                    "type": "Feature",
+                    "properties": {"osmId": int(el.attrib["id"]), "category": "metro_station", "name": tags.get("name", ""), "railway": tags.get("railway", "station")},
+                    "geometry": {"type": "Point", "coordinates": [lo, la]},
+                })
+                counts["metro_station"] = counts.get("metro_station", 0) + 1
+            continue
         if el.tag != "way":
             continue
         tags = {t.attrib["k"]: t.attrib["v"] for t in el.findall("tag")}
@@ -39,13 +59,19 @@ def main():
 
         cat = None
         geom_type = "LineString"
-        if "building" in tags and is_closed:
+        if (tags.get("railway") in ("station", "platform") or tags.get("station") == "subway") and is_closed:
+            cat = "metro_station"
+            geom_type = "Polygon"
+        elif "building" in tags and is_closed:
             cat = "building"
             geom_type = "Polygon"
-        elif (tags.get("leisure") in PARK_LEISURE or tags.get("landuse") in PARK_LANDUSE) and is_closed:
+        elif (tags.get("leisure") in PARK_LEISURE or tags.get("landuse") in PARK_LANDUSE or tags.get("natural") in ("wood", "scrub")) and is_closed:
             cat = "park"
             geom_type = "Polygon"
-        elif tags.get("natural") == "water" or "waterway" in tags:
+        elif (tags.get("landuse") in URBAN_LANDUSE or tags.get("amenity") in URBAN_AMENITY) and is_closed:
+            cat = "landuse"
+            geom_type = "Polygon"
+        elif (tags.get("natural") == "water" or "waterway" in tags):
             cat = "water"
             geom_type = "Polygon" if is_closed else "LineString"
         elif "railway" in tags:
@@ -72,6 +98,7 @@ def main():
             "name": tags.get("name", ""),
             "highway": tags.get("highway", ""),
             "railway": tags.get("railway", ""),
+            "landuse": tags.get("landuse", "") or tags.get("amenity", ""),
             "layer": tags.get("layer", "0"),
             "bridge": tags.get("bridge", ""),
             "lanes": tags.get("lanes", ""),

@@ -11,9 +11,9 @@ CORRIDOR_PTS = [
     (23.73818, 90.39590),  # N_SB
 ]
 
-LAT_MIN = CORRIDOR_PTS[-1][0] - 0.003
-LAT_MAX = CORRIDOR_PTS[0][0] + 0.003
-LON_PAD = 0.004
+LAT_MIN = CORRIDOR_PTS[-1][0] - 0.004
+LAT_MAX = CORRIDOR_PTS[0][0] + 0.004
+LON_PAD = 0.011
 USER_AGENT = "DhakaTrafficSim-university-project"
 
 
@@ -33,7 +33,7 @@ def corridor_lon_at(lat):
 
 def fetch_tile(min_lon, min_lat, max_lon, max_lat, state):
     if state["req_count"] > 0:
-        time.sleep(5)
+        time.sleep(2.5)
     state["req_count"] += 1
     url = (
         f"https://api.openstreetmap.org/api/0.6/map"
@@ -59,7 +59,7 @@ def fetch_tile(min_lon, min_lat, max_lon, max_lat, state):
 
 def main():
     os.makedirs("data/osm", exist_ok=True)
-    n_strips = 6
+    n_strips = 8
     dlat = (LAT_MAX - LAT_MIN) / n_strips
     state = {"req_count": 0}
     roots = []
