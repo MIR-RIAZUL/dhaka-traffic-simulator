@@ -314,7 +314,7 @@ export class SceneRenderer {
             const dLong = dx * ch + dy * sh;
             const dLat = -dx * sh + dy * ch;
             if (Math.abs(dLat) < 1.5) {
-              const latGain = v.type === "MOTORBIKE" ? 0.28 : 0.45;
+              const latGain = v.type === "MOTORBIKE" ? 0.22 : 0.35;
               tx = existing.targetX + dLong * ch - dLat * latGain * sh;
               ty = existing.targetY + dLong * sh + dLat * latGain * ch;
             }
@@ -326,7 +326,17 @@ export class SceneRenderer {
         }
         existing.targetX = tx;
         existing.targetY = ty;
-        existing.targetHeading = v.heading;
+        // Cap sudden heading snaps (> 18 deg per snapshot) unless jumping
+        if (jumpDist <= 15) {
+          let dh = v.heading - existing.targetHeading;
+          while (dh > Math.PI) dh -= Math.PI * 2;
+          while (dh < -Math.PI) dh += Math.PI * 2;
+          const maxStep = 0.32;
+          existing.targetHeading =
+            Math.abs(dh) > maxStep ? existing.targetHeading + Math.sign(dh) * maxStep : v.heading;
+        } else {
+          existing.targetHeading = v.heading;
+        }
         existing.data = v;
         existing.lastUpdateMs = now;
       } else {

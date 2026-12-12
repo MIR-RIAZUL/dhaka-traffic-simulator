@@ -57,6 +57,7 @@ public abstract class Vehicle {
     private double nearMissCooldown = 0.0;
     private double hardBrakeCooldown = 0.0;
     private double squeezeCooldown = 0.0;
+    private int preferredSqueezeDir = 0;
     private double blockCooldown = 0.0;
 
     protected Vehicle(
@@ -220,9 +221,15 @@ public abstract class Vehicle {
                         ? random.nextDouble() < (0.92 * chaosFactor) * (chaos.allowsGapSqueezing() ? 1.0 : driverStyle.getOvertakeProbability())
                         : (currentRoad.getLanes() > 1 && random.nextDouble() < (0.35 * chaosFactor) * driverStyle.getOvertakeProbability())));
             if (shouldTry) {
+                if (preferredSqueezeDir == 0) {
+                    preferredSqueezeDir = random.nextBoolean() ? -1 : 1;
+                }
                 double step = maxLatSpeed * dt;
-                boolean shifted = attemptLateralShift(sameRoadVehicles, -step, minLat, maxLat)
-                        || attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+                boolean shifted = attemptLateralShift(sameRoadVehicles, preferredSqueezeDir * step, minLat, maxLat);
+                if (!shifted) {
+                    preferredSqueezeDir = -preferredSqueezeDir;
+                    shifted = attemptLateralShift(sameRoadVehicles, preferredSqueezeDir * step, minLat, maxLat);
+                }
                 if (shifted && leaderGap < 10.0 && metrics != null && squeezeCooldown <= 0.0) {
                     metrics.recordLateralSqueeze();
                     squeezeCooldown = 1.5;
@@ -437,9 +444,9 @@ public abstract class Vehicle {
         double minLat = -halfRoadW + width / 2.0 + 0.1;
         double maxLat = halfRoadW - width / 2.0 - 0.1;
         if (canChangeRight) {
-            attemptLateralShift(sameRoadVehicles, 0.45, minLat, maxLat);
+            attemptLateralShift(sameRoadVehicles, 0.12, minLat, maxLat);
         } else if (canChangeLeft) {
-            attemptLateralShift(sameRoadVehicles, -0.45, minLat, maxLat);
+            attemptLateralShift(sameRoadVehicles, -0.12, minLat, maxLat);
         }
     }
 
