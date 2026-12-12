@@ -1482,7 +1482,11 @@ export class SceneRenderer {
           }),
         });
         txt.anchor.set(0, 0.5);
-        txt.position.set(cp.x + 8, cp.y - 8);
+        if (inter.id === "I2" || inter.id === "I_KARWAN_BAZAR") {
+          txt.position.set(cp.x + 28, cp.y - 26);
+        } else {
+          txt.position.set(cp.x + 8, cp.y - 8);
+        }
         this.labelsLayer.addChild(txt);
         this.labelEntries.push({ obj: txt, minZoom: 0, baseScale: 1.0 });
       }
