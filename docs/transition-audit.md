@@ -166,3 +166,28 @@ Routing rule (`VehicleSpawner.java:189-231, 286-306`, `SimulationEngine.java:690
 | `R_MAIN_SB_3 -> R_SB_W_OUT` | 4900.0 | 0.0% | 0.0 |
 | `R_SB_E_IN -> R_MAIN_NB_3` | 1650.0 | 100.0% | 1650.0 |
 | `R_SB_W_IN -> R_MAIN_NB_3` | 1700.0 | 100.0% | 1700.0 |
+
+## Post-Swap Audit (`R_MAIN_SB_0 <-> R_MAIN_NB_0`, `R_BM_W_IN <-> R_BM_W_OUT`)
+
+Re-run against `data/osm/*.osm` after rebuilding `R_MAIN_SB_0` (`13848342`), `R_MAIN_NB_0` (`142049043`), `R_BM_W_IN` (`223077997`), and `R_BM_W_OUT` (`156019127`).
+
+```text
+Direction SUMMARY: {'SAME': 25, 'UNMATCHED': 1}
+I1 | R_MAIN_SB_0  -> R_MAIN_SB_1  | SHARED_START  | gap= 26.07 m | node=292225029
+I1 | R_MAIN_NB_1  -> R_MAIN_NB_0  | SHARED_START  | gap=  0.00 m | node=1554752677
+Transition COUNTS: {'NO_CONNECTION': 15, 'SHARED_MID': 4, 'SHARED_RING': 12, 'SHARED_START': 10, 'UNMATCHED': 3, 'VIA_LINK': 4}
+
+Top 12 gaps:
+I1 | R_FG_SW_IN   -> R_MAIN_SB_1  | gap= 90.56 m
+I1 | R_FG_W_IN    -> R_FG_SW_OUT  | gap= 70.42 m
+I1 | R_FG_W_IN    -> R_MAIN_NB_0  | gap= 70.10 m
+I1 | R_MAIN_SB_0  -> R_FG_SW_OUT  | gap= 64.44 m
+I1 | R_MAIN_SB_0  -> R_FG_W_OUT   | gap= 64.08 m
+I1 | R_FG_SW_IN   -> R_MAIN_NB_0  | gap= 53.01 m
+I1 | R_FG_SW_IN   -> R_FG_W_OUT   | gap= 53.01 m
+I2 | R_KB_E_IN    -> R_KB_W_OUT   | gap= 45.84 m
+I2 | R_KB_W_IN    -> R_MAIN_SB_2  | gap= 45.57 m
+I2 | R_MAIN_NB_2  -> R_MAIN_NB_1  | gap= 45.33 m
+I2 | R_KB_W_IN    -> R_KB_E_OUT   | gap= 40.90 m
+I2 | R_MAIN_SB_1  -> R_KB_W_OUT   | gap= 40.64 m
+```
