@@ -277,6 +277,7 @@ export class SceneRenderer {
 
     const now = performance.now();
     const seen = new Set<string>();
+    const scCenter = this.latLonToMeters(this.scene.centerLat, this.scene.centerLon);
     const maxR = (this.scene.radiusMeters || 240) + 25;
 
     let inSceneCount = 0;
@@ -284,10 +285,10 @@ export class SceneRenderer {
 
     for (const v of state.vehicles) {
       const { x, y } = this.latLonToMeters(v.lat, v.lon);
-      if (Math.hypot(x, y) > maxR) continue;
-
-      inSceneCount++;
-      speedSum += v.speedKmh;
+      if (this.scene.id === "corridor" || Math.hypot(x - scCenter.x, y - scCenter.y) <= maxR) {
+        inSceneCount++;
+        speedSum += v.speedKmh;
+      }
       seen.add(v.id);
 
       const existing = this.vehicles.get(v.id);
@@ -1290,7 +1291,7 @@ export class SceneRenderer {
     if (!this.network || !this.scene) return;
     const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
     const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
-    const sr = (this.scene.radiusMeters || 240) + 40;
+    const sr = 2000;
 
     // 1. Signals
     this.signalsLayer.clear();
@@ -1497,7 +1498,7 @@ export class SceneRenderer {
 
     // 3. Pedestrians (top-down human shapes: shoulders ~0.5 m wide + head + walking sway, no blue dots)
     this.pedestriansLayer.clear();
-    if (this.simState?.pedestrians) {
+    if (this.simState?.pedestrians && this.pxPerMeter >= 1.2) {
       const shirtColors = [
         0xe11d48, 0x16a34a, 0xd97706, 0x7c3aed, 0x0d9488,
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
