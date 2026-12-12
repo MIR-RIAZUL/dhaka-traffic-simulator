@@ -674,15 +674,16 @@ public class SimulationEngine {
 
             // Karwan Bazar roundabout entry yielding when not under police override
             if (phase == SignalPhase.GREEN && kbNode != null && signal != null
-                    && "I_KARWAN_BAZAR".equals(signal.getIntersectionId())
+                    && ("I2".equals(signal.getIntersectionId()) || "I_KARWAN_BAZAR".equals(signal.getIntersectionId()))
                     && !signal.isPoliceOverrideActive()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 24.0) {
-                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 15.0);
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 28.0) {
+                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 28.0);
                 boolean circulating = false;
                 for (Vehicle other : nearKb) {
-                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.5) {
+                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.2) {
                         Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-                        if (otherRoad != null && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 14.0) {
+                        if (otherRoad != null && (otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 22.0
+                                || other.getPositionAlongRoad() <= 22.0)) {
                             circulating = true;
                             break;
                         }
