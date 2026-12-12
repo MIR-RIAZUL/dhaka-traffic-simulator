@@ -319,14 +319,15 @@ public abstract class Vehicle {
         double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
 
         // 6. Strict no-overlap bounding-box invariant guard against all same-road vehicles
+        double myEffLat = getEffectiveLateralOffset();
         for (Vehicle other : sameRoadVehicles) {
             if (other == this) {
                 continue;
             }
-            if (Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < (width + other.width) * 0.5 + 0.05) {
+            if (Math.abs(other.getEffectiveLateralOffset() - myEffLat) < (width + other.width) * 0.5 + 0.15) {
                 if (other.positionAlongRoad > positionAlongRoad
                         || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
-                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.12;
+                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.25;
                     if (nextPos > maxAllowedPos) {
                         nextPos = Math.max(positionAlongRoad, maxAllowedPos);
                         nextSpeed = Math.min(nextSpeed, Math.max(0.0, other.speed));

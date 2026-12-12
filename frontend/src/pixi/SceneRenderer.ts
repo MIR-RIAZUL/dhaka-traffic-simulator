@@ -1921,6 +1921,8 @@ export class SceneRenderer {
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
+      item.shadow.width = item.sprite.width * 1.04;
+      item.shadow.height = item.sprite.height * 1.06;
       item.shadow.position.set(cx + 0.35, cy + 0.35);
       item.shadow.rotation = heading;
 

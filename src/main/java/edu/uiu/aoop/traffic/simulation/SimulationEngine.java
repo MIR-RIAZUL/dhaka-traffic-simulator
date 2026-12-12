@@ -107,6 +107,7 @@ public class SimulationEngine {
     private volatile boolean startEmpty = false;
     private volatile boolean visualJunctionGlide = true;
     private final Map<String, GlideEntry> glideEntries = new HashMap<>();
+    private final Map<String, double[]> lastGlidePoses = new HashMap<>(); // [rx, ry, rh, len, wid]
 
     private record GlideEntry(String pathId, double entryLatOffset) {}
     private volatile boolean warmingUp = false;
@@ -735,27 +736,60 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
-            // Cross-road world-space collision guard inside junctions and roundabout (only yield to moving vehicles)
+            // Cross-road & glided-space collision guard inside junctions and roundabout (independent of visualJunctionGlide flag)
+            double[] myGlide = computeGlidedRenderPose(vehicle);
+            if (myGlide != null) {
+                lastGlidePoses.put(vehicle.getId(), new double[] {
+                        myGlide[0], myGlide[1], myGlide[2], vehicle.getLength(), vehicle.getWidth()
+                });
+            } else {
+                lastGlidePoses.remove(vehicle.getId());
+            }
             if (downstreamClear && phase == SignalPhase.GREEN
-                    && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 16.0
-                        || vehicle.getPositionAlongRoad() <= 16.0)) {
-                double cosH = Math.cos(vehicle.getHeading());
-                double sinH = Math.sin(vehicle.getHeading());
-                double checkRange = vehicle.getLength() + 4.5;
+                    && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 18.0
+                        || vehicle.getPositionAlongRoad() <= 18.0)) {
+                double vx = myGlide != null ? myGlide[0] : vehicle.getX();
+                double vy = myGlide != null ? myGlide[1] : vehicle.getY();
+                double vh = myGlide != null ? myGlide[2] : vehicle.getHeading();
+                double cosH = Math.cos(vh);
+                double sinH = Math.sin(vh);
+                double checkRange = vehicle.getLength() + 5.0;
                 for (Vehicle other : spatialGrid.queryNearby(vehicle.getX(), vehicle.getY(), checkRange)) {
                     if (other == vehicle || other.getCurrentRoadId().equals(road.getId()) || other.getSpeed() <= 1.2) {
                         continue;
                     }
-                    double dx = other.getX() - vehicle.getX();
-                    double dy = other.getY() - vehicle.getY();
+                    double[] og = lastGlidePoses.get(other.getId());
+                    double ox = og != null ? og[0] : other.getX();
+                    double oy = og != null ? og[1] : other.getY();
+                    double dx = ox - vx;
+                    double dy = oy - vy;
                     double fwd = dx * cosH + dy * sinH;
                     double lat = Math.abs(-dx * sinH + dy * cosH);
-                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.35;
-                    if (fwd > 0.2 && fwd < other.getLength() + 1.8 && lat < minLatSep
+                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.40;
+                    if (fwd > 0.2 && fwd < other.getLength() + 2.2 && lat < minLatSep
                             && other.getId().compareTo(vehicle.getId()) < 0) {
                         downstreamClear = false;
                         phase = SignalPhase.RED;
                         break;
+                    }
+                }
+                if (downstreamClear && myGlide != null) {
+                    for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
+                        String oid = e.getKey();
+                        if (oid.equals(vehicle.getId()) || oid.compareTo(vehicle.getId()) >= 0) {
+                            continue;
+                        }
+                        double[] og = e.getValue();
+                        double dx = og[0] - vx;
+                        double dy = og[1] - vy;
+                        double fwd = dx * cosH + dy * sinH;
+                        double lat = Math.abs(-dx * sinH + dy * cosH);
+                        double minLatSep = (vehicle.getWidth() + og[4]) * 0.5 + 0.45;
+                        if (fwd > 0.2 && fwd < og[3] + 2.2 && lat < minLatSep) {
+                            downstreamClear = false;
+                            phase = SignalPhase.RED;
+                            break;
+                        }
                     }
                 }
             }
