@@ -984,7 +984,7 @@ public class SimulationEngine {
             JunctionPath candidate = network.getJunctionPath(curRoadId, nextRoadId).orElse(null);
             if (candidate != null) {
                 double h = candidate.windowHalfMeters();
-                double distToEnd = curRoad.getLengthMeters() - pos;
+                double distToEnd = Math.max(0.0, curRoad.getLengthMeters() - pos);
                 if (distToEnd < h) {
                     jp = candidate;
                     dInWindow = Math.max(0.0, h - distToEnd);
