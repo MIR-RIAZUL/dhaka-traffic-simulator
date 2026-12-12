@@ -735,27 +735,27 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
-            // Cross-road world-space collision guard inside junctions and roundabout
-            if (downstreamClear && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 26.0
-                    || vehicle.getPositionAlongRoad() <= 26.0)) {
+            // Cross-road world-space collision guard inside junctions and roundabout (only yield to moving vehicles)
+            if (downstreamClear && phase == SignalPhase.GREEN
+                    && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 16.0
+                        || vehicle.getPositionAlongRoad() <= 16.0)) {
                 double cosH = Math.cos(vehicle.getHeading());
                 double sinH = Math.sin(vehicle.getHeading());
-                double checkRange = vehicle.getLength() + 6.5;
+                double checkRange = vehicle.getLength() + 4.5;
                 for (Vehicle other : spatialGrid.queryNearby(vehicle.getX(), vehicle.getY(), checkRange)) {
-                    if (other == vehicle || other.getCurrentRoadId().equals(road.getId())) {
+                    if (other == vehicle || other.getCurrentRoadId().equals(road.getId()) || other.getSpeed() <= 1.2) {
                         continue;
                     }
                     double dx = other.getX() - vehicle.getX();
                     double dy = other.getY() - vehicle.getY();
                     double fwd = dx * cosH + dy * sinH;
                     double lat = Math.abs(-dx * sinH + dy * cosH);
-                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.45;
-                    if (fwd > 0.2 && fwd < other.getLength() + 2.5 && lat < minLatSep) {
-                        if (other.getSpeed() < 0.8 || other.getId().compareTo(vehicle.getId()) < 0 || other.getSpeed() > vehicle.getSpeed()) {
-                            downstreamClear = false;
-                            phase = SignalPhase.RED;
-                            break;
-                        }
+                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.35;
+                    if (fwd > 0.2 && fwd < other.getLength() + 1.8 && lat < minLatSep
+                            && other.getId().compareTo(vehicle.getId()) < 0) {
+                        downstreamClear = false;
+                        phase = SignalPhase.RED;
+                        break;
                     }
                 }
             }
