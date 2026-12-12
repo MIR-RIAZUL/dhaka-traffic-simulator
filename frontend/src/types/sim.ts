@@ -29,6 +29,7 @@ export interface VehicleSnapshot {
   roadId: string;
   lane: number;
   waitSeconds: number;
+  indicator?: "NONE" | "LEFT" | "RIGHT";
 }
 
 export interface SignalSnapshot {
@@ -54,6 +55,8 @@ export interface MetricsSnapshot {
   redLightViolationCount?: number;
   blockedJunctionCount?: number;
   delayVarianceSec2?: number;
+  spaceUtilizationPercent?: number;
+  overlapCount?: number;
 }
 
 export interface PedestrianSnapshot {
@@ -112,10 +115,44 @@ export interface NetworkIntersection {
   incomingRoadIds: string[];
 }
 
+export interface JunctionConnector {
+  id: string;
+  from: string;
+  to: string;
+  intersectionId: string;
+  movement: "THROUGH" | "LEFT" | "RIGHT" | "U_TURN";
+  fromSetbackMeters: number;
+  toSetbackMeters: number;
+  lengthMeters: number;
+  lanes: number;
+  speedLimitKmh: number;
+  points: NetworkPoint[];
+}
+
+export interface RoundaboutRing {
+  id: string;
+  intersectionId: string;
+  name?: string;
+  lanes: number;
+  lengthMeters: number;
+  points: NetworkPoint[];
+}
+
+export interface JunctionPathDto {
+  id: string;
+  fromRoadId: string;
+  toRoadId: string;
+  points: NetworkPoint[];
+  length: number;
+}
+
 export interface RoadNetwork {
   nodes: NetworkNode[];
   roads: NetworkRoad[];
   intersections: NetworkIntersection[];
+  connectors?: JunctionConnector[];
+  junctionPaths?: JunctionPathDto[];
+  roundaboutRing?: RoundaboutRing | null;
 }
 
 export interface SceneDef {
@@ -157,6 +194,8 @@ export interface GeoFeature {
     layer?: string;
     bridge?: string;
     lanes?: string;
+    "building:levels"?: string;
+    levels?: string;
   };
   geometry:
     | { type: "Polygon"; coordinates: [number, number][][] }
