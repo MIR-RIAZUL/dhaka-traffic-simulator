@@ -450,14 +450,19 @@ export class SceneRenderer {
     const pxPerM = 2.0;
 
     const groundTile = document.createElement("canvas");
-    groundTile.width = 48;
-    groundTile.height = 48;
+    groundTile.width = 128;
+    groundTile.height = 128;
     const gctx = groundTile.getContext("2d")!;
-    gctx.fillStyle = "#dfdfdc";
-    gctx.fillRect(0, 0, 48, 48);
-    for (let i = 0; i < 160; i++) {
-      gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)";
-      gctx.fillRect((i * 13) % 48, (i * 23) % 48, 2, 2);
+    gctx.fillStyle = "#dbd9d2";
+    gctx.fillRect(0, 0, 128, 128);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 650; i++) {
+      gctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.03)";
+      gctx.fillRect(Math.floor(rand() * 128), Math.floor(rand() * 128), 2, 2);
     }
 
     const featureBounds = (this.geoJson?.features || []).map((f) => {
@@ -513,12 +518,19 @@ export class SceneRenderer {
             });
           };
 
-          // Parks
-          ctx.fillStyle = "#cfe1cf";
-          ctx.strokeStyle = "#b4ccb4";
-          ctx.lineWidth = 0.6;
+          // Urban landuse blocks (residential, commercial, campus, hospital)
+          const landuseFill = (lu: string): string => {
+            if (lu === "commercial" || lu === "retail" || lu === "marketplace") return "#d6d0c6";
+            if (lu === "university" || lu === "college" || lu === "school" || lu === "education") return "#d6dbc8";
+            if (lu === "hospital") return "#dcd3d2";
+            if (lu === "industrial") return "#cecfd1";
+            return "#d4d2cb";
+          };
+          ctx.strokeStyle = "#c4c2ba";
+          ctx.lineWidth = 0.8;
           for (const f of tileFeatures) {
-            if (f.properties.category === "park" && f.geometry.type === "Polygon") {
+            if (f.properties.category === "landuse" && f.geometry.type === "Polygon") {
+              ctx.fillStyle = landuseFill(f.properties.landuse || "");
               traceGeo(f.geometry.coordinates[0]);
               ctx.closePath();
               ctx.fill();
@@ -526,21 +538,89 @@ export class SceneRenderer {
             }
           }
 
-          // Water
-          ctx.fillStyle = "#bfd6e8";
-          ctx.strokeStyle = "#9abdd8";
+          // Parks + natural tree canopies
+          for (const f of tileFeatures) {
+            if (f.properties.category === "park" && f.geometry.type === "Polygon") {
+              const ringCoords = f.geometry.coordinates[0];
+              ctx.fillStyle = "#c3d8b8";
+              ctx.strokeStyle = "#9fbc94";
+              ctx.lineWidth = 0.8;
+              traceGeo(ringCoords);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+
+              // Scatter realistic tree clusters inside large parks
+              let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+              for (const c of ringCoords) {
+                const p = this.latLonToMeters(c[1], c[0]);
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+              }
+              const areaApprox = (maxX - minX) * (maxY - minY);
+              if (areaApprox > 450) {
+                const step = 16;
+                const treePal = ["#5a8f4d", "#4c7d40", "#6c9e5b"];
+                ctx.save();
+                traceGeo(ringCoords);
+                ctx.closePath();
+                ctx.clip();
+                let ti = (f.properties.osmId || 17) >>> 0;
+                for (let gx = minX + 6; gx < maxX - 4; gx += step) {
+                  for (let gy = minY + 6; gy < maxY - 4; gy += step) {
+                    ti = (ti * 1664525 + 1013904223) >>> 0;
+                    if ((ti % 10) < 4) continue;
+                    const jx = gx + ((ti % 9) - 4) * 1.1;
+                    const jy = gy + (((ti >> 4) % 9) - 4) * 1.1;
+                    const r = 2.6 + ((ti >> 8) % 3) * 0.9;
+                    ctx.fillStyle = "rgba(18, 26, 18, 0.22)";
+                    ctx.beginPath();
+                    ctx.arc(jx + 1.0, jy + 1.2, r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = treePal[ti % treePal.length];
+                    ctx.beginPath();
+                    ctx.arc(jx, jy, r, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                }
+                ctx.restore();
+              }
+            }
+          }
+
+          // Individual OSM trees (natural=tree)
+          for (const f of tileFeatures) {
+            if (f.properties.category === "tree" && f.geometry.type === "Point") {
+              const p = this.latLonToMeters(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+              const r = 2.6 + ((f.properties.osmId || 0) % 3) * 0.6;
+              ctx.fillStyle = "rgba(18, 24, 18, 0.22)";
+              ctx.beginPath();
+              ctx.arc(p.x + 0.9, p.y + 1.1, r, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = "#568a49";
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          // Water with natural bank shoreline
+          ctx.fillStyle = "#8fbcd4";
+          ctx.strokeStyle = "#76a3bc";
           ctx.lineCap = "round";
           for (const f of tileFeatures) {
             if (f.properties.category !== "water") continue;
             if (f.geometry.type === "Polygon") {
-              ctx.lineWidth = 0.8;
+              ctx.lineWidth = 1.6;
               traceGeo(f.geometry.coordinates[0]);
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
             } else if (f.geometry.type === "LineString") {
-              ctx.lineWidth = 2.5;
-              ctx.strokeStyle = "#bfd6e8";
+              ctx.lineWidth = 3.2;
+              ctx.strokeStyle = "#8fbcd4";
               traceGeo(f.geometry.coordinates);
               ctx.stroke();
             }
