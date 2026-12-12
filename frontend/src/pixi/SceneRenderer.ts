@@ -638,32 +638,32 @@ export class SceneRenderer {
             return { h, levels };
           };
 
-          ctx.fillStyle = "rgba(18, 20, 22, 0.18)";
+          ctx.fillStyle = "rgba(16, 18, 20, 0.15)";
           for (const f of tileFeatures) {
             if (f.properties.category === "building" && f.geometry.type === "Polygon") {
               const { levels } = buildingInfo(f);
-              const offD = 0.7 + levels * 0.42;
+              const offD = 0.8 + levels * 0.48;
               traceGeo(f.geometry.coordinates[0], offD, offD);
               ctx.closePath();
               ctx.fill();
             }
           }
 
-          // Buildings: darker outline, varied roof colours, small rooftop details
-          const roofPalette = ["#b8bab6", "#d2c5b0", "#c0846b", "#9aa5b1"];
-          ctx.strokeStyle = "#6b6e72";
-          ctx.lineWidth = 0.65;
+          // Buildings: weathered Dhaka roof tones, soft outlines, inner parapet rim, rooftop details
+          const roofPalette = ["#c4c3be", "#b8b6b0", "#cec4b2", "#b88972", "#9da6ae", "#aeb4ba"];
           for (const f of tileFeatures) {
             if (f.properties.category === "building" && f.geometry.type === "Polygon") {
               const ringCoords = f.geometry.coordinates[0];
               const { h, levels } = buildingInfo(f);
               ctx.fillStyle = roofPalette[h % roofPalette.length];
+              ctx.strokeStyle = "#8a8984";
+              ctx.lineWidth = 0.45;
               traceGeo(ringCoords);
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
 
-              // Small rooftop detail (HVAC unit / water tank) when polygon is large enough
+              // Rooftop parapet & details when polygon is large enough
               if (ringCoords.length >= 4) {
                 let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
                 for (const c of ringCoords) {
@@ -675,15 +675,26 @@ export class SceneRenderer {
                 }
                 const bw = maxX - minX;
                 const bh = maxY - minY;
-                if (bw > 7 && bh > 7) {
+                if (bw > 8 && bh > 8) {
+                  ctx.save();
+                  traceGeo(ringCoords);
+                  ctx.closePath();
+                  ctx.clip();
+                  ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+                  ctx.lineWidth = 1.6;
+                  traceGeo(ringCoords);
+                  ctx.closePath();
+                  ctx.stroke();
+                  ctx.restore();
+
                   const cx = (minX + maxX) / 2 + ((h % 3) - 1) * 0.9;
                   const cy = (minY + maxY) / 2 + (((h >> 2) % 3) - 1) * 0.9;
-                  ctx.fillStyle = "rgba(30, 32, 34, 0.22)";
+                  ctx.fillStyle = "rgba(24, 26, 28, 0.2)";
                   ctx.fillRect(cx - 0.8 + 0.35, cy - 0.6 + 0.35, 1.8, 1.4);
                   ctx.fillStyle = levels >= 5 ? "#8b8f94" : "#a3a6a1";
                   ctx.fillRect(cx - 0.8, cy - 0.6, 1.8, 1.4);
                   if (h % 2 === 0) {
-                    ctx.fillStyle = "#5f6368";
+                    ctx.fillStyle = "#62666b";
                     ctx.beginPath();
                     ctx.arc(cx + 1.5, cy + 0.4, 0.55, 0, Math.PI * 2);
                     ctx.fill();
@@ -1320,8 +1331,8 @@ export class SceneRenderer {
       }
     }
 
-    // 4. Elevated Metro Viaduct & Flyovers (45% opacity deck + soft shadow + median square piers; vehicles draw above)
-    if (this.geoJson?.features) {
+    // 4. Elevated Metro Viaduct, MRT Stations & Flyovers (translucent deck + concrete barriers + median piers)
+    if (tileFeatures.length > 0) {
       const traceElev = (coords: Array<[number, number]>, dx = 0, dy = 0) => {
         ctx.beginPath();
         coords.forEach((c, i) => {
@@ -1353,24 +1364,31 @@ export class SceneRenderer {
 
       ctx.lineCap = "butt";
       ctx.lineJoin = "round";
-      for (const f of this.geoJson.features) {
+      for (const f of tileFeatures) {
         if (f.geometry.type !== "LineString") continue;
         const cat = f.properties.category;
         if (cat === "bridge_flyover" || cat === "railway_metro") {
           drawMedianPiers(f.geometry.coordinates);
 
-          const deckW = cat === "railway_metro" ? 9.0 : 7.5;
+          const deckW = cat === "railway_metro" ? 9.0 : 8.2;
           ctx.strokeStyle = "rgba(20, 22, 24, 0.22)";
-          ctx.lineWidth = deckW + 1.2;
+          ctx.lineWidth = deckW + 1.4;
           traceElev(f.geometry.coordinates, 2.2, 2.6);
           ctx.stroke();
 
           ctx.save();
+          ctx.globalAlpha = 0.50;
+          ctx.strokeStyle = "#a5a9ae";
+          ctx.lineWidth = deckW + 0.9;
+          traceElev(f.geometry.coordinates);
+          ctx.stroke();
+
           ctx.globalAlpha = 0.45;
-          ctx.strokeStyle = "#8a8e94";
+          ctx.strokeStyle = cat === "railway_metro" ? "#8b9096" : "#6b6e73";
           ctx.lineWidth = deckW;
           traceElev(f.geometry.coordinates);
           ctx.stroke();
+
           if (cat === "railway_metro") {
             ctx.strokeStyle = "#4b4d50";
             ctx.lineWidth = 1.2;
@@ -1378,7 +1396,30 @@ export class SceneRenderer {
             traceElev(f.geometry.coordinates);
             ctx.stroke();
             ctx.setLineDash([]);
+          } else {
+            ctx.strokeStyle = "rgba(245, 243, 232, 0.55)";
+            ctx.lineWidth = 0.25;
+            ctx.setLineDash([3.0, 5.0]);
+            traceElev(f.geometry.coordinates);
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
+          ctx.restore();
+        }
+      }
+
+      // MRT Line 6 station roofs
+      for (const f of tileFeatures) {
+        if (f.properties.category === "metro_station" && f.geometry.type === "Polygon") {
+          ctx.save();
+          ctx.globalAlpha = 0.58;
+          ctx.fillStyle = "#d4d9df";
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 0.9;
+          traceElev(f.geometry.coordinates[0]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
           ctx.restore();
         }
       }
