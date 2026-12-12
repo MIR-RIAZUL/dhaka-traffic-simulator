@@ -276,7 +276,7 @@ export class SceneRenderer {
         if (jumpDist > 15) {
           existing.prevX = x;
           existing.prevY = y;
-          existing.prevHeading = -v.heading;
+          existing.prevHeading = v.heading;
         } else {
           const t = Math.min(1, (now - existing.lastUpdateMs) / INTERP_MS);
           existing.prevX = existing.prevX + (existing.targetX - existing.prevX) * t;
@@ -285,7 +285,7 @@ export class SceneRenderer {
         }
         existing.targetX = x;
         existing.targetY = y;
-        existing.targetHeading = -v.heading;
+        existing.targetHeading = v.heading;
         existing.data = v;
         existing.lastUpdateMs = now;
       } else {
@@ -334,10 +334,10 @@ export class SceneRenderer {
           data: v,
           prevX: x,
           prevY: y,
-          prevHeading: -v.heading,
+          prevHeading: v.heading,
           targetX: x,
           targetY: y,
-          targetHeading: -v.heading,
+          targetHeading: v.heading,
           lastUpdateMs: now,
           sprite,
           shadow,

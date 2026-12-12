@@ -13,5 +13,16 @@ public record JunctionPath(
         String toRoadId,
         List<RoadPoint> points,
         double length,
-        @JsonIgnore double windowHalfMeters) {
+        @JsonIgnore double windowHalfMeters,
+        @JsonIgnore double exitWindowMeters) {
+
+    public JunctionPath(
+            String id,
+            String fromRoadId,
+            String toRoadId,
+            List<RoadPoint> points,
+            double length,
+            double windowHalfMeters) {
+        this(id, fromRoadId, toRoadId, points, length, windowHalfMeters, windowHalfMeters);
+    }
 }

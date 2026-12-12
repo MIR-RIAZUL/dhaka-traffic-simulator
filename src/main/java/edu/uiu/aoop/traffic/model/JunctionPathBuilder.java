@@ -54,9 +54,16 @@ public final class JunctionPathBuilder {
                             2.0,
                             Math.min(
                                     inRoad.getStopLineBufferMeters() - 4.0,
-                                    Math.min(inRoad.getLengthMeters(), outRoad.getLengthMeters()) / 3.0));
+                                    inRoad.getLengthMeters() / 3.0));
+                    SampledPoint inEnd = sampleRoadAt(inRoad, inRoad.getLengthMeters(), nodesById);
+                    SampledPoint outStart = sampleRoadAt(outRoad, 0.0, nodesById);
+                    double gap = Math.hypot(outStart.pt().x() - inEnd.pt().x(), outStart.pt().y() - inEnd.pt().y());
+                    double ringExtra = isRoundabout && ring != null ? ring.getLengthMeters() * 0.25 : 0.0;
+                    double bOut = Math.max(
+                            aIn,
+                            Math.min(outRoad.getLengthMeters() * 0.55, aIn + gap * 0.9 + ringExtra));
                     SampledPoint start = sampleRoadAt(inRoad, inRoad.getLengthMeters() - aIn, nodesById);
-                    SampledPoint end = sampleRoadAt(outRoad, aIn, nodesById);
+                    SampledPoint end = sampleRoadAt(outRoad, bOut, nodesById);
 
                     List<RoadPoint> pts;
                     if (isRoundabout) {
@@ -66,7 +73,7 @@ public final class JunctionPathBuilder {
                     }
                     double len = computePolylineLength(pts);
                     String id = "JP_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();
-                    result.add(new JunctionPath(id, inRoad.getId(), outRoad.getId(), List.copyOf(pts), len, aIn));
+                    result.add(new JunctionPath(id, inRoad.getId(), outRoad.getId(), List.copyOf(pts), len, aIn, bOut));
                 }
             }
         }
