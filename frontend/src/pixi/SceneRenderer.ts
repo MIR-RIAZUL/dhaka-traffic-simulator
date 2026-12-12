@@ -48,7 +48,7 @@ export interface SceneRendererCallbacks {
   onWebGLError: (message: string) => void;
 }
 
-const INTERP_MS = 45;
+const INTERP_MS = 60;
 
 function lerpAngle(a: number, b: number, t: number): number {
   let d = b - a;
@@ -272,13 +272,20 @@ export class SceneRenderer {
 
       const existing = this.vehicles.get(v.id);
       if (existing) {
-        const t = Math.min(1, (now - existing.lastUpdateMs) / INTERP_MS);
-        existing.prevX = existing.prevX + (existing.targetX - existing.prevX) * t;
-        existing.prevY = existing.prevY + (existing.targetY - existing.prevY) * t;
-        existing.prevHeading = lerpAngle(existing.prevHeading, existing.targetHeading, t);
+        const jumpDist = Math.hypot(x - existing.targetX, y - existing.targetY);
+        if (jumpDist > 15) {
+          existing.prevX = x;
+          existing.prevY = y;
+          existing.prevHeading = -v.heading;
+        } else {
+          const t = Math.min(1, (now - existing.lastUpdateMs) / INTERP_MS);
+          existing.prevX = existing.prevX + (existing.targetX - existing.prevX) * t;
+          existing.prevY = existing.prevY + (existing.targetY - existing.prevY) * t;
+          existing.prevHeading = lerpAngle(existing.prevHeading, existing.targetHeading, t);
+        }
         existing.targetX = x;
         existing.targetY = y;
-        existing.targetHeading = v.heading;
+        existing.targetHeading = -v.heading;
         existing.data = v;
         existing.lastUpdateMs = now;
       } else {
@@ -327,10 +334,10 @@ export class SceneRenderer {
           data: v,
           prevX: x,
           prevY: y,
-          prevHeading: v.heading,
+          prevHeading: -v.heading,
           targetX: x,
           targetY: y,
-          targetHeading: v.heading,
+          targetHeading: -v.heading,
           lastUpdateMs: now,
           sprite,
           shadow,
