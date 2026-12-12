@@ -59,17 +59,25 @@ public final class JunctionPathBuilder {
                     SampledPoint outStart = sampleRoadAt(outRoad, 0.0, nodesById);
                     double gap = Math.hypot(outStart.pt().x() - inEnd.pt().x(), outStart.pt().y() - inEnd.pt().y());
                     double ringExtra = isRoundabout && ring != null ? ring.getLengthMeters() * 0.75 : 0.0;
+                    double baseOut = Math.max(2.0, Math.min(aIn, outRoad.getLengthMeters() / 3.0));
                     double bOut = Math.max(
-                            aIn,
+                            baseOut,
                             Math.min(outRoad.getLengthMeters() * 0.85, aIn + gap * 0.9 + ringExtra));
                     SampledPoint start = sampleRoadAt(inRoad, inRoad.getLengthMeters() - aIn, nodesById);
-                    SampledPoint end = sampleRoadAt(outRoad, bOut, nodesById);
+                    SampledPoint end = sampleRoadAt(outRoad, baseOut, nodesById);
 
                     List<RoadPoint> pts;
                     if (isRoundabout) {
-                        pts = buildRoundaboutArc(start, end, ring);
+                        pts = new ArrayList<>(buildRoundaboutArc(start, end, ring));
                     } else {
-                        pts = buildBezierCurve(start, end);
+                        pts = new ArrayList<>(buildBezierCurve(start, end));
+                    }
+                    if (bOut > baseOut + 1e-3) {
+                        int segs = Math.max(2, (int) Math.ceil((bOut - baseOut) / 3.0));
+                        for (int k = 1; k <= segs; k++) {
+                            double d = baseOut + (bOut - baseOut) * k / segs;
+                            pts.add(sampleRoadAt(outRoad, d, nodesById).pt());
+                        }
                     }
                     double len = computePolylineLength(pts);
                     String id = "JP_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();
@@ -205,7 +213,7 @@ public final class JunctionPathBuilder {
             RoadPoint rp = ringPts.get(idx);
             double dStart = Math.hypot(rp.x() - start.x(), rp.y() - start.y());
             double dEnd = Math.hypot(rp.x() - end.x(), rp.y() - end.y());
-            if (dStart > 10.0 && dEnd > 10.0
+            if (dStart > 3.0 && dEnd > 3.0
                     && (ringArc.isEmpty() || Math.hypot(rp.x() - ringArc.get(ringArc.size() - 1).x(), rp.y() - ringArc.get(ringArc.size() - 1).y()) > 1.5)) {
                 ringArc.add(rp);
                 ringIndices.add(idx);
