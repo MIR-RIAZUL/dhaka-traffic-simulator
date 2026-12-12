@@ -693,10 +693,19 @@ export class SceneRenderer {
             }
           }
 
-          // Footways
-          ctx.strokeStyle = "#cbd5e1";
-          ctx.lineWidth = 1.5;
+          // Footways (paved paths)
           ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "#b3b1aa";
+          ctx.lineWidth = 2.1;
+          for (const f of tileFeatures) {
+            if (f.properties.category === "footway" && f.geometry.type === "LineString") {
+              traceGeo(f.geometry.coordinates);
+              ctx.stroke();
+            }
+          }
+          ctx.strokeStyle = "#cbc9c2";
+          ctx.lineWidth = 1.5;
           for (const f of tileFeatures) {
             if (f.properties.category === "footway" && f.geometry.type === "LineString") {
               traceGeo(f.geometry.coordinates);
@@ -704,19 +713,58 @@ export class SceneRenderer {
             }
           }
 
-          // Other roads (neutral plain asphalt, no markings)
-          ctx.strokeStyle = "#5a5c60";
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          for (const f of tileFeatures) {
-        if (f.properties.category === "other_road" && f.geometry.type === "LineString") {
-          const lanes = Math.max(1, Math.min(4, parseInt(f.properties.lanes || "2", 10) || 2));
-          ctx.lineWidth = lanes * 2.6;
-          traceGeo(f.geometry.coordinates);
-          ctx.stroke();
+          // Other OSM roads: realistic street hierarchy (kerb casing + asphalt + subtle center dashes)
+          const roadStyle = (f: typeof tileFeatures[number]) => {
+            const hw = f.properties.highway || "";
+            const parsedLanes = parseInt(f.properties.lanes || "", 10);
+            const hasLanes = Number.isFinite(parsedLanes) && parsedLanes >= 1;
+            if (hw === "motorway" || hw === "trunk" || hw === "primary") {
+              return { w: hasLanes ? Math.min(14, parsedLanes * 2.9) : 9.2, kerb: 2.4, fill: "#505256", casing: "#b5b3ac", dashed: true };
+            }
+            if (hw === "secondary" || hw.endsWith("_link")) {
+              return { w: hasLanes ? Math.min(11, parsedLanes * 2.8) : 7.4, kerb: 2.0, fill: "#54565a", casing: "#b8b6af", dashed: true };
+            }
+            if (hw === "tertiary") {
+              return { w: hasLanes ? Math.min(9.5, parsedLanes * 2.7) : 6.0, kerb: 1.6, fill: "#585a5e", casing: "#bcbab3", dashed: true };
+            }
+            if (hw === "service") {
+              return { w: 3.2, kerb: 0.8, fill: "#6b6d72", casing: "#c4c2bb", dashed: false };
+            }
+            return { w: hasLanes ? Math.min(7.5, parsedLanes * 2.5) : 4.6, kerb: 1.2, fill: "#606266", casing: "#c0beb7", dashed: false };
+          };
+
+          const otherRoads = tileFeatures.filter(
+            (f) => f.properties.category === "other_road" && f.geometry.type === "LineString"
+          );
+          // Pass 1: Kerb / shoulder casing
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            ctx.strokeStyle = st.casing;
+            ctx.lineWidth = st.w + st.kerb;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          // Pass 2: Asphalt fill
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            ctx.strokeStyle = st.fill;
+            ctx.lineWidth = st.w;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          // Pass 3: Subtle dashed centerlines on major side roads
+          ctx.save();
+          ctx.strokeStyle = "rgba(242, 240, 232, 0.48)";
+          ctx.lineWidth = 0.22;
+          ctx.setLineDash([3.0, 5.5]);
+          for (const f of otherRoads) {
+            const st = roadStyle(f);
+            if (!st.dashed) continue;
+            traceGeo((f.geometry as { type: "LineString"; coordinates: [number, number][] }).coordinates);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-      }
-    }
 
     // 3. Simulated Roads, Junction Unions, Connectors & Roundabout Ring
     if (this.network) {
