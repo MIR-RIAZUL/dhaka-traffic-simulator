@@ -1028,6 +1028,9 @@ public class SimulationEngine {
             glideEntries.put(v.getId(), prevEntry);
         }
         double latOffset = (1.0 - u) * prevEntry.entryLatOffset() + u * curLat;
+        if (jp.id().startsWith("JP_I2_")) {
+            latOffset = Math.max(-3.1, Math.min(3.1, latOffset));
+        }
 
         double targetArc = u * jp.length();
         List<RoadPoint> pts = jp.points();

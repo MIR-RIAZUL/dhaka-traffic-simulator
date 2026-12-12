@@ -102,6 +102,7 @@ export class SceneRenderer {
   private signalsLayer = new Graphics();
   private pedestriansLayer = new Graphics();
   private signalTimersContainer = new Container();
+  private shadowsContainer = new Container();
   private vehiclesContainer = new Container();
   private effectsLayer = new Container();
   private collisionBoxesLayer = new Graphics();
@@ -173,6 +174,7 @@ export class SceneRenderer {
         this.signalsLayer,
         this.pedestriansLayer,
         this.signalTimersContainer,
+        this.shadowsContainer,
         this.vehiclesContainer
       );
       this.world.addChild(this.dynamicLayer);
@@ -357,8 +359,9 @@ export class SceneRenderer {
         blRight.width = 1.0;
         blRight.height = 0.9;
 
+        this.shadowsContainer.addChild(shadow);
         this.vehiclesContainer.addChild(sprite);
-        this.effectsLayer.addChild(shadow, hlLeft, hlRight, blLeft, blRight);
+        this.effectsLayer.addChild(hlLeft, hlRight, blLeft, blRight);
 
         let flasher: Sprite | undefined;
         if (v.type === "AMBULANCE") {
@@ -452,7 +455,7 @@ export class SceneRenderer {
     const rTotal = 2500;
     const tileW = 700;
     const tileH = 900;
-    const pxPerM = 2.0;
+    const pxPerM = 3.5;
 
     const groundTile = document.createElement("canvas");
     groundTile.width = 128;
@@ -1709,7 +1712,10 @@ export class SceneRenderer {
         // Left-hand kerb normal in LHT Dhaka traffic (screen Y is South)
         const lx = uy;
         const ly = -ux;
-        const stopDist = setbackByRoadId.get(roadId) ?? (inter.id === "I_KARWAN_BAZAR" ? 20.0 : 14.0);
+        const isRing = inter.id === "I2" || inter.id === "I_KARWAN_BAZAR";
+        const defaultStop = isRing ? 26.5 : 14.5;
+        const rawSetback = setbackByRoadId.get(roadId);
+        const stopDist = Math.max(defaultStop, rawSetback ?? defaultStop);
         const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
         const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
         const rw = road.lanes * 3.0;
@@ -1718,28 +1724,32 @@ export class SceneRenderer {
         const turnPhase = phases[`${roadId}_TURN`] || phases[`${roadId}_RIGHT`];
 
         // Primary pole + 3-lamp head on the left kerb at the stop line (outside junction box)
-        const poleX = sx + lx * (rw / 2 + 2.4);
-        const poleY = sy + ly * (rw / 2 + 2.4);
+        const poleX = sx + lx * (rw / 2 + 2.6);
+        const poleY = sy + ly * (rw / 2 + 2.6);
         const head1X = poleX - lx * 1.1;
         const head1Y = poleY - ly * 1.1;
         this.signalsLayer.circle(poleX, poleY, 0.42).fill(0x27272a);
         this.signalsLayer.moveTo(poleX, poleY).lineTo(head1X, head1Y).stroke({ width: 0.38, color: 0x3f3f46 });
         drawSignalHead(head1X, head1Y, phase, turnPhase);
 
-        // Second 3-lamp head on the median (divided corridors) or far-side kerb at stop line
-        const isDivided = road.id.includes("_MAIN_") || road.id.includes("_CROSS_");
-        const head2Off = isDivided ? -(rw / 2 + 0.9) : -(rw / 2 + 2.4);
-        const head2X = sx + lx * head2Off;
-        const head2Y = sy + ly * head2Off;
-        this.signalsLayer.circle(head2X, head2Y, 0.36).fill(0x27272a);
-        drawSignalHead(head2X, head2Y, phase, turnPhase);
+        // Second 3-lamp head ONLY on the median of divided main-corridor roads (never inside opposite lanes)
+        const isDividedMain = road.id.includes("_MAIN_") && !isRing;
+        if (isDividedMain) {
+          const head2Off = -(rw / 2 + 0.9);
+          const head2X = sx + lx * head2Off;
+          const head2Y = sy + ly * head2Off;
+          this.signalsLayer.circle(head2X, head2Y, 0.36).fill(0x27272a);
+          drawSignalHead(head2X, head2Y, phase, turnPhase);
+        }
 
-        // Pedestrian signal heads (red/green figure) at BOTH ends of every zebra crossing
+        // Pedestrian signal heads (red/green figure) at left kerb and median/outer edge of zebra crossing
         const pedGreen = phase === "RED";
         const zx = sx + ux * 3.0;
         const zy = sy + uy * 3.0;
-        drawPedHead(zx + lx * (rw / 2 + 2.2), zy + ly * (rw / 2 + 2.2), pedGreen);
-        drawPedHead(zx - lx * (rw / 2 + 2.2), zy - ly * (rw / 2 + 2.2), pedGreen);
+        drawPedHead(zx + lx * (rw / 2 + 2.6), zy + ly * (rw / 2 + 2.6), pedGreen);
+        if (isDividedMain) {
+          drawPedHead(zx - lx * (rw / 2 + 0.9), zy - ly * (rw / 2 + 0.9), pedGreen);
+        }
 
         if (this.showTimers) {
           const c = phase === "GREEN" ? 0x22c55e : phase === "YELLOW" ? 0xfacc15 : 0xef4444;
@@ -1827,29 +1837,29 @@ export class SceneRenderer {
         const sinS = Math.sin(sway);
 
         // Soft ground shadow
-        this.pedestriansLayer.circle(x + 0.14, y + 0.16, 0.26).fill({ color: 0x141618, alpha: 0.28 });
+        this.pedestriansLayer.circle(x + 0.16, y + 0.18, 0.34).fill({ color: 0x141618, alpha: 0.28 });
 
-        // Shoulders (~0.50 m wide capsule)
-        const s1x = x - cosS * 0.18;
-        const s1y = y - sinS * 0.18;
-        const s2x = x + cosS * 0.18;
-        const s2y = y + sinS * 0.18;
+        // Shoulders (~0.56 m wide capsule)
+        const s1x = x - cosS * 0.24;
+        const s1y = y - sinS * 0.24;
+        const s2x = x + cosS * 0.24;
+        const s2y = y + sinS * 0.24;
         this.pedestriansLayer
           .moveTo(s1x, s1y)
           .lineTo(s2x, s2y)
-          .stroke({ width: 0.24, color: shirt, cap: "round" });
+          .stroke({ width: 0.30, color: shirt, cap: "round" });
         if (ped.jaywalking) {
           this.pedestriansLayer
             .moveTo(s1x, s1y)
             .lineTo(s2x, s2y)
-            .stroke({ width: 0.30, color: 0xf59e0b, cap: "round", alpha: 0.45 });
+            .stroke({ width: 0.36, color: 0xf59e0b, cap: "round", alpha: 0.50 });
         }
 
         // Head
         this.pedestriansLayer
-          .circle(x, y, 0.13)
+          .circle(x, y, 0.17)
           .fill(0x2c221e)
-          .stroke({ width: 0.05, color: 0xf5f5f4 });
+          .stroke({ width: 0.06, color: 0xf5f5f4 });
       }
     }
   }
@@ -1877,63 +1887,67 @@ export class SceneRenderer {
       const cos = Math.cos(heading);
       const sin = Math.sin(heading);
 
+      const halfL = item.data.length / 2;
+      const halfW = item.data.width * 0.28;
+      // Backend (x, y) is the vehicle's front bumper (positionAlongRoad); center is halfL behind along -heading
+      const cx = x - cos * halfL;
+      const cy = y - sin * halfL;
+
       item.sprite.width = Math.max(minW, item.data.length);
       item.sprite.height = Math.max(minW * 0.55, item.data.width);
-      item.sprite.position.set(x, y);
+      item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
-      item.shadow.position.set(x + 0.35, y + 0.35);
+      item.shadow.position.set(cx + 0.35, cy + 0.35);
       item.shadow.rotation = heading;
 
       if (this.showCollisionBoxes) {
-        const hl = item.data.length / 2;
         const hw = item.data.width / 2;
-        const c1x = x + cos * hl - sin * (-hw);
-        const c1y = y + sin * hl + cos * (-hw);
-        const c2x = x + cos * hl - sin * hw;
-        const c2y = y + sin * hl + cos * hw;
-        const c3x = x - cos * hl - sin * hw;
-        const c3y = y - sin * hl + cos * hw;
-        const c4x = x - cos * hl - sin * (-hw);
-        const c4y = y - sin * hl + cos * (-hw);
+        const c1x = cx + cos * halfL - sin * (-hw);
+        const c1y = cy + sin * halfL + cos * (-hw);
+        const c2x = cx + cos * halfL - sin * hw;
+        const c2y = cy + sin * halfL + cos * hw;
+        const c3x = cx - cos * halfL - sin * hw;
+        const c3y = cy - sin * halfL + cos * hw;
+        const c4x = cx - cos * halfL - sin * (-hw);
+        const c4y = cy - sin * halfL + cos * (-hw);
         this.collisionBoxesLayer
           .poly([c1x, c1y, c2x, c2y, c3x, c3y, c4x, c4y])
           .stroke({ width: 0.16, color: 0x38bdf8, alpha: 0.9 });
       }
 
-      const halfL = item.data.length / 2;
-      const halfW = item.data.width * 0.28;
-
-      // Headlights
-      item.hlLeft.position.set(x + cos * halfL - sin * (-halfW), y + sin * halfL + cos * (-halfW));
+      // Headlights at front bumper (x, y)
+      item.hlLeft.position.set(x - sin * (-halfW), y + cos * (-halfW));
       item.hlLeft.rotation = heading;
-      item.hlRight.position.set(x + cos * halfL - sin * halfW, y + sin * halfL + cos * halfW);
+      item.hlRight.position.set(x - sin * halfW, y + cos * halfW);
       item.hlRight.rotation = heading;
 
-      // Brake lights
+      // Brake lights at rear bumper
       const braking = item.data.braking;
       item.blLeft.visible = braking;
       item.blRight.visible = braking;
       if (braking) {
-        item.blLeft.position.set(x - cos * halfL - sin * (-halfW), y - sin * halfL + cos * (-halfW));
-        item.blRight.position.set(x - cos * halfL - sin * halfW, y - sin * halfL + cos * halfW);
+        const rx = x - cos * item.data.length;
+        const ry = y - sin * item.data.length;
+        item.blLeft.position.set(rx - sin * (-halfW), ry + cos * (-halfW));
+        item.blRight.position.set(rx - sin * halfW, ry + cos * halfW);
       }
 
       // Turn indicator blinker (LEFT / RIGHT)
       if ((item.data.indicator === "LEFT" || item.data.indicator === "RIGHT") && Math.floor(now / 320) % 2 === 0) {
         const indLat = item.data.indicator === "LEFT" ? -item.data.width * 0.44 : item.data.width * 0.44;
-        const ix = x + cos * (halfL * 0.92) - sin * indLat;
-        const iy = y + sin * (halfL * 0.92) + cos * indLat;
+        const ix = x - cos * 0.35 - sin * indLat;
+        const iy = y - sin * 0.35 + cos * indLat;
         this.selectionRing.circle(ix, iy, 0.28).fill(0xf59e0b);
       }
 
       if (item.flasher && this.textures) {
-        item.flasher.position.set(x + cos * (halfL * 0.25), y + sin * (halfL * 0.25));
+        item.flasher.position.set(cx + cos * (halfL * 0.25), cy + sin * (halfL * 0.25));
         item.flasher.texture = flashRed ? this.textures.flashRed : this.textures.flashBlue;
       }
 
       if (id === this.selectedVehicleId) {
-        this.selectionRing.circle(x, y, Math.max(item.data.length, item.data.width) * 0.72).stroke({
+        this.selectionRing.circle(cx, cy, Math.max(item.data.length, item.data.width) * 0.72).stroke({
           width: 0.45,
           color: 0x38bdf8,
         });
