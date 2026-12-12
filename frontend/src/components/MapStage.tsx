@@ -54,7 +54,7 @@ export function MapStage() {
   }, [setFps, setFollowingVehicleId, setSceneMetrics, setSelectedVehicleId]);
 
   const activeScene = scenes.find((s) => s.id === activeSceneId) || scenes[0] || null;
-  const activeGeoJson = activeScene ? geoJsonCache[activeScene.id] || null : null;
+  const activeGeoJson = geoJsonCache["corridor"] || (activeScene ? geoJsonCache[activeScene.id] || null : null);
 
   useEffect(() => {
     if (activeScene && rendererRef.current) {

@@ -36,8 +36,8 @@ export function SceneToolbar() {
 
   const selectScene = (id: string) => {
     setActiveSceneId(id);
-    if (!geoJsonCache[id]) {
-      api.getSceneGeoJson(id).then((gj) => cacheGeoJson(id, gj)).catch(() => {});
+    if (!geoJsonCache["corridor"] && !geoJsonCache[id]) {
+      api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch(() => {});
     }
   };
 

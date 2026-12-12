@@ -15,6 +15,7 @@ export function useSimulationSocket() {
     const reqScene = (params.get("scene") || params.get("view") || "farmgate").toLowerCase();
 
     api.getNetwork().then(setNetwork).catch(() => {});
+    api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch(() => {});
     api
       .getScenes()
       .then((cfg) => {
@@ -22,7 +23,6 @@ export function useSimulationSocket() {
         const match = list.find((s) => s.id === reqScene) || list[0];
         if (match) {
           setScenes(list, match.id);
-          api.getSceneGeoJson(match.id).then((gj) => cacheGeoJson(match.id, gj)).catch(() => {});
         }
       })
       .catch(() => {});
