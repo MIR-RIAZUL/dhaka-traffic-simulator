@@ -86,44 +86,73 @@ public final class JunctionCollisionGuard {
      * guard ignored.
      */
     public static boolean shouldYield(
-            Pose mine,
-            double mySpeed,
-            boolean myInsideJunction,
-            String myId,
-            Pose other,
-            double otherSpeed,
-            boolean otherInsideJunction,
-            String otherId) {
+            Pose mine, double mySpeed, boolean myInsideJunction, String myId,
+            Pose other, double otherSpeed, boolean otherInsideJunction, String otherId) {
+        return shouldYieldProjected(mine, null, mySpeed, myInsideJunction, myId,
+                other, null, otherSpeed, otherInsideJunction, otherId);
+    }
+
+    /**
+     * As {@link #shouldYield} but with caller-supplied projected poses that
+     * follow each vehicle's actual turning path (glide arc), not a straight
+     * chord across the median. Priority is total and antisymmetric: for any
+     * conflicting pair exactly one side yields, so two vehicles can never
+     * both wait forever (the stuck-sideways-in-the-box deadlock) and never
+     * both proceed into the same space.
+     */
+    public static boolean shouldYieldProjected(
+            Pose mine, Pose mineProjected, double mySpeed, boolean myInsideJunction, String myId,
+            Pose other, Pose otherProjected, double otherSpeed, boolean otherInsideJunction, String otherId) {
         double myLookahead = clamp(mySpeed * 1.6, 6.0, 20.0);
         double otherLookahead = clamp(otherSpeed * 0.8, 0.0, 10.0);
+        Pose myProj = mineProjected != null ? mineProjected : mine.projected(myLookahead);
+        Pose otherProj = otherProjected != null ? otherProjected : other.projected(otherLookahead);
         boolean conflict = bodiesOverlap(mine, other)
-                || bodiesOverlap(mine.projected(myLookahead), other)
-                || bodiesOverlap(mine, other.projected(otherLookahead))
-                || bodiesOverlap(mine.projected(myLookahead), other.projected(otherLookahead));
+                || bodiesOverlap(myProj, other)
+                || bodiesOverlap(mine, otherProj)
+                || bodiesOverlap(myProj, otherProj);
         if (!conflict) {
+            return false;
+        }
+        // Never drive into a stopped body sitting in my projected path,
+        // whatever the priority: stop before it. The stopped vehicle
+        // clears first (or, if it is waiting on me, the both-stopped id
+        // order below lets exactly one of us move once I have stopped).
+        if (otherSpeed < 0.15 && mySpeed >= 0.15
+                && bodiesOverlap(myProj, other, 0.0) && !bodiesOverlap(mine, other, 0.0)) {
+            return true;
+        }
+        if (mySpeed < 0.15 && otherSpeed >= 0.15
+                && bodiesOverlap(otherProj, mine, 0.0) && !bodiesOverlap(mine, other, 0.0)) {
             return false;
         }
         if (myInsideJunction && !otherInsideJunction) {
             return false; // already in the box / circulating: I have priority
         }
-        if (myInsideJunction && otherInsideJunction) {
-            // Queue order inside the junction: yield only to a body ahead of
-            // mine, never to one behind (that would deadlock the ring).
+        if (!myInsideJunction && otherInsideJunction) {
+            return true;
+        }
+        // Same inside/outside status. Same-direction queue: yield only to
+        // the body ahead. Crossing paths: the moving vehicle proceeds and
+        // the stopped one waits; if both stopped or both moving, a
+        // deterministic id order decides -- exactly one yields.
+        double headingCos = Math.cos(mine.heading() - other.heading());
+        if (headingCos > 0.5) {
             double fwd = (other.centreX() - mine.centreX()) * Math.cos(mine.heading())
                     + (other.centreY() - mine.centreY()) * Math.sin(mine.heading());
-            if (fwd > -1.0) {
-                return true;
+            double otherFwd = (mine.centreX() - other.centreX()) * Math.cos(other.heading())
+                    + (mine.centreY() - other.centreY()) * Math.sin(other.heading());
+            if (Math.abs(fwd - otherFwd) > 0.5) {
+                return fwd > otherFwd;
             }
-            // Body behind my centre: I clear the junction first. Yielding
-            // here would stop the leader and let the follower run into it.
-            return bothStopped(mySpeed, otherSpeed) && myId.compareTo(otherId) > 0;
-        }
-        if (bothStopped(mySpeed, otherSpeed) && !otherInsideJunction) {
-            // Both waiting outside with projected bodies touching: lower id
-            // proceeds first so one vehicle always clears the conflict.
             return myId.compareTo(otherId) > 0;
         }
-        return true;
+        boolean iStopped = mySpeed < 0.15;
+        boolean otherStopped = otherSpeed < 0.15;
+        if (iStopped != otherStopped) {
+            return iStopped;
+        }
+        return myId.compareTo(otherId) > 0;
     }
 
     private static boolean bothStopped(double a, double b) {

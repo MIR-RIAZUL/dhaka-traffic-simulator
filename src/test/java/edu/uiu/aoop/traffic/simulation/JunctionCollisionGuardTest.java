@@ -60,6 +60,25 @@ class JunctionCollisionGuardTest {
     }
 
     @Test
+    void bothStoppedInsideCrossingDoesNotDeadlock() {
+        // The stuck-sideways vehicle: two stopped vehicles inside the box
+        // on crossing paths must not both yield forever.
+        Pose a = new Pose(0, 0, 0, CAR_LEN, CAR_WID);
+        Pose b = new Pose(-2.2, -3.4, Math.PI / 2, CAR_LEN, CAR_WID);
+        boolean aYields = JunctionCollisionGuard.shouldYield(a, 0, true, "V1", b, 0, true, "V2");
+        boolean bYields = JunctionCollisionGuard.shouldYield(b, 0, true, "V2", a, 0, true, "V1");
+        assertTrue(aYields != bYields, "exactly one stopped inside vehicle must proceed");
+    }
+
+    @Test
+    void movingVehicleNeverDrivesIntoStoppedBodyInItsPath() {
+        Pose stopped = new Pose(0, 0, 0, BUS_LEN, BUS_WID);
+        Pose approaching = new Pose(-5.5, -6, Math.PI / 2, CAR_LEN, CAR_WID);
+        assertTrue(JunctionCollisionGuard.shouldYield(
+                approaching, 4.0, true, "V1", stopped, 0.0, true, "V2"));
+    }
+
+    @Test
     void bothStoppedOutsideDoesNotDeadlock() {
         Pose a = new Pose(0, 0, 0, CAR_LEN, CAR_WID);
         Pose b = new Pose(-2.2, -3.4, Math.PI / 2, CAR_LEN, CAR_WID);

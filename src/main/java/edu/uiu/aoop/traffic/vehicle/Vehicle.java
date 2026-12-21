@@ -21,7 +21,7 @@ public abstract class Vehicle {
 
     public static final double LANE_WIDTH_METERS = 3.0;
     protected static final double STOP_LINE_BUFFER_METERS = 12.0;
-    private static final double LATERAL_CLEARANCE_METERS = 0.18;
+    private static final double LATERAL_CLEARANCE_METERS = 0.35;
     private static final double LONGITUDINAL_CLEARANCE_METERS = 0.25;
 
     private final String id;
@@ -173,6 +173,27 @@ public abstract class Vehicle {
             Random random,
             boolean turningApproach,
             MetricsCollector metrics) {
+        moveWithIdm(dt, currentRoad, sameRoadVehicles, signalPhase, downstreamClear,
+                pedestrianDistAhead, rightCurbReductionMeters, roadSpeedMultiplier,
+                headwayMultiplier, brakingFactor, chaos, random, turningApproach, metrics, false);
+    }
+
+    public void moveWithIdm(
+            double dt,
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            SignalPhase signalPhase,
+            boolean downstreamClear,
+            double pedestrianDistAhead,
+            double rightCurbReductionMeters,
+            double roadSpeedMultiplier,
+            double headwayMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
+            Random random,
+            boolean turningApproach,
+            MetricsCollector metrics,
+            boolean guardHold) {
         totalTravelSeconds += dt;
         ensureLateralInitialized(currentRoad);
         nearMissCooldown = Math.max(0.0, nearMissCooldown - dt);
@@ -209,7 +230,11 @@ public abstract class Vehicle {
         double leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
 
         // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment avoidance)
-        if (lateralOffsetMeters > maxLat - 0.05) {
+        // Never filter sideways while the junction guard holds us: that is
+        // how vehicles slid into crossing traffic / across the median.
+        if (guardHold) {
+            // hold lane and brake below
+        } else if (lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
         } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65
                 && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
@@ -273,12 +298,11 @@ public abstract class Vehicle {
                 boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
                 mustStopForSignal = !inDilemmaClear && !decidedRunRedLight;
             } else if (!downstreamClear && distToStop <= 14.0) {
-                // Prevent blocking the box unless high-chaos vehicle creeps in
-                mustStopForSignal = random.nextDouble() >= chaos.getJunctionBlockChance();
-                if (!mustStopForSignal && metrics != null && blockCooldown <= 0.0) {
-                    metrics.recordBlockedJunction();
-                    blockCooldown = 3.0;
-                }
+                // Never enter a junction whose exit is blocked: that is
+                // what left vehicles stuck sideways in the box. Chaos
+                // drivers still run reds elsewhere, but not into a
+                // blocked exit.
+                mustStopForSignal = true;
             }
         }
 
@@ -298,6 +322,17 @@ public abstract class Vehicle {
         if (mustStopForSignal && distToStop >= 0.0 && distToStop < effectiveGap) {
             effectiveGap = Math.max(0.05, distToStop);
             effectiveDeltaV = speed;
+        }
+        if (guardHold) {
+            // Junction collision guard hold: brake to a stop before the
+            // conflict space even if already past the stop line (the old
+            // code only set the signal red, which vehicles inside the box
+            // correctly ignore, so the guard never actually braked them).
+            double holdGap = Math.max(0.8, speed * 0.7);
+            if (holdGap < effectiveGap) {
+                effectiveGap = holdGap;
+                effectiveDeltaV = speed;
+            }
         }
         if (pedestrianDistAhead >= 0.0 && pedestrianDistAhead < effectiveGap) {
             effectiveGap = Math.max(0.05, pedestrianDistAhead - 1.0);
@@ -340,6 +375,19 @@ public abstract class Vehicle {
             }
         }
 
+        if (guardHold) {
+            // Hard hold: firm braking and no creep into the conflict
+            // space. IDM alone let held vehicles inch forward until
+            // their bodies overlapped the vehicle they were yielding to.
+            nextSpeed = Math.min(nextSpeed, Math.max(0.0, speed - 3.5 * dt));
+            if (speed < 0.6) {
+                nextSpeed = 0.0;
+                nextPos = positionAlongRoad;
+            } else {
+                nextPos = Math.min(nextPos,
+                        positionAlongRoad + 0.5 * (speed + nextSpeed) * dt);
+            }
+        }
         speed = nextSpeed;
         positionAlongRoad = nextPos;
         if (decidedRunRedLight && signalPhase == SignalPhase.RED

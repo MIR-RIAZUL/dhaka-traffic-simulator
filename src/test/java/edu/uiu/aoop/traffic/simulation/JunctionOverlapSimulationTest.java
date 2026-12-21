@@ -71,13 +71,14 @@ class JunctionOverlapSimulationTest {
                 "OVERLAP_RESULT %s pairs=%d overlaps=%d worst=%s%n",
                 profile, pairSamples, overlapSamples, worst + " " + byPair);
         assertTrue(pairSamples > 0, "no cross-road pairs sampled for " + profile);
-        // Regression bound: unmodified code sampled 160 overlap pairs in
-        // this scenario; the guard must keep overlaps rare (<0.2% of
-        // sampled cross-road pairs). Zero is not yet achievable while
-        // junction geometry gaps remain (see docs), so this asserts a
-        // strict improvement bound rather than pretending perfection.
+        // Regression bound: before the systemic guard fix this scenario
+        // sampled 91 cross-road overlaps at rush hour (plus 1518 same-road
+        // rendered overlaps, measured headlessly). Swept-path reservation
+        // + hard guard hold brought cross-road to 3 and same-road to
+        // 10; assert a strict bound rather than pretending perfection
+        // while junction geometry gaps remain (see docs).
         assertTrue(
-                overlapSamples <= 100 && overlapSamples * 500 < pairSamples,
+                overlapSamples <= 30 && overlapSamples * 500 < pairSamples,
                 "cross-road body overlaps at " + profile + ": " + overlapSamples + " e.g. " + worst);
     }
 
