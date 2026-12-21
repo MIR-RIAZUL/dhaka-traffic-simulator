@@ -59,11 +59,11 @@ public final class IdmModel {
                     2.40,       // Research: 2.0-3.0 m/s^2
                     3.00);      // ASSUMPTION: comfortable decel (m/s^2)
             case AMBULANCE -> new IdmParams(
-                    55.0 / 3.6, // ASSUMPTION: priority emergency speed
-                    0.95,       // ASSUMPTION: headway (s)
-                    1.40,       // ASSUMPTION: minimum gap (m)
-                    2.40,       // ASSUMPTION: max accel (m/s^2)
-                    3.00);      // ASSUMPTION: comfortable decel (m/s^2)
+                    68.0 / 3.6, // ASSUMPTION: urgent speed when the road is clear
+                    0.70,       // ASSUMPTION: headway (s)
+                    1.00,       // ASSUMPTION: minimum gap (m)
+                    3.00,       // ASSUMPTION: max accel (m/s^2)
+                    3.20);      // ASSUMPTION: comfortable decel (m/s^2)
         };
     }
 
@@ -77,7 +77,13 @@ public final class IdmModel {
             double headwayMult,
             double brakingFactor) {
         IdmParams base = baseFor(type);
-        double v0 = Math.min(base.desiredSpeedMps() * speedMult * style.getDesiredSpeedFactor(), roadLimitMps);
+        // Ambulance in a hurry only when clear: higher desired speed and
+        // not capped by the normal limit, but IDM leader following below
+        // still queues it behind a jam -- no ghosting through bodies.
+        double v0 = type == VehicleType.AMBULANCE
+                ? Math.min(base.desiredSpeedMps() * Math.max(speedMult, 0.92) * style.getDesiredSpeedFactor(),
+                        Math.max(roadLimitMps, 65.0 / 3.6))
+                : Math.min(base.desiredSpeedMps() * speedMult * style.getDesiredSpeedFactor(), roadLimitMps);
         v0 = Math.max(0.5, v0);
 
         // High chaos compresses time headway and minimum bumper gap (ASSUMPTION: up to -22% at chaos=100)

@@ -1,6 +1,5 @@
 package edu.uiu.aoop.traffic.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.List;
 import java.util.Objects;
 
@@ -104,7 +103,7 @@ public final class Road {
         this.shapePoints = shapePoints == null ? List.of() : List.copyOf(shapePoints);
     }
 
-    @JsonIgnore
+    /** Backend stop-line setback; exposed so painted stop line/zebra/signal align exactly. */
     public double getStopLineBufferMeters() {
         return stopLineBufferMeters;
     }
