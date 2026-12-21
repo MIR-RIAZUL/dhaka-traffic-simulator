@@ -108,6 +108,7 @@ export interface NetworkRoad {
   toNodeId: string;
   lanes: number;
   lengthMeters: number;
+  stopLineBufferMeters?: number;
   assumed: boolean;
   shapePoints?: NetworkPoint[];
 }

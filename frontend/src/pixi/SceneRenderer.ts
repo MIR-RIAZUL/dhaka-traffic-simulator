@@ -460,8 +460,8 @@ export class SceneRenderer {
         if (v.type === "AMBULANCE") {
           flasher = new Sprite(this.textures.flashRed);
           flasher.anchor.set(0.5);
-          flasher.width = 2.6;
-          flasher.height = 2.6;
+          flasher.width = 3.4;
+          flasher.height = 3.4;
           this.effectsLayer.addChild(flasher);
         }
 
@@ -914,8 +914,8 @@ export class SceneRenderer {
     if (this.network) {
       const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
       const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
-      const laneW = 3.45; // visual only; backend lane width unchanged
-      const shoulder = 0.35;
+      const laneW = 3.05; // aligned with backend 3.0 m lanes so vehicles sit in painted lanes
+      const shoulder = 0.6;
       const kerbW = 0.25;
       const sidewalk = 2.5;
       const minMarkingW = (meters: number) => Math.max(meters, 1.5 / Math.max(2.0, this.pxPerMeter));
@@ -926,6 +926,41 @@ export class SceneRenderer {
         ctx.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
         if (close) ctx.closePath();
+      };
+
+      const trimPolyline = (pts: Array<{ x: number; y: number }>, startTrim: number, endTrim: number) => {
+        if (pts.length < 2) return pts;
+        const total = pts.reduce((sum, p, i) => i === 0 ? 0 : sum + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y), 0);
+        const from = Math.min(startTrim, total * 0.45);
+        const to = Math.max(from, total - Math.min(endTrim, total * 0.45));
+        const out: Array<{ x: number; y: number }> = [];
+        let walked = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i]; const b = pts[i + 1];
+          const seg = Math.hypot(b.x - a.x, b.y - a.y);
+          const s0 = Math.max(from, walked); const s1 = Math.min(to, walked + seg);
+          if (s1 >= s0 && seg > 1e-6) {
+            if (out.length === 0) out.push({ x: a.x + (b.x - a.x) * ((s0 - walked) / seg), y: a.y + (b.y - a.y) * ((s0 - walked) / seg) });
+            out.push({ x: a.x + (b.x - a.x) * ((s1 - walked) / seg), y: a.y + (b.y - a.y) * ((s1 - walked) / seg) });
+          }
+          walked += seg;
+        }
+        return out.length >= 2 ? out : pts;
+      };
+      const sampleAtDist = (pts: Array<{ x: number; y: number }>, dist: number) => {
+        let walked = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i]; const b = pts[i + 1];
+          const seg = Math.hypot(b.x - a.x, b.y - a.y);
+          if (walked + seg >= dist || i === pts.length - 2) {
+            const t = seg > 1e-6 ? Math.max(0, Math.min(1, (dist - walked) / seg)) : 0;
+            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
+                     ux: seg > 1e-6 ? (b.x - a.x) / seg : 1, uy: seg > 1e-6 ? (b.y - a.y) / seg : 0 };
+          }
+          walked += seg;
+        }
+        const last = pts[pts.length - 1];
+        return { x: last.x, y: last.y, ux: 1, uy: 0 };
       };
 
       const visibleRoads = this.network.roads.filter((r) => {
@@ -1180,18 +1215,61 @@ export class SceneRenderer {
             ctx.stroke();
           }
 
-          // Divided corridor median with concrete kerb (#9a9a96) & refuge nose
-          if (isDividedCorridor && road.id.includes("_NB")) {
-            const medPts = offsetPolyline(pts, -innerW / 2 - 0.9);
-            ctx.strokeStyle = "#9a9a96";
-            ctx.lineWidth = 1.3;
-            ctx.setLineDash([]);
-            tracePts(medPts);
-            ctx.stroke();
-            ctx.strokeStyle = "#c9c8c3";
-            ctx.lineWidth = 0.8;
-            tracePts(medPts);
-            ctx.stroke();
+          // Simple worn Dhaka concrete divider (not fancy): raised grey
+          // strip with yellow/black kerb blocks and a plain railing on the
+          // main corridor. Gap at junctions so turning traffic/zebra are
+          // never covered. Drawn once per divided pair (NB / cross IN).
+          const isDividerRoad = road.id.includes("_MAIN_") && road.id.includes("_NB")
+            || (road.id.endsWith("_IN") && !road.id.includes("_MAIN_"));
+          if (isDividerRoad) {
+            const junctionNodes = new Set(this.network.intersections.map((i) => i.nodeId));
+            const startTrim = junctionNodes.has(road.fromNodeId) ? 17.0 : 3.0;
+            const endTrim = junctionNodes.has(road.toNodeId) ? 17.0 : 3.0;
+            const medPts = trimPolyline(offsetPolyline(pts, -innerW / 2 - 0.95), startTrim, endTrim);
+            if (medPts.length >= 2) {
+              ctx.setLineDash([]);
+              ctx.lineCap = "butt";
+              // shadow edge + worn concrete body
+              ctx.strokeStyle = "rgba(30,32,34,0.45)";
+              ctx.lineWidth = 1.85;
+              tracePts(medPts.map((p) => ({ x: p.x + 0.22, y: p.y + 0.24 })));
+              ctx.stroke();
+              ctx.strokeStyle = "#8f8f89";
+              ctx.lineWidth = 1.7;
+              tracePts(medPts);
+              ctx.stroke();
+              ctx.strokeStyle = "#a3a29b";
+              ctx.lineWidth = 1.15;
+              tracePts(medPts);
+              ctx.stroke();
+              // yellow/black kerb blocks along both edges
+              for (const edgeOff of [-0.78, 0.78]) {
+                const edge = offsetPolyline(medPts, edgeOff);
+                ctx.lineWidth = 0.34;
+                ctx.strokeStyle = "#c9a227";
+                ctx.setLineDash([1.3, 1.3]);
+                ctx.lineDashOffset = 0;
+                tracePts(edge); ctx.stroke();
+                ctx.strokeStyle = "#2b2b2b";
+                ctx.lineDashOffset = 1.3;
+                tracePts(edge); ctx.stroke();
+              }
+              ctx.setLineDash([]);
+              ctx.lineDashOffset = 0;
+              // plain railing on main corridor only: centre rail + posts
+              if (road.id.includes("_MAIN_")) {
+                ctx.strokeStyle = "rgba(70,74,78,0.9)";
+                ctx.lineWidth = 0.16;
+                tracePts(medPts); ctx.stroke();
+                ctx.fillStyle = "#55595e";
+                const medLen = medPts.reduce((sum, p, i) => i === 0 ? 0 : sum + Math.hypot(p.x - medPts[i - 1].x, p.y - medPts[i - 1].y), 0);
+                for (let d = 3; d < medLen; d += 6) {
+                  const sp = sampleAtDist(medPts, d);
+                  ctx.beginPath(); ctx.arc(sp.x, sp.y, 0.17, 0, Math.PI * 2); ctx.fill();
+                }
+              }
+              ctx.lineCap = "round";
+            }
           }
 
           // White lane dashes (0.15 m wide, 3 m long, 6 m gap)
@@ -1285,19 +1363,19 @@ export class SceneRenderer {
           if (!road) continue;
           const pts = roadPtsMap.get(road.id) || this.getRoadMeterPoints(road, nodeById);
           if (pts.length < 2) continue;
-          const pEnd = pts[pts.length - 1];
-          const pPrev = pts[pts.length - 2];
-          const dx = pEnd.x - pPrev.x;
-          const dy = pEnd.y - pPrev.y;
-          const segLen = Math.hypot(dx, dy);
+          const segLen = road.lengthMeters;
           if (segLen < 1) continue;
-          const ux = dx / segLen;
-          const uy = dy / segLen;
+          // Painted stop line at the exact backend stop point (arc length
+          // along the road polyline, backend setback), so a vehicle stopped
+          // before the signal is visually before the zebra too.
+          const stopDist = road.stopLineBufferMeters ?? setbackByRoadId.get(roadId) ?? 12.0;
+          const sp = sampleAtDist(pts, Math.max(0, segLen - stopDist));
+          const ux = sp.ux;
+          const uy = sp.uy;
           const nx = -uy;
           const ny = ux;
-          const stopDist = setbackByRoadId.get(roadId) ?? (inter.id === "I_KARWAN_BAZAR" ? 20.0 : 14.0);
-          const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
-          const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
+          const sx = sp.x;
+          const sy = sp.y;
           const rw = road.lanes * laneW;
 
           // Refuge island painted nose at stop line on divided roads
@@ -1381,7 +1459,24 @@ export class SceneRenderer {
         .filter((n): n is NetworkNode => Boolean(n))
         .map((n) => this.latLonToMeters(n.lat, n.lon));
       const nearInter = (px: number, py: number) =>
-        interCenters.some((ic) => Math.hypot(px - ic.x, py - ic.y) < 26);
+        interCenters.some((ic) => Math.hypot(px - ic.x, py - ic.y) < 30);
+      // A tree/pole must never sit in any carriageway (crossing arms near
+      // junctions put footpath trees of one road inside another road).
+      const clearOfCarriageway = (px: number, py: number, margin: number, exceptRoadId?: string) => {
+        for (const r of visibleRoads) {
+          if (r.id === exceptRoadId) continue;
+          const rpts = roadPtsMap.get(r.id) || [];
+          const half = (r.lanes * laneW) / 2 + shoulder + margin;
+          for (let i = 0; i < rpts.length - 1; i++) {
+            const a = rpts[i]; const b = rpts[i + 1];
+            const dx = b.x - a.x; const dy = b.y - a.y;
+            const len2 = dx * dx + dy * dy;
+            const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0;
+            if (Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t)) < half) return false;
+          }
+        }
+        return true;
+      };
 
       const drawTree = (tx: number, ty: number, r: number) => {
         ctx.fillStyle = "rgba(20, 22, 24, 0.22)";
@@ -1442,12 +1537,19 @@ export class SceneRenderer {
             const bx = a.x + dx * t;
             const by = a.y + dy * t;
             if (Math.hypot(bx, by) > rTotal || nearInter(bx, by)) continue;
-            const r = 1.35 + ((i + Math.round(d)) % 3) * 0.22;
-            drawTree(bx + nx * outerOff, by + ny * outerOff, r);
+            const r = 1.15 + ((i + Math.round(d)) % 3) * 0.18;
+            if (clearOfCarriageway(bx + nx * outerOff, by + ny * outerOff, r * 0.55)) {
+              drawTree(bx + nx * outerOff, by + ny * outerOff, r);
+            }
             if (!isDivided) {
-              drawTree(bx - nx * outerOff, by - ny * outerOff, r);
+              if (clearOfCarriageway(bx - nx * outerOff, by - ny * outerOff, r * 0.55)) {
+                drawTree(bx - nx * outerOff, by - ny * outerOff, r);
+              }
             } else if (road.id.includes("_NB") && Math.round(d) % 2 === 0) {
-              drawTree(bx - nx * (innerW / 2 + 0.9), by - ny * (innerW / 2 + 0.9), 1.15);
+              // Small tree centred on the divider, canopy off the lanes.
+              const tx = bx - nx * (innerW / 2 + 0.95);
+              const ty = by - ny * (innerW / 2 + 0.95);
+              if (clearOfCarriageway(tx, ty, 0.2, road.id)) drawTree(tx, ty, 0.8);
             }
           }
           accumTree += segLen;
@@ -1457,7 +1559,9 @@ export class SceneRenderer {
             const bx = a.x + dx * t;
             const by = a.y + dy * t;
             if (Math.hypot(bx, by) > rTotal || nearInter(bx, by)) continue;
-            drawLightPole(bx + nx * poleOff, by + ny * poleOff);
+            if (clearOfCarriageway(bx + nx * poleOff, by + ny * poleOff, 0.3)) {
+              drawLightPole(bx + nx * poleOff, by + ny * poleOff);
+            }
           }
           accumPole += segLen;
         }
@@ -2140,7 +2244,7 @@ export class SceneRenderer {
 
       const sigInfo = signalMap.get(inter.id);
       const phases = sigInfo?.phases || {};
-      const lampR = Math.max(0.42, Math.min(0.72, 2.4 / Math.max(2.0, this.pxPerMeter)));
+      const lampR = Math.max(0.30, Math.min(0.50, 1.7 / Math.max(2.0, this.pxPerMeter)));
       const lampGap = lampR * 2.25;
 
       // Head faces its approach: housing elongated along the approach axis
@@ -2243,18 +2347,28 @@ export class SceneRenderer {
         const lx = uy;
         const ly = -ux;
         const isRing = inter.id === "I2" || inter.id === "I_KARWAN_BAZAR";
-        const defaultStop = isRing ? 26.5 : 12.0;
-        const stopDist = defaultStop;
-        const sx = pEnd.x - ux * Math.min(segLen * 0.48, stopDist);
-        const sy = pEnd.y - uy * Math.min(segLen * 0.48, stopDist);
-        const rw = road.lanes * 3.0;
+        // Signal at the exact backend stop line (arc-length sample).
+        const stopDist = road.stopLineBufferMeters ?? setbackByRoadId.get(roadId) ?? 12.0;
+        let walked = 0; let sx = pEnd.x; let sy = pEnd.y;
+        const targetDist = Math.max(0, road.lengthMeters - stopDist);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i]; const b = pts[i + 1];
+          const seg = Math.hypot(b.x - a.x, b.y - a.y);
+          if (walked + seg >= targetDist || i === pts.length - 2) {
+            const t = seg > 1e-6 ? Math.max(0, Math.min(1, (targetDist - walked) / seg)) : 0;
+            sx = a.x + (b.x - a.x) * t; sy = a.y + (b.y - a.y) * t;
+            break;
+          }
+          walked += seg;
+        }
+        const rw = road.lanes * 3.05;
 
         const phase = phases[roadId] || "RED";
         const turnPhase = phases[`${roadId}_TURN`] || phases[`${roadId}_RIGHT`];
 
         // Primary pole + 3-lamp head on the left kerb at the stop line (outside junction box)
-        const poleX = sx + lx * (rw / 2 + 2.6);
-        const poleY = sy + ly * (rw / 2 + 2.6);
+        const poleX = sx + lx * (rw / 2 + 1.7);
+        const poleY = sy + ly * (rw / 2 + 1.7);
         const head1X = poleX - lx * 1.1;
         const head1Y = poleY - ly * 1.1;
         this.signalsLayer.circle(poleX, poleY, 0.42).fill(0x27272a);
@@ -2275,7 +2389,7 @@ export class SceneRenderer {
         const pedGreen = phase === "RED";
         const zx = sx + ux * 3.0;
         const zy = sy + uy * 3.0;
-        drawPedHead(zx + lx * (rw / 2 + 2.6), zy + ly * (rw / 2 + 2.6), pedGreen);
+        drawPedHead(zx + lx * (rw / 2 + 1.7), zy + ly * (rw / 2 + 1.7), pedGreen);
         if (isDividedMain) {
           drawPedHead(zx - lx * (rw / 2 + 0.9), zy - ly * (rw / 2 + 0.9), pedGreen);
         }
@@ -2386,7 +2500,7 @@ export class SceneRenderer {
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
       ];
       const nowSec = performance.now() * 0.006;
-      const pedScale = Math.max(1, Math.min(5.0, 4.0 / Math.max(0.45, this.pxPerMeter))); // recognisable people, not dots
+      const pedScale = Math.max(0.85, Math.min(2.4, 2.4 / Math.max(0.45, this.pxPerMeter))); // recognisable, not giant icons
       for (const ped of this.simState.pedestrians) {
         const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
         if (Math.hypot(x, y) > sr) continue;
@@ -2401,38 +2515,38 @@ export class SceneRenderer {
         const sinS = Math.sin(sway);
 
         // Soft ground shadow
-        this.pedestriansLayer.circle(x + 0.34 * pedScale, y + 0.36 * pedScale, 0.78 * pedScale).fill({ color: 0x141618, alpha: 0.28 });
+        this.pedestriansLayer.circle(x + 0.2 * pedScale, y + 0.22 * pedScale, 0.42 * pedScale).fill({ color: 0x141618, alpha: 0.28 });
 
         // Shoulders (~0.56 m wide capsule)
-        const s1x = x - cosS * 0.72 * pedScale;
-        const s1y = y - sinS * 0.72 * pedScale;
-        const s2x = x + cosS * 0.72 * pedScale;
-        const s2y = y + sinS * 0.72 * pedScale;
+        const s1x = x - cosS * 0.34 * pedScale;
+        const s1y = y - sinS * 0.34 * pedScale;
+        const s2x = x + cosS * 0.34 * pedScale;
+        const s2y = y + sinS * 0.34 * pedScale;
         this.pedestriansLayer
           .moveTo(s1x, s1y)
           .lineTo(s2x, s2y)
-          .stroke({ width: 0.88 * pedScale, color: shirt, cap: "round" });
+          .stroke({ width: 0.5 * pedScale, color: shirt, cap: "round" });
         if (ped.jaywalking) {
           this.pedestriansLayer
             .moveTo(s1x, s1y)
             .lineTo(s2x, s2y)
-            .stroke({ width: 1.02 * pedScale, color: 0xf59e0b, cap: "round", alpha: 0.50 });
+            .stroke({ width: 0.62 * pedScale, color: 0xf59e0b, cap: "round", alpha: 0.50 });
         }
 
         // Walking legs (swing opposite each other around the body centre)
         const legSwing = Math.sin(nowSec * 1.7 + (idx % 17)) * 0.30;
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x + (-sinS * 0.58 + cosS * legSwing) * pedScale, y + (cosS * 0.58 + sinS * legSwing) * pedScale)
-          .stroke({ width: 0.34 * pedScale, color: 0x334155, cap: "round" });
+          .lineTo(x + (-sinS * 0.34 + cosS * legSwing) * pedScale, y + (cosS * 0.34 + sinS * legSwing) * pedScale)
+          .stroke({ width: 0.2 * pedScale, color: 0x334155, cap: "round" });
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x + (sinS * 0.58 - cosS * legSwing) * pedScale, y + (-cosS * 0.58 - sinS * legSwing) * pedScale)
-          .stroke({ width: 0.34 * pedScale, color: 0x475569, cap: "round" });
+          .lineTo(x + (sinS * 0.34 - cosS * legSwing) * pedScale, y + (-cosS * 0.34 - sinS * legSwing) * pedScale)
+          .stroke({ width: 0.2 * pedScale, color: 0x475569, cap: "round" });
 
         // Head
         this.pedestriansLayer
-          .circle(x, y, 0.46 * pedScale)
+          .circle(x, y, 0.24 * pedScale)
           .fill(0x2c221e)
           .stroke({ width: 0.14, color: 0xf5f5f4 });
       }
@@ -2468,9 +2582,14 @@ export class SceneRenderer {
 
       const halfL = item.data.length / 2;
       const halfW = item.data.width * 0.28;
-      // Backend (x, y) is the vehicle's front bumper (positionAlongRoad); center is halfL behind along -heading
-      const cx = x - cos * halfL;
-      const cy = y - sin * halfL;
+      // Exact footprint at junction zoom; only slightly enlarged at
+      // corridor zoom, with centre offset by the sprite's own half length
+      // so the rendered front never passes the backend front bumper
+      // (the old 1.3x sprite put stopped buses visually on the zebra).
+      item.sprite.width = Math.max(item.data.length, Math.min(minW, item.data.length * 1.12));
+      item.sprite.height = Math.max(item.data.width, Math.min(minW * 0.45, item.data.width * 1.12));
+      const cx = x - cos * (item.sprite.width / 2);
+      const cy = y - sin * (item.sprite.width / 2);
 
       // Distinct states: broken-down = amber tint + hazard blink (below),
       // parked = desaturated/dimmed at the kerb.
@@ -2484,10 +2603,6 @@ export class SceneRenderer {
         item.sprite.tint = 0xffffff;
         item.sprite.alpha = 1;
       }
-      // Bigger at low zoom but capped near the real footprint so queued
-      // vehicles do not visually overlap their neighbours.
-      item.sprite.width = Math.max(item.data.length, Math.min(minW, item.data.length * 1.3));
-      item.sprite.height = Math.max(item.data.width, Math.min(minW * 0.45, item.data.width * 1.3));
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
