@@ -425,9 +425,9 @@ export class SceneRenderer {
       } else {
         const sprite = new Sprite(pickVehicleTexture(this.textures, v.type, v.id));
         sprite.anchor.set(0.5);
-        const minW = this.pxPerMeter < 2.8 ? 3.2 / this.pxPerMeter : 0;
-        sprite.width = Math.max(minW, v.length);
-        sprite.height = Math.max(minW * 0.55, v.width);
+        const minW = this.pxPerMeter < 2.8 ? 4.4 / this.pxPerMeter : 0;
+        sprite.width = Math.max(minW, v.length * 1.10);
+        sprite.height = Math.max(minW * 0.55, v.width * 1.15);
 
         const shadow = new Sprite(this.textures.shadow);
         shadow.anchor.set(0.5);
@@ -914,7 +914,7 @@ export class SceneRenderer {
     if (this.network) {
       const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
       const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
-      const laneW = 3.0;
+      const laneW = 3.45; // visual only; backend lane width unchanged
       const shoulder = 0.35;
       const kerbW = 0.25;
       const sidewalk = 2.5;
@@ -1504,23 +1504,59 @@ export class SceneRenderer {
           drawMedianPiers(f.geometry.coordinates);
 
           const deckW = cat === "railway_metro" ? 9.0 : 8.2;
-          ctx.strokeStyle = "rgba(20, 22, 24, 0.22)";
+          // Ground shadow of the elevated deck (offset south-east): sells
+          // the height without hiding the carriageway underneath.
+          ctx.strokeStyle = "rgba(20, 22, 24, 0.20)";
           ctx.lineWidth = deckW + 1.4;
           traceElev(f.geometry.coordinates, 2.2, 2.6);
           ctx.stroke();
 
           ctx.save();
-          ctx.globalAlpha = 0.50;
+          // Deck fill stays faint: vehicles and lane markings below the
+          // flyover must remain clearly readable and must not look like
+          // they are driving on the deck. Structure is carried by the
+          // edge barriers, piers and shadow instead of an opaque band.
+          ctx.globalAlpha = 0.16;
           ctx.strokeStyle = "#a5a9ae";
           ctx.lineWidth = deckW + 0.9;
           traceElev(f.geometry.coordinates);
           ctx.stroke();
 
-          ctx.globalAlpha = 0.45;
+          ctx.globalAlpha = 0.13;
           ctx.strokeStyle = cat === "railway_metro" ? "#8b9096" : "#6b6e73";
           ctx.lineWidth = deckW;
           traceElev(f.geometry.coordinates);
           ctx.stroke();
+
+          // Concrete edge barriers: two offset rails along the deck edges.
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = "#c8cbc9";
+          ctx.lineWidth = 0.55;
+          for (const side of [-1, 1]) {
+            ctx.beginPath();
+            const coords = f.geometry.coordinates;
+            for (let i = 0; i < coords.length; i++) {
+              const p = this.latLonToMeters(coords[i][1], coords[i][0]);
+              const q = this.latLonToMeters(
+                coords[Math.min(i + 1, coords.length - 1)][1],
+                coords[Math.min(i + 1, coords.length - 1)][0]
+              );
+              const r = this.latLonToMeters(
+                coords[Math.max(i - 1, 0)][1],
+                coords[Math.max(i - 1, 0)][0]
+              );
+              let dx = q.x - r.x;
+              let dy = q.y - r.y;
+              const dl = Math.hypot(dx, dy) || 1;
+              dx /= dl;
+              dy /= dl;
+              const ex = p.x + -dy * side * (deckW / 2);
+              const ey = p.y + dx * side * (deckW / 2);
+              if (i === 0) ctx.moveTo(ex, ey);
+              else ctx.lineTo(ex, ey);
+            }
+            ctx.stroke();
+          }
 
           if (cat === "railway_metro") {
             ctx.strokeStyle = "#4b4d50";
@@ -1530,7 +1566,7 @@ export class SceneRenderer {
             ctx.stroke();
             ctx.setLineDash([]);
           } else {
-            ctx.strokeStyle = "rgba(245, 243, 232, 0.55)";
+            ctx.strokeStyle = "rgba(245, 243, 232, 0.75)";
             ctx.lineWidth = 0.25;
             ctx.setLineDash([3.0, 5.0]);
             traceElev(f.geometry.coordinates);
@@ -1564,8 +1600,8 @@ export class SceneRenderer {
         // ESTIMATE of 3-7 levels (labelled as estimated in the legend).
         if (tileFeatures.length > 0) {
           const roofPalette2 = ["#c9c8c2", "#bdbbb4", "#d3c9b8", "#c08f76", "#a7b0b8", "#b5bbc1"];
-          const wallSouth = ["#8f8d87", "#86837c", "#978a76", "#8a6552", "#757e87", "#7f868d"];
-          const wallEast = ["#a8a69f", "#9d9b94", "#b0a28c", "#a37a64", "#8c959d", "#989fa6"];
+          const wallSouth = ["#6f6d67", "#655f57", "#776a55", "#6b4a39", "#55606a", "#5d646c"];
+          const wallEast = ["#8b897f", "#807d74", "#91836b", "#85614c", "#6d767f", "#787f87"];
           const tracePts2 = (pts: Array<{ x: number; y: number }>, dx = 0, dy = 0) => {
             ctx.beginPath();
             pts.forEach((pt, i) => {
@@ -1582,7 +1618,7 @@ export class SceneRenderer {
             let seedH = f.properties.osmId ? Math.abs(Math.imul(f.properties.osmId, 2654435761)) : 0;
             if (!seedH) seedH = Math.abs(Math.round(ring[0][0] * 1e5) * 31 + Math.round(ring[0][1] * 1e5));
             const { levels } = buildingLevels(f.properties, seedH);
-            const raise = Math.min(7.5, 0.9 + levels * 0.55); // metres of visual lift
+            const raise = Math.min(11.0, 1.4 + levels * 0.95); // metres of visual lift
             // Signed area decides outward-normal orientation.
             let area2 = 0;
             for (let i = 0; i < pts.length - 1; i++) {
@@ -1625,10 +1661,31 @@ export class SceneRenderer {
               }
             }
             ctx.fillStyle = roofPalette2[seedH % roofPalette2.length];
-            ctx.strokeStyle = "#7d7c76";
-            ctx.lineWidth = 0.4;
+            ctx.strokeStyle = "#5c5b55";
+            ctx.lineWidth = 0.55;
             tracePts2(pts, 0, -raise);
             ctx.fill();
+            ctx.stroke();
+            // Parapet rim: inset roof outline so the raised roof reads as
+            // a slab above the walls even at junction zoom.
+            let cxSum = 0;
+            let cySum = 0;
+            for (const pt of pts) {
+              cxSum += pt.x;
+              cySum += pt.y;
+            }
+            const bcx = cxSum / pts.length;
+            const bcy = cySum / pts.length - raise;
+            ctx.strokeStyle = "rgba(40,42,46,0.35)";
+            ctx.lineWidth = 0.35;
+            ctx.beginPath();
+            pts.forEach((pt, i) => {
+              const ix = bcx + (pt.x - bcx) * 0.92;
+              const iy = bcy + (pt.y - raise - bcy) * 0.92;
+              if (i === 0) ctx.moveTo(ix, iy);
+              else ctx.lineTo(ix, iy);
+            });
+            ctx.closePath();
             ctx.stroke();
           }
         }
@@ -2323,7 +2380,7 @@ export class SceneRenderer {
 
     // 3. Pedestrians (top-down human shapes: shoulders ~0.5 m wide + head + walking sway, no blue dots)
     this.pedestriansLayer.clear();
-    if (this.simState?.pedestrians && this.pxPerMeter >= 1.2) {
+    if (this.simState?.pedestrians && this.pxPerMeter >= 0.85) {
       const shirtColors = [
         0xe11d48, 0x16a34a, 0xd97706, 0x7c3aed, 0x0d9488,
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
@@ -2343,29 +2400,40 @@ export class SceneRenderer {
         const sinS = Math.sin(sway);
 
         // Soft ground shadow
-        this.pedestriansLayer.circle(x + 0.16, y + 0.18, 0.34).fill({ color: 0x141618, alpha: 0.28 });
+        this.pedestriansLayer.circle(x + 0.22, y + 0.24, 0.48).fill({ color: 0x141618, alpha: 0.28 });
 
         // Shoulders (~0.56 m wide capsule)
-        const s1x = x - cosS * 0.24;
-        const s1y = y - sinS * 0.24;
-        const s2x = x + cosS * 0.24;
-        const s2y = y + sinS * 0.24;
+        const s1x = x - cosS * 0.42;
+        const s1y = y - sinS * 0.42;
+        const s2x = x + cosS * 0.42;
+        const s2y = y + sinS * 0.42;
         this.pedestriansLayer
           .moveTo(s1x, s1y)
           .lineTo(s2x, s2y)
-          .stroke({ width: 0.30, color: shirt, cap: "round" });
+          .stroke({ width: 0.52, color: shirt, cap: "round" });
         if (ped.jaywalking) {
           this.pedestriansLayer
             .moveTo(s1x, s1y)
             .lineTo(s2x, s2y)
-            .stroke({ width: 0.36, color: 0xf59e0b, cap: "round", alpha: 0.50 });
+            .stroke({ width: 0.62, color: 0xf59e0b, cap: "round", alpha: 0.50 });
         }
+
+        // Walking legs (swing opposite each other around the body centre)
+        const legSwing = Math.sin(nowSec * 1.7 + (idx % 17)) * 0.30;
+        this.pedestriansLayer
+          .moveTo(x, y)
+          .lineTo(x - sinS * 0.34 + cosS * legSwing, y + cosS * 0.34 + sinS * legSwing)
+          .stroke({ width: 0.20, color: 0x334155, cap: "round" });
+        this.pedestriansLayer
+          .moveTo(x, y)
+          .lineTo(x + sinS * 0.34 - cosS * legSwing, y - cosS * 0.34 - sinS * legSwing)
+          .stroke({ width: 0.20, color: 0x475569, cap: "round" });
 
         // Head
         this.pedestriansLayer
-          .circle(x, y, 0.17)
+          .circle(x, y, 0.27)
           .fill(0x2c221e)
-          .stroke({ width: 0.06, color: 0xf5f5f4 });
+          .stroke({ width: 0.09, color: 0xf5f5f4 });
       }
     }
   }
@@ -2387,7 +2455,7 @@ export class SceneRenderer {
     const headlightAlpha = Math.min(1, 0.22 + darkness * 0.78 + (raining ? 0.25 : 0));
     this.selectionRing.clear();
     this.collisionBoxesLayer.clear();
-    const minW = this.pxPerMeter < 2.8 ? 3.2 / this.pxPerMeter : 0;
+    const minW = this.pxPerMeter < 2.8 ? 4.4 / this.pxPerMeter : 0;
 
     for (const [id, item] of this.vehicles.entries()) {
       const t = Math.min(1, (now - item.lastUpdateMs) / INTERP_MS);
@@ -2415,8 +2483,8 @@ export class SceneRenderer {
         item.sprite.tint = 0xffffff;
         item.sprite.alpha = 1;
       }
-      item.sprite.width = Math.max(minW, item.data.length);
-      item.sprite.height = Math.max(minW * 0.55, item.data.width);
+      item.sprite.width = Math.max(minW, item.data.length * 1.10);
+      item.sprite.height = Math.max(minW * 0.55, item.data.width * 1.15);
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
