@@ -8,7 +8,7 @@ import java.util.Map;
 public final class AdaptiveStrategy implements SignalStrategy {
 
     private static final double MIN_GREEN_SEC = 15.0;
-    private static final double MAX_GREEN_SEC = 80.0;
+    private static final double MAX_GREEN_SEC = 60.0;
     private static final double YELLOW_SEC = 3.0;
     private static final double ALL_RED_SEC = 2.0;
 

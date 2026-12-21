@@ -119,6 +119,10 @@ public class SimulationEngine {
     /** Vehicle currently granted a one-at-a-time escape from a junction deadlock. */
     private String escapeVehicleId = null;
     private long escapeUntilTick = -1;
+    /** Seconds each vehicle has been guard-held while its signal is green / inside. */
+    private final Map<String, Double> guardHeldSeconds = new HashMap<>();
+    /** Per-tick cache of projected glide poses (guard was recomputing per pair). */
+    private final Map<String, JunctionCollisionGuard.Pose> projectedPoseCache = new HashMap<>();
 
     private record GlideEntry(String pathId, double entryLatOffset) {}
     private volatile boolean warmingUp = false;
@@ -892,6 +896,7 @@ public class SimulationEngine {
         // sees current positions for all vehicles, not a mix of this tick's
         // and last tick's poses depending on processing order.
         vehicleById.clear();
+        projectedPoseCache.clear();
         for (Vehicle v : vehicles) {
             vehicleById.put(v.getId(), v);
             double[] g = computeGlidedRenderPose(v);
@@ -935,9 +940,16 @@ public class SimulationEngine {
                         // entries drive into a queued bus on the ring.
                         boolean otherEntering = otherRoad != null
                                 && otherRoad.getToNodeId().equals(kbNode.getId());
+                        // Circulating means on an exit arm near the ring, or
+                        // already past its stop line and moving into the ring.
+                        // A stopped queue waiting at another arm's stop line is
+                        // NOT circulating: counting it made every arm yield to
+                        // every other arm forever, freezing the roundabout
+                        // empty with queues on all approaches.
                         if (otherRoad != null && (otherEntering
-                                        ? otherRoad.getLengthMeters() - other.getPositionAlongRoad()
-                                                < otherRoad.getStopLineBufferMeters()
+                                        ? other.getSpeed() > 0.5
+                                                && otherRoad.getLengthMeters() - other.getPositionAlongRoad()
+                                                        < 3.0
                                         : other.getPositionAlongRoad() <= 24.0)) {
                             circulating = true;
                             break;
@@ -1007,9 +1019,13 @@ public class SimulationEngine {
             } else {
                 lastGlidePoses.remove(vehicle.getId());
             }
+            // Guard only vehicles approaching/entering a junction (glide
+            // window or near the road end). Vehicles that just exited onto
+            // a stretch must clear away under IDM following, not be
+            // guard-held by entering traffic behind them.
             boolean nearJunction = myGlide != null
                     || road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 45.0
-                    || vehicle.getPositionAlongRoad() <= 45.0;
+                    || vehicle.getPositionAlongRoad() <= 25.0;
             boolean guardHold = false;
             // Deadlock escape bookkeeping: a vehicle stopped inside a
             // junction for >10s is granted priority over the guard (one at
@@ -1029,7 +1045,7 @@ public class SimulationEngine {
                 }
             }
             boolean escaping = vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick;
-            if (nearJunction && !escaping) {
+            if (nearJunction) {
                 JunctionCollisionGuard.Pose myPose = new JunctionCollisionGuard.Pose(
                         myGlide != null ? myGlide[0] : vehicle.getX(),
                         myGlide != null ? myGlide[1] : vehicle.getY(),
@@ -1077,21 +1093,34 @@ public class SimulationEngine {
                     boolean otherInside = og.length > 5 && og[5] > 0.5;
                     double otherSpeed = og.length > 6 ? og[6] : 0.0;
                     Vehicle otherVeh = vehicleById.get(oid);
-                    JunctionCollisionGuard.Pose otherProj = null;
-                    if (otherVeh != null) {
+                    JunctionCollisionGuard.Pose otherProj = projectedPoseCache.get(oid);
+                    if (otherProj == null && otherVeh != null) {
                         double oLook = Math.max(0.0, Math.min(10.0, otherSpeed * 0.8));
                         double[] ogProj = computeGlidedRenderPoseAt(otherVeh, oLook);
-                        if (ogProj != null) {
-                            otherProj = new JunctionCollisionGuard.Pose(
-                                    ogProj[0], ogProj[1], ogProj[2], og[3], og[4]);
-                        }
+                        otherProj = ogProj != null
+                                ? new JunctionCollisionGuard.Pose(ogProj[0], ogProj[1], ogProj[2], og[3], og[4])
+                                : otherPose.projected(oLook);
+                        projectedPoseCache.put(oid, otherProj);
                     }
+                    // Same-road, same-direction neighbours: guard with zero
+                    // clearance only. Adjacent-lane buses sit inside the
+                    // 0.8m cross-traffic clearance of each other, so the
+                    // full clearance serialised every lane and stopped
+                    // queues discharging side by side; actual body overlap
+                    // (filtering into a bus) is still held.
+                    double guardClearance = otherVeh != null
+                            && otherVeh.getCurrentRoadId().equals(road.getId())
+                            && Math.cos(myPose.heading() - otherPose.heading()) > 0.85
+                            ? 0.0 : JunctionCollisionGuard.CLEARANCE_METERS;
                     boolean yield = false;
                     for (int si = 0; si < mySweep.size(); si++) {
                         if (si > 0 && !otherInside) continue;
                         JunctionCollisionGuard.Pose sweepPose = mySweep.get(si);
-                        if (JunctionCollisionGuard.shouldYieldProjected(myPose, sweepPose, vehicle.getSpeed(),
-                                myInside, vehicle.getId(), otherPose, otherProj, otherSpeed, otherInside, oid)) {
+                        if (escaping
+                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                : JunctionCollisionGuard.shouldYieldProjected(myPose, sweepPose, vehicle.getSpeed(),
+                                        myInside, vehicle.getId(), otherPose, otherProj, otherSpeed, otherInside, oid,
+                                        guardClearance)) {
                             yield = true;
                             break;
                         }
@@ -1113,17 +1142,49 @@ public class SimulationEngine {
                         // filtering motorbikes/rickshaws squeezing alongside
                         // a bus on the approach overlapped it before the
                         // glide window even started.
+                        double guardClearance = other.getCurrentRoadId().equals(road.getId())
+                                && Math.cos(vehicle.getHeading() - other.getHeading()) > 0.85
+                                ? 0.0 : JunctionCollisionGuard.CLEARANCE_METERS;
                         JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
                                 other.getX(), other.getY(), other.getHeading(),
                                 other.getLength(), other.getWidth());
-                        if (JunctionCollisionGuard.shouldYieldProjected(myPose, myProj, vehicle.getSpeed(),
-                                myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false, other.getId())) {
+                        if (escaping
+                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                : JunctionCollisionGuard.shouldYieldProjected(myPose, myProj, vehicle.getSpeed(),
+                                        myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false,
+                                        other.getId(), guardClearance)) {
                             guardHold = true;
                             downstreamClear = false;
                             phase = SignalPhase.RED;
                             break;
                         }
                     }
+                }
+            }
+            // Deadlock escape: multi-vehicle guard cycles (A yields B, B
+            // yields C, C yields A) cannot be resolved pairwise. A vehicle
+            // guard-held stopped for >8s on green / inside the junction is
+            // granted a short one-at-a-time escape so traffic always
+            // eventually moves; IDM leader following still applies.
+            if (guardHold && vehicle.getSpeed() < 0.15) {
+                double held = guardHeldSeconds.merge(vehicle.getId(), dt, Double::sum);
+                boolean signalGreen = signal != null
+                        && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
+                if (held > 25.0 && myInside
+                        && (escapeVehicleId == null || tickCount > escapeUntilTick)) {
+                    escapeVehicleId = vehicle.getId();
+                    escapeUntilTick = tickCount + 90;
+                    guardHeldSeconds.remove(vehicle.getId());
+                }
+            } else if (!guardHold) {
+                guardHeldSeconds.remove(vehicle.getId());
+            }
+            if (vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick) {
+                guardHold = false;
+                if (phase == SignalPhase.RED && signal != null
+                        && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN) {
+                    phase = SignalPhase.GREEN;
+                    downstreamClear = true;
                 }
             }
             if (downstreamClear && phase == SignalPhase.RED
