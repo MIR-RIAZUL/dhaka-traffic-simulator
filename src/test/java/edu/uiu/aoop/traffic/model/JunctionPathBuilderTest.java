@@ -94,6 +94,10 @@ class JunctionPathBuilderTest {
                 }
             }
             System.out.printf("JP_STATS %s a_in=%.2f P=%.2f max_ratio=%.2f%n", iid, aIn, maxP, maxRatio);
+            // Glide maps window distance onto arc length; a large ratio
+            // multiplies render speed/yaw (bus sliding diagonally at I2).
+            assertTrue(maxRatio <= 1.85,
+                    "Path/window ratio too large at " + iid + ": " + maxRatio);
         }
     }
 

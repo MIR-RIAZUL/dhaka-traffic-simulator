@@ -874,10 +874,28 @@ public class SimulationEngine {
         double nightHeadwayMult = isNight ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
         double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult * headwayMultiplierOverride;
 
-        Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
+        // Network node id is N_KB (the old "N_KARWAN_BAZAR" lookup always
+        // returned null, so roundabout entry yielding never ran).
+        Node kbNode = network.getNode("N_KB")
+                .or(() -> network.getNode("N_KARWAN_BAZAR"))
+                .orElse(null);
 
         // 5. Move vehicles with IDM, continuous lateral filtering, junction rules,
         // stops & pedestrians
+        // Refresh every junction-space pose first, so the collision guard
+        // sees current positions for all vehicles, not a mix of this tick's
+        // and last tick's poses depending on processing order.
+        for (Vehicle v : vehicles) {
+            double[] g = computeGlidedRenderPose(v);
+            if (g != null) {
+                lastGlidePoses.put(v.getId(), new double[] {
+                        g[0], g[1], g[2], v.getLength(), v.getWidth(),
+                        g.length > 3 && g[3] > 0.5 ? 1.0 : 0.0, v.getSpeed()
+                });
+            } else {
+                lastGlidePoses.remove(v.getId());
+            }
+        }
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -898,14 +916,21 @@ public class SimulationEngine {
             if (phase == SignalPhase.GREEN && kbNode != null && signal != null
                     && ("I2".equals(signal.getIntersectionId()) || "I_KARWAN_BAZAR".equals(signal.getIntersectionId()))
                     && !signal.isPoliceOverrideActive()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 28.0) {
-                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 28.0);
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 30.0) {
+                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 42.0);
                 boolean circulating = false;
                 for (Vehicle other : nearKb) {
-                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.2) {
+                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId())) {
                         Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-                        if (otherRoad != null && (otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 22.0
-                                || other.getPositionAlongRoad() <= 22.0)) {
+                        // Circulating = already past its stop line or on an exit
+                        // arm; stopped circulating vehicles count too, otherwise
+                        // entries drive into a queued bus on the ring.
+                        boolean otherEntering = otherRoad != null
+                                && otherRoad.getToNodeId().equals(kbNode.getId());
+                        if (otherRoad != null && (otherEntering
+                                        ? otherRoad.getLengthMeters() - other.getPositionAlongRoad()
+                                                < otherRoad.getStopLineBufferMeters()
+                                        : other.getPositionAlongRoad() <= 24.0)) {
                             circulating = true;
                             break;
                         }
@@ -957,60 +982,72 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
-            // Cross-road & glided-space collision guard inside junctions and roundabout (independent of visualJunctionGlide flag)
+            // Cross-road oriented-body collision guard inside junctions and
+            // the roundabout. Unlike the old forward-only check it tests the
+            // full body (length x width, so buses block properly) against
+            // every conflicting vehicle -- stopped or moving, ahead or
+            // crossing -- with speed-based lookahead and junction priority
+            // (see JunctionCollisionGuard). Independent of the glide flag:
+            // glide poses are the true junction-space positions either way.
             double[] myGlide = computeGlidedRenderPose(vehicle);
+            boolean myInside = myGlide != null && myGlide.length > 3 && myGlide[3] > 0.5;
             if (myGlide != null) {
                 lastGlidePoses.put(vehicle.getId(), new double[] {
-                        myGlide[0], myGlide[1], myGlide[2], vehicle.getLength(), vehicle.getWidth()
+                        myGlide[0], myGlide[1], myGlide[2], vehicle.getLength(), vehicle.getWidth(),
+                        myInside ? 1.0 : 0.0, vehicle.getSpeed()
                 });
             } else {
                 lastGlidePoses.remove(vehicle.getId());
             }
-            if (downstreamClear && phase == SignalPhase.GREEN
-                    && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 18.0
-                        || vehicle.getPositionAlongRoad() <= 18.0)) {
-                double vx = myGlide != null ? myGlide[0] : vehicle.getX();
-                double vy = myGlide != null ? myGlide[1] : vehicle.getY();
-                double vh = myGlide != null ? myGlide[2] : vehicle.getHeading();
-                double cosH = Math.cos(vh);
-                double sinH = Math.sin(vh);
-                double checkRange = vehicle.getLength() + 5.0;
-                for (Vehicle other : spatialGrid.queryNearby(vehicle.getX(), vehicle.getY(), checkRange)) {
-                    if (other == vehicle || other.getCurrentRoadId().equals(road.getId()) || other.getSpeed() <= 1.2) {
+            boolean nearJunction = myGlide != null
+                    || road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 32.0
+                    || vehicle.getPositionAlongRoad() <= 32.0;
+            if (nearJunction) {
+                JunctionCollisionGuard.Pose myPose = new JunctionCollisionGuard.Pose(
+                        myGlide != null ? myGlide[0] : vehicle.getX(),
+                        myGlide != null ? myGlide[1] : vehicle.getY(),
+                        myGlide != null ? myGlide[2] : vehicle.getHeading(),
+                        vehicle.getLength(), vehicle.getWidth());
+                java.util.Set<String> checked = new java.util.HashSet<>();
+                // Same-road following is IDM's job; the guard is for
+                // cross-road conflicts only.
+                for (Vehicle same : sameRoad) {
+                    checked.add(same.getId());
+                }
+                // Vehicles currently in junction space (glide poses are the
+                // authoritative positions there; grid cells use road poses).
+                for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
+                    String oid = e.getKey();
+                    if (oid.equals(vehicle.getId()) || !checked.add(oid)) {
                         continue;
                     }
-                    double[] og = lastGlidePoses.get(other.getId());
-                    double ox = og != null ? og[0] : other.getX();
-                    double oy = og != null ? og[1] : other.getY();
-                    double dx = ox - vx;
-                    double dy = oy - vy;
-                    double fwd = dx * cosH + dy * sinH;
-                    double lat = Math.abs(-dx * sinH + dy * cosH);
-                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.40;
-                    if (fwd > 0.2 && fwd < other.getLength() + 2.2 && lat < minLatSep
-                            && other.getId().compareTo(vehicle.getId()) < 0) {
+                    double[] og = e.getValue();
+                    if (Math.hypot(og[0] - myPose.frontX(), og[1] - myPose.frontY()) > 45.0) {
+                        continue;
+                    }
+                    JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
+                            og[0], og[1], og[2], og[3], og[4]);
+                    boolean otherInside = og.length > 5 && og[5] > 0.5;
+                    double otherSpeed = og.length > 6 ? og[6] : 0.0;
+                    if (JunctionCollisionGuard.shouldYield(myPose, vehicle.getSpeed(), myInside,
+                            vehicle.getId(), otherPose, otherSpeed, otherInside, oid)) {
                         downstreamClear = false;
                         phase = SignalPhase.RED;
                         break;
                     }
                 }
                 if (downstreamClear) {
-                    for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
-                        String oid = e.getKey();
-                        if (oid.equals(vehicle.getId())) {
+                    for (Vehicle other : spatialGrid.queryNearby(myPose.frontX(), myPose.frontY(), 40.0)) {
+                        if (other == vehicle || other.getCurrentRoadId().equals(road.getId())
+                                || checked.contains(other.getId())
+                                || lastGlidePoses.containsKey(other.getId())) {
                             continue;
                         }
-                        double[] og = e.getValue();
-                        if (myGlide == null && og == null) {
-                            continue;
-                        }
-                        double dx = og[0] - vx;
-                        double dy = og[1] - vy;
-                        double fwd = dx * cosH + dy * sinH;
-                        double lat = Math.abs(-dx * sinH + dy * cosH);
-                        double minLatSep = (vehicle.getWidth() + og[4]) * 0.5 + 0.45;
-                        if (fwd > 0.2 && fwd < og[3] + 2.2 && lat < minLatSep
-                                && (myGlide == null || oid.compareTo(vehicle.getId()) < 0)) {
+                        JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
+                                other.getX(), other.getY(), other.getHeading(),
+                                other.getLength(), other.getWidth());
+                        if (JunctionCollisionGuard.shouldYield(myPose, vehicle.getSpeed(), myInside,
+                                vehicle.getId(), otherPose, other.getSpeed(), false, other.getId())) {
                             downstreamClear = false;
                             phase = SignalPhase.RED;
                             break;
@@ -1410,6 +1447,13 @@ public class SimulationEngine {
         this.visualJunctionGlide = visualJunctionGlide;
     }
 
+    /**
+     * Junction-space pose {frontX, frontY, heading, insideJunctionFlag}.
+     * The front bumper follows the junction path by arc length; heading is
+     * the front-to-rear chord along the path, so a long bus yaws gradually
+     * like a real turning bus instead of snapping to each segment tangent
+     * and appearing to slide sideways across the median.
+     */
     private double[] computeGlidedRenderPose(Vehicle v) {
         List<String> route = v.getRoute();
         int idx = v.getRouteIndex();
@@ -1421,6 +1465,7 @@ public class SimulationEngine {
         double pos = v.getPositionAlongRoad();
         JunctionPath jp = null;
         double dInWindow = 0.0;
+        boolean inside = false;
 
         if (idx + 1 < route.size()) {
             String nextRoadId = route.get(idx + 1);
@@ -1431,6 +1476,7 @@ public class SimulationEngine {
                 if (distToEnd < h) {
                     jp = candidate;
                     dInWindow = Math.max(0.0, h - distToEnd);
+                    inside = distToEnd < curRoad.getStopLineBufferMeters();
                 }
             }
         }
@@ -1442,6 +1488,7 @@ public class SimulationEngine {
                 if (pos < bOut) {
                     jp = candidate;
                     dInWindow = candidate.windowHalfMeters() + Math.max(0.0, pos);
+                    inside = true;
                 }
             }
         }
@@ -1460,11 +1507,32 @@ public class SimulationEngine {
         }
         double latOffset = (1.0 - u) * prevEntry.entryLatOffset() + u * curLat;
         if (jp.id().startsWith("JP_I2_")) {
-            latOffset = Math.max(-3.1, Math.min(3.1, latOffset));
+            // Taper toward the circulating ring centreline mid-arc instead of
+            // hard-clamping: entry lane offset is kept at both ends (no jump
+            // at glide start), while the body stays on the ring and off the
+            // central island / median while circulating.
+            latOffset *= 1.0 - 0.62 * Math.sin(Math.PI * u);
         }
 
         double targetArc = u * jp.length();
-        List<RoadPoint> pts = jp.points();
+        double[] front = pointAtArc(jp.points(), targetArc);
+        double rearArc = Math.max(0.0, targetArc - v.getLength() * 0.85);
+        double[] rear = pointAtArc(jp.points(), rearArc);
+        double heading;
+        if (Math.hypot(front[0] - rear[0], front[1] - rear[1]) > 0.5) {
+            heading = Math.atan2(front[1] - rear[1], front[0] - rear[0]);
+        } else {
+            heading = front[2];
+        }
+        double nx = Math.sin(heading);
+        double ny = -Math.cos(heading);
+        return new double[] {
+            front[0] + nx * latOffset, front[1] + ny * latOffset, heading, inside ? 1.0 : 0.0
+        };
+    }
+
+    /** Point {x, y, segmentHeading} at an arc-length distance along a polyline. */
+    private static double[] pointAtArc(List<RoadPoint> pts, double targetArc) {
         double walked = 0.0;
         for (int i = 0; i < pts.size() - 1; i++) {
             RoadPoint a = pts.get(i);
@@ -1473,26 +1541,15 @@ public class SimulationEngine {
             double dy = b.y() - a.y();
             double segLen = Math.hypot(dx, dy);
             if (walked + segLen >= targetArc || i == pts.size() - 2) {
-                double ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen)) : 0.0;
-                double cx = a.x() + dx * ratio;
-                double cy = a.y() + dy * ratio;
-                double hCur = Math.atan2(dy, dx);
-                double heading = hCur;
-                if (i + 1 < pts.size() - 1) {
-                    RoadPoint c = pts.get(i + 2);
-                    double hNext = Math.atan2(c.y() - b.y(), c.x() - b.x());
-                    double dH = hNext - hCur;
-                    while (dH > Math.PI) dH -= 2.0 * Math.PI;
-                    while (dH < -Math.PI) dH += 2.0 * Math.PI;
-                    heading = hCur + dH * Math.max(0.0, ratio - 0.5);
-                }
-                double nx = Math.sin(heading);
-                double ny = -Math.cos(heading);
-                return new double[] {cx + nx * latOffset, cy + ny * latOffset, heading};
+                double ratio = segLen > 1e-6
+                        ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen))
+                        : 0.0;
+                return new double[] {a.x() + dx * ratio, a.y() + dy * ratio, Math.atan2(dy, dx)};
             }
             walked += segLen;
         }
-        return null;
+        RoadPoint last = pts.get(pts.size() - 1);
+        return new double[] {last.x(), last.y(), 0.0};
     }
 
     private SimulationSnapshot buildSnapshot() {
