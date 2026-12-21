@@ -2380,12 +2380,13 @@ export class SceneRenderer {
 
     // 3. Pedestrians (top-down human shapes: shoulders ~0.5 m wide + head + walking sway, no blue dots)
     this.pedestriansLayer.clear();
-    if (this.simState?.pedestrians && this.pxPerMeter >= 0.85) {
+    if (this.simState?.pedestrians && this.pxPerMeter >= 0.45) {
       const shirtColors = [
         0xe11d48, 0x16a34a, 0xd97706, 0x7c3aed, 0x0d9488,
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
       ];
       const nowSec = performance.now() * 0.006;
+      const pedScale = Math.max(1, Math.min(3.2, 2.4 / Math.max(0.45, this.pxPerMeter)));
       for (const ped of this.simState.pedestrians) {
         const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
         if (Math.hypot(x, y) > sr) continue;
@@ -2400,38 +2401,38 @@ export class SceneRenderer {
         const sinS = Math.sin(sway);
 
         // Soft ground shadow
-        this.pedestriansLayer.circle(x + 0.34, y + 0.36, 0.78).fill({ color: 0x141618, alpha: 0.28 });
+        this.pedestriansLayer.circle(x + 0.34 * pedScale, y + 0.36 * pedScale, 0.78 * pedScale).fill({ color: 0x141618, alpha: 0.28 });
 
         // Shoulders (~0.56 m wide capsule)
-        const s1x = x - cosS * 0.72;
-        const s1y = y - sinS * 0.72;
-        const s2x = x + cosS * 0.72;
-        const s2y = y + sinS * 0.72;
+        const s1x = x - cosS * 0.72 * pedScale;
+        const s1y = y - sinS * 0.72 * pedScale;
+        const s2x = x + cosS * 0.72 * pedScale;
+        const s2y = y + sinS * 0.72 * pedScale;
         this.pedestriansLayer
           .moveTo(s1x, s1y)
           .lineTo(s2x, s2y)
-          .stroke({ width: 0.88, color: shirt, cap: "round" });
+          .stroke({ width: 0.88 * pedScale, color: shirt, cap: "round" });
         if (ped.jaywalking) {
           this.pedestriansLayer
             .moveTo(s1x, s1y)
             .lineTo(s2x, s2y)
-            .stroke({ width: 1.02, color: 0xf59e0b, cap: "round", alpha: 0.50 });
+            .stroke({ width: 1.02 * pedScale, color: 0xf59e0b, cap: "round", alpha: 0.50 });
         }
 
         // Walking legs (swing opposite each other around the body centre)
         const legSwing = Math.sin(nowSec * 1.7 + (idx % 17)) * 0.30;
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x - sinS * 0.58 + cosS * legSwing, y + cosS * 0.58 + sinS * legSwing)
-          .stroke({ width: 0.34, color: 0x334155, cap: "round" });
+          .lineTo(x + (-sinS * 0.58 + cosS * legSwing) * pedScale, y + (cosS * 0.58 + sinS * legSwing) * pedScale)
+          .stroke({ width: 0.34 * pedScale, color: 0x334155, cap: "round" });
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x + sinS * 0.58 - cosS * legSwing, y - cosS * 0.58 - sinS * legSwing)
-          .stroke({ width: 0.34, color: 0x475569, cap: "round" });
+          .lineTo(x + (sinS * 0.58 - cosS * legSwing) * pedScale, y + (-cosS * 0.58 - sinS * legSwing) * pedScale)
+          .stroke({ width: 0.34 * pedScale, color: 0x475569, cap: "round" });
 
         // Head
         this.pedestriansLayer
-          .circle(x, y, 0.46)
+          .circle(x, y, 0.46 * pedScale)
           .fill(0x2c221e)
           .stroke({ width: 0.14, color: 0xf5f5f4 });
       }
@@ -2455,7 +2456,7 @@ export class SceneRenderer {
     const headlightAlpha = Math.min(1, 0.22 + darkness * 0.78 + (raining ? 0.25 : 0));
     this.selectionRing.clear();
     this.collisionBoxesLayer.clear();
-    const minW = this.pxPerMeter < 2.8 ? 4.4 / this.pxPerMeter : 0;
+    const minW = this.pxPerMeter < 2.8 ? 3.4 / this.pxPerMeter : 0;
 
     for (const [id, item] of this.vehicles.entries()) {
       const t = Math.min(1, (now - item.lastUpdateMs) / INTERP_MS);
@@ -2484,7 +2485,7 @@ export class SceneRenderer {
         item.sprite.alpha = 1;
       }
       item.sprite.width = Math.max(minW, item.data.length);
-      item.sprite.height = Math.max(minW * 0.55, item.data.width);
+      item.sprite.height = Math.max(minW * 0.45, item.data.width);
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
