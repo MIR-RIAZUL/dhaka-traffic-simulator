@@ -103,14 +103,23 @@ public final class JunctionCollisionGuard {
     public static boolean shouldYieldProjected(
             Pose mine, Pose mineProjected, double mySpeed, boolean myInsideJunction, String myId,
             Pose other, Pose otherProjected, double otherSpeed, boolean otherInsideJunction, String otherId) {
+        return shouldYieldProjected(mine, mineProjected, mySpeed, myInsideJunction, myId,
+                other, otherProjected, otherSpeed, otherInsideJunction, otherId, CLEARANCE_METERS);
+    }
+
+    /** As above with explicit body clearance (0 for same-direction lane neighbours). */
+    public static boolean shouldYieldProjected(
+            Pose mine, Pose mineProjected, double mySpeed, boolean myInsideJunction, String myId,
+            Pose other, Pose otherProjected, double otherSpeed, boolean otherInsideJunction, String otherId,
+            double clearance) {
         double myLookahead = clamp(mySpeed * 1.6, 6.0, 20.0);
         double otherLookahead = clamp(otherSpeed * 0.8, 0.0, 10.0);
         Pose myProj = mineProjected != null ? mineProjected : mine.projected(myLookahead);
         Pose otherProj = otherProjected != null ? otherProjected : other.projected(otherLookahead);
-        boolean conflict = bodiesOverlap(mine, other)
-                || bodiesOverlap(myProj, other)
-                || bodiesOverlap(mine, otherProj)
-                || bodiesOverlap(myProj, otherProj);
+        boolean conflict = bodiesOverlap(mine, other, clearance)
+                || bodiesOverlap(myProj, other, clearance)
+                || bodiesOverlap(mine, otherProj, clearance)
+                || bodiesOverlap(myProj, otherProj, clearance);
         if (!conflict) {
             return false;
         }
