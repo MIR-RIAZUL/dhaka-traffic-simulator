@@ -419,6 +419,11 @@ public abstract class Vehicle {
         this.lateralInitialized = true;
     }
 
+    /** Sets the nominal lane (used when placing a vehicle into a specific lane, e.g. broken-down bus). */
+    public void setLane(int lane) {
+        this.lane = Math.max(0, lane);
+    }
+
     public void setPositionAlongRoad(double positionAlongRoad) {
         this.positionAlongRoad = Math.max(0.0, positionAlongRoad);
     }

@@ -87,7 +87,46 @@ public final class JunctionPathBuilder {
                             pts.add(sampleRoadAt(outRoad, d, nodesById).pt());
                         }
                     }
+                    // Arc-length honesty: the glide maps longitudinal window
+                    // distance onto path arc length, so the window must be
+                    // about as long as the path. Roundabout arcs are far
+                    // longer than the old window, which multiplied render
+                    // speed and yaw rate (buses appeared to slide/rotate
+                    // diagonally). Extend both windows along their roads --
+                    // prepending/appending true road-centreline samples --
+                    // until window ~= path length.
                     double len = computePolylineLength(pts);
+                    // Extension samples also add path length, so extend by
+                    // more than the raw deficit to bring the ratio near 1.
+                    double deficit = (len - (aIn + bOut)) * 0.5;
+                    if (deficit > 1.0) {
+                        double maxEntry = Math.max(aIn, inRoad.getLengthMeters() * 0.65);
+                        double maxExit = Math.max(bOut, outRoad.getLengthMeters() * 0.92);
+                        double extendEntry = Math.min(deficit * 0.45, maxEntry - aIn);
+                        double extendExit = Math.min(deficit - extendEntry, maxExit - bOut);
+                        extendEntry = Math.min(deficit - extendExit, maxEntry - aIn);
+                        if (extendEntry > 1.0) {
+                            List<RoadPoint> head = new ArrayList<>();
+                            int segs = Math.max(2, (int) Math.ceil(extendEntry / 3.0));
+                            for (int k = 0; k < segs; k++) {
+                                double d = inRoad.getLengthMeters() - (aIn + extendEntry)
+                                        + extendEntry * k / segs;
+                                head.add(sampleRoadAt(inRoad, d, nodesById).pt());
+                            }
+                            head.addAll(pts);
+                            pts = head;
+                            aIn += extendEntry;
+                        }
+                        if (extendExit > 1.0) {
+                            int segs = Math.max(2, (int) Math.ceil(extendExit / 3.0));
+                            for (int k = 1; k <= segs; k++) {
+                                double d = bOut + extendExit * k / segs;
+                                pts.add(sampleRoadAt(outRoad, d, nodesById).pt());
+                            }
+                            bOut += extendExit;
+                        }
+                        len = computePolylineLength(pts);
+                    }
                     String id = "JP_" + inter.getId() + "_" + inRoad.getId() + "_" + outRoad.getId();
                     result.add(new JunctionPath(id, inRoad.getId(), outRoad.getId(), List.copyOf(pts), len, aIn, bOut));
                 }

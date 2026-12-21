@@ -60,3 +60,14 @@ Thumbs.db
 
 # Local secrets
 config/local.properties
+
+# Python tools
+__pycache__/
+*.pyc
+
+# Runtime data (file-based H2 database, logs)
+data/*.mv.db
+data/*.trace.db
+logs/
+.env*
+data/*.lock.db

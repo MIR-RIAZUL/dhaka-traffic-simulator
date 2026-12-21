@@ -462,3 +462,99 @@
   gap: 4px;
   margin-bottom: 4px;
 }
+
+/* Toasts, banners, prediction/recommendation, responsive stacking */
+.toastStack {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(420px, 92vw);
+}
+.toast {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid #475569;
+  color: #e2e8f0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.toastError { border-color: #ef4444; color: #fecaca; }
+.toastSuccess { border-color: #10b981; color: #a7f3d0; }
+.toast button { padding: 0 5px; flex-shrink: 0; }
+.staleBanner {
+  background: #7f1d1d;
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.errorBox {
+  margin-top: 6px;
+  background: rgba(127, 29, 29, 0.35);
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  border-radius: 5px;
+  padding: 6px 8px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.warnBox {
+  margin-top: 5px;
+  background: rgba(120, 53, 15, 0.4);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.7rem;
+}
+.confBar {
+  height: 7px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 3px;
+}
+.confBar > div { height: 100%; transition: width 0.3s ease; }
+.plainList { margin: 5px 0 0 16px; color: #cbd5e1; }
+.recTable {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 7px;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.recTable th, .recTable td {
+  border: 1px solid #334155;
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+.recTable th { background: #1e293b; color: #cbd5e1; }
+.signalGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+button:disabled { opacity: 0.55; cursor: wait; }
+
+@media (max-width: 920px) {
+  .shell { height: auto; min-height: 100%; overflow-y: auto; }
+  .workspace { grid-template-columns: 1fr; }
+  .mapContainer { height: 62vh; min-height: 380px; }
+  .dashboard { overflow-y: visible; }
+  .legendBox { display: none; }
+}

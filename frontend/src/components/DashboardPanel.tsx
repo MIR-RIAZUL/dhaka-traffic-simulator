@@ -12,7 +12,9 @@ import {
   type ChartOptions,
 } from "chart.js";
 import { Bar, Line } from "react-chartjs-2";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
+import { signalPhaseLabel } from "../lib/simLogic";
+import { PredictionPanel } from "./PredictionPanel";
 import { useSimStore } from "../store/useSimStore";
 import type { ComparisonResult, DayType, ScenarioType, TrafficProfile } from "../types/sim";
 import styles from "../App.module.css";
@@ -107,6 +109,11 @@ export function DashboardPanel() {
   const setReferences = useSimStore((s) => s.setReferences);
   const configs = useSimStore((s) => s.configs);
   const setConfigs = useSimStore((s) => s.setConfigs);
+  const scenes = useSimStore((s) => s.scenes);
+  const network = useSimStore((s) => s.network);
+  const pushToast = useSimStore((s) => s.pushToast);
+  const fail = (what: string) => (err: unknown) =>
+    pushToast("error", `${what} failed: ${apiErrorMessage(err)}`);
 
   const [sweepBusy, setSweepBusy] = useState(false);
   const [refDayType, setRefDayType] = useState<DayType>("WEEKDAY");
@@ -120,27 +127,28 @@ export function DashboardPanel() {
   const [configName, setConfigName] = useState("");
   const [compareRes, setCompareRes] = useState<ComparisonResult | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
-  const [phaseTracker, setPhaseTracker] = useState<{ key: string; startSimSec: number }>({
-    key: "",
-    startSimSec: 0,
-  });
+  const [autoMatchBusy, setAutoMatchBusy] = useState(false);
+  const [refBusy, setRefBusy] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
 
-  const refreshRefs = () => api.listReferences().then(setReferences).catch(() => {});
-  const refreshConfigs = () => api.listConfigs().then(setConfigs).catch(() => {});
+  const refreshRefs = () => api.listReferences().then(setReferences).catch(fail("Loading real-world references"));
+  const refreshConfigs = () => api.listConfigs().then(setConfigs).catch(fail("Loading saved setups"));
 
   const runSweep = (dayType: DayType = simState?.dayType || "WEEKDAY", strategy: string = simState?.strategyName || "FIXED") => {
+    if (sweepBusy) return;
     setSweepBusy(true);
     api
       .run24h(dayType, strategy, 42)
       .then(setSweep24h)
-      .catch(() => {})
+      .catch(fail("24-hour sweep"))
       .finally(() => setSweepBusy(false));
   };
 
+  // Cheap list loads only. The 24h sweep is LAZY: it runs when its section is
+  // first opened or its button is clicked, never on dashboard mount.
   useEffect(() => {
     refreshRefs();
     refreshConfigs();
-    runSweep("WEEKDAY", "FIXED");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -254,53 +262,51 @@ export function DashboardPanel() {
 
   const activeScenarios = new Set(simState?.activeScenarios || []);
 
-  const sceneIntersectionId =
-    activeSceneId === "farmgate" || activeSceneId === "S_FARMGATE"
-      ? "I1"
-      : activeSceneId === "karwan-bazar" || activeSceneId === "S_KARWAN_BAZAR"
-        ? "I2"
-        : activeSceneId === "bangla-motor" || activeSceneId === "S_BANGLA_MOTOR"
-          ? "I3"
-          : activeSceneId === "shahbag" || activeSceneId === "S_SHAHBAG"
-            ? "I4"
-            : null;
-  const activeSignal =
-    (sceneIntersectionId
-      ? simState?.signals?.find((s) => s.intersectionId === sceneIntersectionId)
-      : simState?.signals?.[0]) || null;
-  const greenApproaches = activeSignal
-    ? Object.entries(activeSignal.approachPhases)
-        .filter(([, ph]) => ph === "GREEN" || ph === "YELLOW")
-        .map(([road, ph]) => `${road.replace(/^R_/, "")}:${ph}`)
-    : [];
-  const activePhaseLabel = activeSignal
-    ? activeSignal.policeOverride
-      ? "POLICE"
-      : greenApproaches.length > 0
-        ? greenApproaches[0]
-        : "ALL RED"
-    : "—";
-  const phaseKey = `${activeSignal?.intersectionId || ""}:${activePhaseLabel}`;
-  useEffect(() => {
-    if (simState && phaseKey !== phaseTracker.key) {
-      setPhaseTracker({ key: phaseKey, startSimSec: simState.simTimeSeconds });
-    }
-  }, [phaseKey, phaseTracker.key, simState]);
-  const phaseElapsed = simState ? Math.max(0, simState.simTimeSeconds - phaseTracker.startSimSec) : 0;
-  const phaseNominalDur = activePhaseLabel.endsWith(":YELLOW") ? 3 : 30;
-  const phaseRemainingSec = Math.max(0, Math.round(phaseNominalDur - phaseElapsed));
+  const activeScene = scenes.find((sc) => sc.id === activeSceneId) || null;
+  const junctionName = (id: string) =>
+    network?.intersections.find((i) => i.id === id)?.name ||
+    id.replace(/^I_/, "").replace(/_/g, " ");
+  // Junction/stretch scenes map to their own junctionId; the corridor scene
+  // shows all four junctions compactly instead of one misleading card.
+  const signalCards =
+    activeSceneId === "corridor" && simState?.signals?.length
+      ? simState.signals.map((sig) => ({
+          id: sig.intersectionId,
+          title: junctionName(sig.intersectionId),
+          label: signalPhaseLabel(sig),
+        }))
+      : [
+          {
+            id: activeScene?.junctionId || "",
+            title: activeScene
+              ? `${junctionName(activeScene.junctionId)} signal${activeScene.type === "stretch" ? " (scene junction)" : ""}`
+              : "Scene signal",
+            label:
+              activeSceneId === "corridor"
+                ? "No signal data"
+                : signalPhaseLabel(
+                    activeScene
+                      ? simState?.signals?.find((sig) => sig.intersectionId === activeScene.junctionId)
+                      : null
+                  ),
+          },
+        ];
 
   return (
     <aside className={styles.dashboard}>
       <div>
         <div className={styles.sectionTitle}>Live Corridor Metrics</div>
-        <div className={styles.cards}>
-          <div className={styles.card}>
-            <div className={styles.cardLabel}>Scene Signal</div>
-            <div className={styles.cardValue} style={{ fontSize: "0.78rem" }}>
-              {activeSignal ? `${activePhaseLabel} (~${phaseRemainingSec}s)` : "No signal"}
+        <div className={activeSceneId === "corridor" ? styles.signalGrid : undefined}>
+          {signalCards.map((card) => (
+            <div key={card.id || card.title} className={styles.card} style={{ marginBottom: 6 }}>
+              <div className={styles.cardLabel}>{card.title}</div>
+              <div className={styles.cardValue} style={{ fontSize: "0.78rem" }}>
+                {card.label}
+              </div>
             </div>
-          </div>
+          ))}
+        </div>
+        <div className={styles.cards}>
           <div className={styles.card}>
             <div className={styles.cardLabel}>Avg Speed</div>
             <div className={styles.cardValue}>{(m?.avgSpeedKmh ?? 0).toFixed(1)} km/h</div>
@@ -409,13 +415,15 @@ export function DashboardPanel() {
         />
       </div>
 
-      <details className={styles.details} open>
+      <PredictionPanel />
+
+      <details className={styles.details}>
         <summary>Calibration (vs Dhaka Research)</summary>
         <div className={styles.row} style={{ justifyContent: "space-between", marginBottom: 6 }}>
           <select
             aria-label="Traffic Profile"
             value={profile}
-            onChange={(e) => api.setProfile(e.target.value as TrafficProfile).then(setSimState).catch(() => {})}
+            onChange={(e) => api.setProfile(e.target.value as TrafficProfile).then(setSimState).catch(fail("Profile change"))}
           >
             <option value="RUSH_HOUR">Profile: Rush Hour</option>
             <option value="OFF_PEAK">Profile: Off-Peak</option>
@@ -439,7 +447,12 @@ export function DashboardPanel() {
         </div>
       </details>
 
-      <details className={styles.details} open>
+      <details
+        className={styles.details}
+        onToggle={(e) => {
+          if ((e.target as HTMLDetailsElement).open && !sweep24h && !sweepBusy) runSweep();
+        }}
+      >
         <summary>24-Hour Run (Headless)</summary>
         <div
           style={{
@@ -473,11 +486,11 @@ export function DashboardPanel() {
         </div>
 
         <div className={styles.row} style={{ justifyContent: "space-between", marginBottom: 5 }}>
-          <button type="button" onClick={() => runSweep()}>
+          <button type="button" disabled={sweepBusy} onClick={() => runSweep()}>
             {sweepBusy ? "Running..." : "Run 24-Hour Sweep"}
           </button>
           <span style={{ fontSize: "0.7rem", color: "#94a3b8" }}>
-            {sweep24h ? `${sweep24h.dayType} 24h avg: ${sweep24h.overallAvgSpeedKmh.toFixed(1)} km/h` : "Click to simulate 00:00–23:00"}
+            {sweep24h ? `${sweep24h.dayType} 24h avg: ${sweep24h.overallAvgSpeedKmh.toFixed(1)} km/h` : "Runs when opened; simulates 00:00–23:00"}
           </span>
         </div>
         <div className={styles.chartBox} style={{ height: 128 }}>
@@ -485,7 +498,7 @@ export function DashboardPanel() {
         </div>
       </details>
 
-      <details className={styles.details} open>
+      <details className={styles.details}>
         <summary>Real-World Check (H2 Reference)</summary>
         <div style={{ fontSize: "0.67rem", color: "#94a3b8", marginBottom: 5, lineHeight: 1.35 }}>
           Enter average corridor speed for an hour, for example from Google Maps typical traffic: speed = 2.35 km divided by travel time in hours.
@@ -530,16 +543,19 @@ export function DashboardPanel() {
           />
           <button
             type="button"
+            disabled={refBusy}
             onClick={() => {
               const spd = parseFloat(refSpeed || "9");
               if (!Number.isFinite(spd) || spd <= 0) return;
+              setRefBusy(true);
               api
                 .addReference({ dayType: refDayType, hourOfDay: refHour, observedSpeedKmh: spd, note: refNote, source: refSource })
                 .then(() => {
                   setRefNote("");
                   refreshRefs();
                 })
-                .catch(() => {});
+                .catch(fail("Adding reference"))
+                .finally(() => setRefBusy(false));
             }}
           >
             Add
@@ -562,7 +578,7 @@ export function DashboardPanel() {
               <button
                 type="button"
                 style={{ padding: "1px 5px" }}
-                onClick={() => api.deleteReference(r.id).then(refreshRefs).catch(() => {})}
+                onClick={() => api.deleteReference(r.id).then(refreshRefs).catch(fail("Deleting reference"))}
               >
                 x
               </button>
@@ -577,7 +593,9 @@ export function DashboardPanel() {
         <div className={styles.row} style={{ marginTop: 6, justifyContent: "space-between" }}>
           <button
             type="button"
+            disabled={autoMatchBusy}
             onClick={() => {
+              setAutoMatchBusy(true);
               setAutoMatchMsg("Running headless auto-match...");
               setAutoMatchOk(null);
               api
@@ -590,10 +608,11 @@ export function DashboardPanel() {
                       : res.message
                   );
                 })
-                .catch(() => {
+                .catch((err) => {
                   setAutoMatchOk(false);
-                  setAutoMatchMsg("Auto-match failed");
-                });
+                  setAutoMatchMsg(`Auto-match failed: ${apiErrorMessage(err)}`);
+                })
+                .finally(() => setAutoMatchBusy(false));
             }}
           >
             Auto-match
@@ -619,7 +638,7 @@ export function DashboardPanel() {
               key={sc.type}
               type="button"
               className={activeScenarios.has(sc.type) ? styles.scenarioActive : ""}
-              onClick={() => api.toggleScenario(sc.type).then(setSimState).catch(() => {})}
+              onClick={() => api.toggleScenario(sc.type).then(setSimState).catch(fail(`Scenario ${sc.label}`))}
             >
               {sc.label}
             </button>
@@ -644,17 +663,21 @@ export function DashboardPanel() {
           />
           <button
             type="button"
+            disabled={saveBusy || !configName.trim()}
             onClick={() => {
+              setSaveBusy(true);
               api
-                .saveConfig(configName)
+                .saveConfig(configName.trim())
                 .then(() => {
                   setConfigName("");
                   refreshConfigs();
+                  pushToast("success", "Setup saved.");
                 })
-                .catch(() => {});
+                .catch(fail("Saving setup"))
+                .finally(() => setSaveBusy(false));
             }}
           >
-            Save
+            {saveBusy ? "Saving…" : "Save"}
           </button>
         </div>
         <div className={styles.listScroll}>
@@ -664,10 +687,10 @@ export function DashboardPanel() {
                 {cfg.name} ({cfg.signalStrategy})
               </span>
               <div style={{ display: "flex", gap: 4 }}>
-                <button type="button" onClick={() => api.loadConfig(cfg.id).then(setSimState).catch(() => {})}>
+                <button type="button" onClick={() => api.loadConfig(cfg.id).then(setSimState).catch(fail("Loading setup"))}>
                   Load
                 </button>
-                <button type="button" onClick={() => api.deleteConfig(cfg.id).then(refreshConfigs).catch(() => {})}>
+                <button type="button" onClick={() => api.deleteConfig(cfg.id).then(refreshConfigs).catch(fail("Deleting setup"))}>
                   Del
                 </button>
               </div>
@@ -681,12 +704,13 @@ export function DashboardPanel() {
         <div className={styles.row} style={{ justifyContent: "space-between", marginBottom: 6 }}>
           <button
             type="button"
+            disabled={compareBusy}
             onClick={() => {
               setCompareBusy(true);
               api
                 .compare("FIXED", "ADAPTIVE", 120, 42)
                 .then(setCompareRes)
-                .catch(() => {})
+                .catch(fail("What-if comparison"))
                 .finally(() => setCompareBusy(false));
             }}
           >
@@ -696,39 +720,32 @@ export function DashboardPanel() {
             {compareBusy ? "Running headless comparison..." : compareRes ? "Done (120s sim)" : "Same seed (42)"}
           </span>
         </div>
-        <div className={styles.chartBox} style={{ height: 120 }}>
-          <Bar
-            options={barOptions}
-            data={{
-              labels: ["Avg Speed", "Avg Wait", "Jam Level", "Completed"],
-              datasets: [
-                {
-                  label: "Fixed",
-                  data: compareRes
-                    ? [
-                        Number(compareRes.metricsA.avgSpeedKmh.toFixed(1)),
-                        Number(compareRes.metricsA.avgWaitSeconds.toFixed(1)),
-                        compareRes.metricsA.jamLevel,
-                        compareRes.metricsA.vehiclesCompleted,
-                      ]
-                    : [0, 0, 0, 0],
-                  backgroundColor: "#60a5fa",
-                },
-                {
-                  label: "Adaptive",
-                  data: compareRes
-                    ? [
-                        Number(compareRes.metricsB.avgSpeedKmh.toFixed(1)),
-                        Number(compareRes.metricsB.avgWaitSeconds.toFixed(1)),
-                        compareRes.metricsB.jamLevel,
-                        compareRes.metricsB.vehiclesCompleted,
-                      ]
-                    : [0, 0, 0, 0],
-                  backgroundColor: "#34d399",
-                },
-              ],
-            }}
-          />
+        {/* Small multiples: one unit per chart, never mixed axes. */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          {(
+            [
+              { label: "Avg speed (km/h)", a: compareRes?.metricsA.avgSpeedKmh, b: compareRes?.metricsB.avgSpeedKmh },
+              { label: "Avg wait (s)", a: compareRes?.metricsA.avgWaitSeconds, b: compareRes?.metricsB.avgWaitSeconds },
+              { label: "Jam level (0–100)", a: compareRes?.metricsA.jamLevel, b: compareRes?.metricsB.jamLevel },
+              { label: "Vehicles completed", a: compareRes?.metricsA.vehiclesCompleted, b: compareRes?.metricsB.vehiclesCompleted },
+            ] as const
+          ).map((row) => (
+            <div key={row.label} className={styles.chartBox} style={{ height: 96 }}>
+              <Bar
+                options={barOptions}
+                data={{
+                  labels: [compareRes?.labelA || "Fixed", compareRes?.labelB || "Adaptive"],
+                  datasets: [
+                    {
+                      label: row.label,
+                      data: [row.a != null ? Number(row.a.toFixed(1)) : 0, row.b != null ? Number(row.b.toFixed(1)) : 0],
+                      backgroundColor: ["#60a5fa", "#34d399"],
+                    },
+                  ],
+                }}
+              />
+            </div>
+          ))}
         </div>
         {compareRes && (
           <div

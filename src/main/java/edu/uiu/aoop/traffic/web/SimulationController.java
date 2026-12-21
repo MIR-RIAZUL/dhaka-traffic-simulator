@@ -1,6 +1,7 @@
 package edu.uiu.aoop.traffic.web;
 
 import edu.uiu.aoop.traffic.factory.TrafficProfile;
+import edu.uiu.aoop.traffic.jobs.SimulationJobService;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator.ComparisonResult;
@@ -12,6 +13,8 @@ import edu.uiu.aoop.traffic.strategy.DayType;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,10 +29,13 @@ public class SimulationController {
 
     private final SimulationEngine engine;
     private final SimulationComparator comparator;
+    private final SimulationJobService jobs;
 
-    public SimulationController(SimulationEngine engine, SimulationComparator comparator) {
+    public SimulationController(
+            SimulationEngine engine, SimulationComparator comparator, SimulationJobService jobs) {
         this.engine = engine;
         this.comparator = comparator;
+        this.jobs = jobs;
     }
 
     @PostMapping("/start")
@@ -82,7 +88,12 @@ public class SimulationController {
             @RequestParam(defaultValue = "WEEKDAY") DayType dayType,
             @RequestParam(defaultValue = "FIXED") String strategy,
             @RequestParam(defaultValue = "42") long seed) {
-        return comparator.run24HourSweep(dayType, strategy, engine.getActiveScenarios(), seed);
+        validateComparableStrategy(strategy);
+        Set<ScenarioType> scenarios = engine.getActiveScenarios();
+        // Heavy headless work runs on the worker pool, not the HTTP thread;
+        // the synchronous response shape is unchanged for the frontend.
+        return jobs.submitAndWait("24h sweep",
+                ctx -> comparator.run24HourSweep(dayType, strategy, scenarios, seed), 900);
     }
 
     @PostMapping("/chaos")
@@ -104,7 +115,12 @@ public class SimulationController {
 
     @PostMapping("/ambulance")
     public VehicleSnapshot spawnAmbulance() {
-        return engine.spawnAmbulance();
+        VehicleSnapshot ambulance = engine.spawnAmbulance();
+        if (ambulance == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No clear entry lane for an ambulance right now; try again in a few seconds");
+        }
+        return ambulance;
     }
 
     @PostMapping("/start-empty")
@@ -131,15 +147,32 @@ public class SimulationController {
         Set<ScenarioType> scenariosB = (request != null && request.scenariosB() != null)
                 ? request.scenariosB()
                 : EnumSet.of(ScenarioType.RUSH_HOUR);
-        double duration = (request != null && request.durationSeconds() > 0)
-                ? Math.min(300.0, request.durationSeconds())
-                : 120.0;
+        validateComparableStrategy(strategyA);
+        validateComparableStrategy(strategyB);
+        double duration = 120.0;
+        if (request != null && request.durationSeconds() != 0.0) {
+            if (!Double.isFinite(request.durationSeconds())
+                    || request.durationSeconds() < 10.0 || request.durationSeconds() > 300.0) {
+                throw new IllegalArgumentException("durationSeconds must be between 10 and 300");
+            }
+            duration = request.durationSeconds();
+        }
         long seed = (request != null && request.seed() != 0) ? request.seed() : 42L;
+        double effectiveDuration = duration;
+        return jobs.submitAndWait("what-if compare",
+                ctx -> comparator.compare(
+                        strategyA + " Signals", strategyA, scenariosA,
+                        strategyB + " Signals", strategyB, scenariosB,
+                        effectiveDuration, seed),
+                600);
+    }
 
-        return comparator.compare(
-                strategyA + " Signals", strategyA, scenariosA,
-                strategyB + " Signals", strategyB, scenariosB,
-                duration, seed);
+    private static void validateComparableStrategy(String strategy) {
+        if (strategy == null
+                || (!strategy.equalsIgnoreCase("FIXED") && !strategy.equalsIgnoreCase("ADAPTIVE"))) {
+            throw new IllegalArgumentException(
+                    "Strategy must be FIXED or ADAPTIVE for comparison, got '" + strategy + "'");
+        }
     }
 
     @GetMapping("/state")

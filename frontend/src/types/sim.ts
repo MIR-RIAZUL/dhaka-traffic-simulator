@@ -1,5 +1,5 @@
 export type VehicleType = "RICKSHAW" | "CNG" | "BUS" | "CAR" | "MOTORBIKE" | "AMBULANCE";
-export type VehicleStateType = "MOVING" | "WAITING" | "YIELDING" | "COMPLETED";
+export type VehicleStateType = "MOVING" | "WAITING" | "BROKEN_DOWN" | "PARKED";
 export type SignalPhase = "GREEN" | "YELLOW" | "RED";
 export type DayType = "WEEKDAY" | "FRIDAY" | "WEEKEND";
 export type TrafficProfile = "RUSH_HOUR" | "OFF_PEAK" | "TIME_OF_DAY" | "REAL_MATCHED";
@@ -37,6 +37,10 @@ export interface SignalSnapshot {
   nodeId: string;
   policeOverride: boolean;
   approachPhases: Record<string, SignalPhase>;
+  /** Real seconds until the main phase changes (backend-provided; absent on older backends). */
+  remainingSeconds?: number;
+  /** Current main-road phase, when the backend provides it. */
+  phase?: SignalPhase;
 }
 
 export interface MetricsSnapshot {
@@ -277,4 +281,85 @@ export interface ScenarioConfigDto {
   scenarios: string;
   spawnRate: number;
   randomSeed: number;
+}
+
+export type PredictionException =
+  | "RAIN"
+  | "WATERLOGGING"
+  | "HARTAL"
+  | "VIP_CLOSURE"
+  | "ACCIDENT"
+  | "ROADWORK";
+
+export interface PredictionWeather {
+  available: boolean;
+  temperatureC?: number | null;
+  precipitationMm?: number | null;
+  precipitationProbabilityPercent?: number | null;
+  description?: string | null;
+  source?: string | null;
+}
+
+export interface PredictionResult {
+  predictionId?: string;
+  date: string;
+  time: string;
+  dayType?: string;
+  holidayName?: string | null;
+  congestionLevel: string;
+  predictedAvgSpeedKmh: number;
+  predictedTravelTimeMinutes: number;
+  predictedQueueVehicles: number;
+  confidencePercent: number;
+  confidenceLabel?: string;
+  insufficientData?: boolean;
+  reasons?: string[];
+  dataSources?: string[];
+  weather?: PredictionWeather | null;
+  baseline?: { source?: string; sampleCount?: number; avgSpeedKmh?: number } | null;
+}
+
+export interface RecommendationIntersection {
+  intersectionId: string;
+  name?: string;
+  currentMainGreenSeconds: number;
+  currentCrossGreenSeconds: number;
+  recommendedMainGreenSeconds: number;
+  recommendedCrossGreenSeconds: number;
+  offsetSeconds: number;
+  reason?: string;
+}
+
+export interface RecommendationResult {
+  date: string;
+  time: string;
+  method?: string;
+  candidatesTested?: number;
+  confidencePercent?: number;
+  explanation?: string;
+  intersections: RecommendationIntersection[];
+  predictedImpact?: {
+    travelTimeMinutesBefore: number;
+    travelTimeMinutesAfter: number;
+    delayReductionPercent: number;
+    stopsReductionPercent: number;
+    emissionsReductionPercent: number;
+    basis?: string;
+  } | null;
+  comparison?: Array<{
+    strategy: string;
+    avgSpeedKmh: number;
+    avgWaitSeconds: number;
+    vehiclesCompleted: number;
+    jamLevel: number;
+  }>;
+}
+
+export interface ApplyRecommendationPayload {
+  intersections: Array<{
+    intersectionId: string;
+    mainGreenSeconds: number;
+    crossGreenSeconds: number;
+    offsetSeconds: number;
+  }>;
 }

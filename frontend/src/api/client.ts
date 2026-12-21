@@ -5,6 +5,10 @@ import type {
   DayType,
   RealWorldRow,
   RoadNetwork,
+  ApplyRecommendationPayload,
+  PredictionException,
+  PredictionResult,
+  RecommendationResult,
   ScenarioConfigDto,
   ScenarioType,
   SceneGeoJson,
@@ -13,12 +17,40 @@ import type {
   TrafficProfile,
 } from "../types/sim";
 
-async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} on ${url}`);
+async function checkedFetch(url: string, init?: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new Error(`Cannot reach backend (${url}). Is it running on :8080?`);
   }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const body = await res.text();
+      detail = body ? ` — ${body.slice(0, 180)}` : "";
+    } catch {
+      /* body unreadable; status alone is enough */
+    }
+    throw new Error(`HTTP ${res.status} on ${url}${detail}`);
+  }
+  return res;
+}
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await checkedFetch(url, init);
   return (await res.json()) as T;
+}
+
+/** For endpoints with no JSON body (deletes). Still checks HTTP status. */
+async function voidFetch(url: string, init?: RequestInit): Promise<void> {
+  await checkedFetch(url, init);
+}
+
+function predictionQuery(date: string, time: string, exceptions: PredictionException[]): string {
+  const q = new URLSearchParams({ date, time });
+  if (exceptions.length) q.set("exceptions", exceptions.join(","));
+  return q.toString();
 }
 
 export const api = {
@@ -70,7 +102,7 @@ export const api = {
       body: JSON.stringify({ name }),
     }),
   loadConfig: (id: number) => jsonFetch<SimulationSnapshot>(`/api/configs/${id}/load`, { method: "POST" }),
-  deleteConfig: (id: number) => fetch(`/api/configs/${id}`, { method: "DELETE" }),
+  deleteConfig: (id: number) => voidFetch(`/api/configs/${id}`, { method: "DELETE" }),
 
   listReferences: () => jsonFetch<RealWorldRow[]>("/api/reference"),
   addReference: (payload: {
@@ -85,6 +117,22 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  deleteReference: (id: number) => fetch(`/api/reference/${id}`, { method: "DELETE" }),
+  deleteReference: (id: number) => voidFetch(`/api/reference/${id}`, { method: "DELETE" }),
   autoMatch: () => jsonFetch<AutoMatchResult>("/api/reference/auto-match", { method: "POST" }),
+
+  getPrediction: (date: string, time: string, exceptions: PredictionException[]) =>
+    jsonFetch<PredictionResult>(`/api/prediction?${predictionQuery(date, time, exceptions)}`),
+  getRecommendation: (date: string, time: string, exceptions: PredictionException[]) =>
+    jsonFetch<RecommendationResult>(`/api/recommendation?${predictionQuery(date, time, exceptions)}`),
+  applyRecommendation: (payload: ApplyRecommendationPayload) =>
+    jsonFetch<SimulationSnapshot>("/api/simulation/apply-recommendation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
 };
+
+/** Short user-facing message for a failed API call. */
+export function apiErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "Unexpected error talking to the backend.";
+}

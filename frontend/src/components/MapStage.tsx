@@ -196,8 +196,28 @@ export function MapStage() {
           </div>
           <div className={styles.kv}>
             <span>State</span>
-            <strong>{selectedVehicle.state}</strong>
+            <strong
+              style={
+                selectedVehicle.state === "BROKEN_DOWN"
+                  ? { color: "#fbbf24" }
+                  : selectedVehicle.state === "PARKED"
+                    ? { color: "#94a3b8" }
+                    : undefined
+              }
+            >
+              {selectedVehicle.state === "BROKEN_DOWN"
+                ? "⚠ BROKEN DOWN (hazards on)"
+                : selectedVehicle.state === "PARKED"
+                  ? "PARKED"
+                  : selectedVehicle.state}
+            </strong>
           </div>
+          {selectedVehicle.indicator && selectedVehicle.indicator !== "NONE" && (
+            <div className={styles.kv}>
+              <span>Indicator</span>
+              <strong>{selectedVehicle.indicator}</strong>
+            </div>
+          )}
           <div className={styles.kv}>
             <span>Road</span>
             <strong>{selectedVehicle.roadId}</strong>
@@ -247,9 +267,18 @@ export function MapStage() {
             Ambulance
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 7, color: "#cbd5e1" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, color: "#cbd5e1" }}>
           <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block" }} />
-          3-light signal heads &amp; lane markings
+          Signal heads face their approach; timers show real backend seconds when available
+        </div>
+        <div style={{ marginBottom: 7, color: "#94a3b8", lineHeight: 1.4 }}>
+          Buildings are pseudo-3D extrusions: heights from OSM building:levels where tagged,
+          otherwise an estimated 3–7 levels (visual only). Scenario overlays (rain, flooding,
+          barriers, stalls, bus stops) are schematic markers for the active scenario, not
+          surveyed locations. Pedestrian figures are indicative.
+          {simState?.activeScenarios?.length
+            ? ` Active: ${simState.activeScenarios.join(", ")}.`
+            : ""}
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

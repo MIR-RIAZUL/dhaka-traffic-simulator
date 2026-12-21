@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
 import { useSimStore } from "../store/useSimStore";
 import type { SimulationSnapshot } from "../types/sim";
 
@@ -9,13 +9,14 @@ export function useSimulationSocket() {
   const setScenes = useSimStore((s) => s.setScenes);
   const setSimState = useSimStore((s) => s.setSimState);
   const cacheGeoJson = useSimStore((s) => s.cacheGeoJson);
+  const pushToast = useSimStore((s) => s.pushToast);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const reqScene = (params.get("scene") || params.get("view") || "farmgate").toLowerCase();
 
-    api.getNetwork().then(setNetwork).catch(() => {});
-    api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch(() => {});
+    api.getNetwork().then(setNetwork).catch((e) => pushToast("error", `Road network failed to load: ${apiErrorMessage(e)}`));
+    api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch((e) => pushToast("error", `Map geometry failed to load: ${apiErrorMessage(e)}`));
     api
       .getScenes()
       .then((cfg) => {
@@ -25,9 +26,9 @@ export function useSimulationSocket() {
           setScenes(list, match.id);
         }
       })
-      .catch(() => {});
+      .catch((e) => pushToast("error", `Scene list failed to load: ${apiErrorMessage(e)}`));
 
-    api.getSimState().then(setSimState).catch(() => {});
+    api.getSimState().then(setSimState).catch((e) => pushToast("error", `Simulation state unavailable: ${apiErrorMessage(e)}`));
 
     let ws: WebSocket | null = null;
     let timer: number | null = null;
@@ -62,5 +63,5 @@ export function useSimulationSocket() {
       if (timer !== null) window.clearTimeout(timer);
       ws?.close();
     };
-  }, [cacheGeoJson, setConnected, setNetwork, setScenes, setSimState]);
+  }, [cacheGeoJson, pushToast, setConnected, setNetwork, setScenes, setSimState]);
 }

@@ -133,6 +133,50 @@ public final class TrafficSignal {
         return policeOverrideActive;
     }
 
+    public SignalStrategy getStrategy() {
+        return strategy;
+    }
+
+    /** Phase currently shown to the main (corridor) approaches. */
+    public SignalPhase getMainPhase() {
+        if (mainApproachIds.isEmpty()) {
+            return SignalPhase.GREEN;
+        }
+        return getPhaseForApproach(mainApproachIds.get(0));
+    }
+
+    /**
+     * Seconds until the current stage changes, from the real state machine:
+     * planned stage duration minus elapsed time in stage. During a DMP police
+     * override this is the override's own remaining time (the stage timer is
+     * paused while police control the junction). For queue-adaptive green it
+     * is the upper bound until forced transition (see SignalStrategy).
+     */
+    public double getRemainingSeconds() {
+        if (policeOverrideActive) {
+            return Math.max(0.0, policeOverrideRemainingSeconds);
+        }
+        double duration = strategy.stageDurationSeconds(this);
+        if (duration < 0.0) {
+            return 0.0;
+        }
+        return Math.max(0.0, duration - elapsedInStageSeconds);
+    }
+
+    /** Re-phases this signal so its cycle starts {@code offsetSeconds} into main green (green-wave offset). */
+    public void applyOffset(double offsetSeconds) {
+        this.stage = CycleStage.MAIN_GREEN;
+        this.elapsedInStageSeconds = Math.max(0.0, offsetSeconds);
+        applyStagePhases();
+    }
+
+    /** Sets an explicit cycle stage and elapsed time within it (green-wave offset application). */
+    public void setStageElapsed(CycleStage stage, double elapsedSeconds) {
+        this.stage = stage;
+        this.elapsedInStageSeconds = Math.max(0.0, elapsedSeconds);
+        applyStagePhases();
+    }
+
     public List<String> getMainApproachIds() {
         return mainApproachIds;
     }

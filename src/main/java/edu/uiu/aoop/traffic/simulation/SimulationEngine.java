@@ -39,6 +39,7 @@ import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
 import edu.uiu.aoop.traffic.strategy.IdmModel;
 import edu.uiu.aoop.traffic.strategy.JsonTimeOfDayProfile;
+import edu.uiu.aoop.traffic.strategy.RecommendedSignalStrategy;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
 import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
@@ -62,6 +63,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -71,6 +74,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SimulationEngine {
+
+    private static final Logger log = LoggerFactory.getLogger(SimulationEngine.class);
 
     public static final double FIXED_DT_SECONDS = 1.0 / 30.0;
     private static final int MAX_VEHICLES = 550;
@@ -116,6 +121,14 @@ public class SimulationEngine {
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
     private volatile boolean running = false;
     private volatile int speedMultiplier = 1;
+    /** Last engine-loop failure, surfaced in snapshots instead of freezing silently. */
+    private volatile String lastError = null;
+    /** Id of the scenario broken-down bus, if currently spawned. */
+    private String brokenBusId = null;
+    /** True while the broken-down bus is waiting for a clear spawn slot. */
+    private boolean pendingBrokenBus = false;
+    /** True once the bus has spawned for the current scenario activation (one-shot). */
+    private boolean brokenBusSpawnedForActivation = false;
     private long tickCount = 0;
     private double simTimeSeconds = 0.0;
 
@@ -197,8 +210,9 @@ public class SimulationEngine {
         engine.setSignalStrategy(strategyName);
         engine.setTrafficProfile(profile);
         if (scenarios != null && !scenarios.isEmpty()) {
-            engine.activeScenarios.clear();
-            engine.activeScenarios.addAll(scenarios);
+            // Via setScenarios (not direct field access) so scenario side
+            // effects such as the broken-down bus actually happen headlessly.
+            engine.setScenarios(scenarios);
         }
         return engine;
     }
@@ -210,8 +224,12 @@ public class SimulationEngine {
         }
         // Warm up 25s of rush-hour traffic so corridor density is realistic immediately
         // on load.
-        for (int i = 0; i < 750; i++) {
-            step(FIXED_DT_SECONDS);
+        try {
+            for (int i = 0; i < 750; i++) {
+                step(FIXED_DT_SECONDS);
+            }
+        } catch (RuntimeException e) {
+            recordError("Initial warm-up failed", e);
         }
         running = true;
         executor.scheduleAtFixedRate(this::runTickSafe, 33, 33, TimeUnit.MILLISECONDS);
@@ -269,8 +287,9 @@ public class SimulationEngine {
                         notifyListeners(buildSnapshot());
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 warmingUp = false;
+                recordError("Warm start failed", e);
             }
         }, "dhaka-warm-start");
         t.setDaemon(true);
@@ -302,6 +321,10 @@ public class SimulationEngine {
         warmingUp = false;
         warmStartProgress = 0;
         running = false;
+        lastError = null;
+        brokenBusId = null;
+        pendingBrokenBus = false;
+        brokenBusSpawnedForActivation = false;
         vehicles.clear();
         glideEntries.clear();
         pedestrianManager.reset();
@@ -315,25 +338,105 @@ public class SimulationEngine {
         tickCount = 0;
         simTimeSeconds = 0.0;
         logEvent("Simulation reset (seed=" + randomSeed + ")");
+        // A reset must not silently drop an active broken-down-bus scenario
+        // (config load does setScenarios(...) then reset()).
+        if (activeScenarios.contains(ScenarioType.BROKEN_DOWN_BUS)) {
+            triggerBrokenDownBus();
+        }
         notifyListeners(buildSnapshot());
     }
 
     public synchronized void setSpeedMultiplier(int multiplier) {
-        if (multiplier == 1 || multiplier == 2 || multiplier == 5) {
-            this.speedMultiplier = multiplier;
+        if (multiplier != 1 && multiplier != 2 && multiplier != 5) {
+            throw new IllegalArgumentException("Speed multiplier must be 1, 2 or 5, got " + multiplier);
         }
+        this.speedMultiplier = multiplier;
+    }
+
+    public int getSpeedMultiplier() {
+        return speedMultiplier;
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public String getLastError() {
+        return lastError;
     }
 
     public synchronized void setSignalStrategy(String strategyName) {
-        if ("ADAPTIVE".equalsIgnoreCase(strategyName)) {
-            this.signalStrategy = new AdaptiveStrategy();
-        } else {
-            this.signalStrategy = new FixedTimeStrategy();
+        if (strategyName == null) {
+            throw new IllegalArgumentException("Signal strategy is required (FIXED or ADAPTIVE)");
+        }
+        switch (strategyName.trim().toUpperCase()) {
+            case "ADAPTIVE" -> this.signalStrategy = new AdaptiveStrategy();
+            case "FIXED" -> this.signalStrategy = new FixedTimeStrategy();
+            case "RECOMMENDED" -> throw new IllegalArgumentException(
+                    "RECOMMENDED needs a timing plan; use POST /api/simulation/apply-recommendation");
+            default -> throw new IllegalArgumentException(
+                    "Unknown signal strategy '" + strategyName + "' (expected FIXED or ADAPTIVE)");
         }
         for (TrafficSignal signal : signals) {
             signal.setStrategy(this.signalStrategy);
         }
         logEvent("Signal strategy set to " + this.signalStrategy.getName());
+    }
+
+    public synchronized String getStrategyName() {
+        return signalStrategy.getName();
+    }
+
+    public synchronized SignalStrategy getSignalStrategy() {
+        return signalStrategy;
+    }
+
+    /**
+     * Installs a Green Light recommended plan: per-intersection greens plus
+     * green-wave offsets. Offset semantics: this intersection's main green
+     * starts {@code offsetSeconds} after the reference (first) junction's, so
+     * a platoon travelling at the predicted speed arrives on green. Exact
+     * only when cycle lengths match; otherwise it is the standard approximate
+     * coordination used in practice.
+     */
+    public synchronized void applyRecommendedPlan(Map<String, RecommendedSignalStrategy.Timing> plan) {
+        RecommendedSignalStrategy strategy = new RecommendedSignalStrategy(plan);
+        for (String intersectionId : plan.keySet()) {
+            if (network.getIntersection(intersectionId).isEmpty()) {
+                throw new IllegalArgumentException("Unknown intersectionId '" + intersectionId + "'");
+            }
+        }
+        this.signalStrategy = strategy;
+        for (TrafficSignal signal : signals) {
+            signal.setStrategy(strategy);
+            RecommendedSignalStrategy.Timing timing = plan.get(signal.getIntersectionId());
+            if (timing != null) {
+                applyGreenWaveOffset(signal, timing);
+            }
+        }
+        logEvent("Recommended signal plan applied to " + plan.size() + " intersection(s)");
+        notifyListeners(buildSnapshot());
+    }
+
+    private void applyGreenWaveOffset(TrafficSignal signal, RecommendedSignalStrategy.Timing timing) {
+        double main = timing.mainGreenSeconds();
+        double cross = timing.crossGreenSeconds();
+        double cycle = main + cross + 10.0; // + 2x(3s yellow + 2s all-red)
+        // Phase position so main green starts offsetSeconds from now.
+        double position = (cycle - (timing.offsetSeconds() % cycle)) % cycle;
+        if (position < main) {
+            signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, position);
+        } else if (position < main + 3.0) {
+            signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_YELLOW, position - main);
+        } else if (position < main + 5.0) {
+            signal.setStageElapsed(TrafficSignal.CycleStage.ALL_RED_TO_CROSS, position - main - 3.0);
+        } else if (position < main + 5.0 + cross) {
+            signal.setStageElapsed(TrafficSignal.CycleStage.CROSS_GREEN, position - main - 5.0);
+        } else if (position < main + 8.0 + cross) {
+            signal.setStageElapsed(TrafficSignal.CycleStage.CROSS_YELLOW, position - main - 5.0 - cross);
+        } else {
+            signal.setStageElapsed(TrafficSignal.CycleStage.ALL_RED_TO_MAIN, position - main - 8.0 - cross);
+        }
     }
 
     public synchronized void setTrafficProfile(TrafficProfile profile) {
@@ -356,9 +459,18 @@ public class SimulationEngine {
     }
 
     public synchronized void setTimeOfDay(DayType dayType, int hour, int minute) {
-        this.dayType = dayType == null ? DayType.WEEKDAY : dayType;
-        int h = Math.max(0, Math.min(23, hour));
-        int m = Math.max(0, Math.min(59, minute));
+        if (dayType == null) {
+            throw new IllegalArgumentException("dayType is required (WEEKDAY, FRIDAY or WEEKEND)");
+        }
+        if (hour < 0 || hour > 23) {
+            throw new IllegalArgumentException("hour must be 0-23, got " + hour);
+        }
+        if (minute < 0 || minute > 59) {
+            throw new IllegalArgumentException("minute must be 0-59, got " + minute);
+        }
+        this.dayType = dayType;
+        int h = hour;
+        int m = minute;
         this.clockMinutesOfDay = h * 60.0 + m;
         this.trafficProfile = TrafficProfile.TIME_OF_DAY;
         this.customBaseSpeedMultiplier = -1.0;
@@ -382,8 +494,10 @@ public class SimulationEngine {
     }
 
     public synchronized void setClockHourOnly(int hour) {
-        int h = Math.max(0, Math.min(23, hour));
-        this.clockMinutesOfDay = h * 60.0;
+        if (hour < 0 || hour > 23) {
+            throw new IllegalArgumentException("hour must be 0-23, got " + hour);
+        }
+        this.clockMinutesOfDay = hour * 60.0;
     }
 
     public synchronized void setSpeedScaleMultiplierOverride(double scale) {
@@ -461,11 +575,55 @@ public class SimulationEngine {
     }
 
     public synchronized void setChaosLevel(int level) {
+        if (level < 0 || level > 100) {
+            throw new IllegalArgumentException("Chaos level must be 0-100, got " + level);
+        }
         this.chaosProfile = new ChaosProfile(level);
     }
 
+    public synchronized int getChaosLevel() {
+        return chaosProfile.getChaosLevel();
+    }
+
+    public synchronized TrafficProfile getTrafficProfile() {
+        return trafficProfile;
+    }
+
+    public synchronized DayType getDayType() {
+        return dayType;
+    }
+
+    public synchronized double getClockMinutesOfDay() {
+        return clockMinutesOfDay;
+    }
+
     public synchronized void setSpawnRate(double spawnRate) {
+        if (!Double.isFinite(spawnRate) || spawnRate < 0.0 || spawnRate > 30.0) {
+            throw new IllegalArgumentException("Spawn rate must be between 0 and 30 vehicles/s, got " + spawnRate);
+        }
         spawner.setSpawnRatePerSecond(spawnRate);
+    }
+
+    /** Traffic-mix override for spawning (null clears back to per-arm demand.json mix). */
+    public synchronized void setTrafficMix(Map<VehicleType, Double> mix) {
+        spawner.setTrafficMixOverride(mix);
+    }
+
+    public synchronized Map<VehicleType, Double> getTrafficMix() {
+        return spawner.getEffectiveTrafficMix();
+    }
+
+    public synchronized boolean hasTrafficMixOverride() {
+        return spawner.getTrafficMixOverride() != null;
+    }
+
+    /** Driver-style mix override (null clears back to the 35/40/25 default). */
+    public synchronized void setDriverMix(Map<String, Double> mix) {
+        spawner.setDriverMixOverride(mix);
+    }
+
+    public synchronized Map<String, Double> getDriverMix() {
+        return spawner.getEffectiveDriverMix();
     }
 
     public synchronized double getSpawnRate() {
@@ -485,19 +643,54 @@ public class SimulationEngine {
     }
 
     public synchronized void setScenarios(Set<ScenarioType> scenarios) {
+        boolean wasBrokenBus = activeScenarios.contains(ScenarioType.BROKEN_DOWN_BUS);
         activeScenarios.clear();
         if (scenarios == null || scenarios.isEmpty()) {
             activeScenarios.add(ScenarioType.NORMAL);
         } else {
             activeScenarios.addAll(scenarios);
         }
+        reconcileBrokenDownBus(wasBrokenBus);
         logEvent("Scenarios loaded: " + activeScenarios);
     }
 
+    /**
+     * Keeps the broken-down bus vehicle in sync with the scenario flag on
+     * every path that changes scenarios (toggle, config load, headless
+     * setup): spawn on activation, remove on deactivation.
+     */
+    private void reconcileBrokenDownBus(boolean wasActive) {
+        boolean isActive = activeScenarios.contains(ScenarioType.BROKEN_DOWN_BUS);
+        if (isActive && !wasActive) {
+            brokenBusSpawnedForActivation = false;
+            triggerBrokenDownBus();
+        } else if (!isActive && wasActive) {
+            removeBrokenDownBus();
+        }
+    }
+
+    private void removeBrokenDownBus() {
+        pendingBrokenBus = false;
+        brokenBusSpawnedForActivation = false;
+        if (brokenBusId != null) {
+            vehicles.removeIf(v -> v.getId().equals(brokenBusId));
+            glideEntries.remove(brokenBusId);
+            lastGlidePoses.remove(brokenBusId);
+            logEvent("Broken-down bus removed (" + brokenBusId + ")");
+            brokenBusId = null;
+            spatialGrid.rebuild(vehicles);
+        }
+    }
+
     public synchronized boolean toggleScenario(ScenarioType type) {
+        if (type == null) {
+            throw new IllegalArgumentException("Scenario type is required");
+        }
+        boolean wasBrokenBus = activeScenarios.contains(ScenarioType.BROKEN_DOWN_BUS);
         if (type == ScenarioType.NORMAL) {
             activeScenarios.clear();
             activeScenarios.add(ScenarioType.NORMAL);
+            reconcileBrokenDownBus(wasBrokenBus);
             logEvent("Reset to NORMAL scenario");
             return true;
         }
@@ -514,22 +707,41 @@ public class SimulationEngine {
             activeScenarios.add(type);
             enabled = true;
             logEvent("Scenario enabled: " + type);
-            if (type == ScenarioType.BROKEN_DOWN_BUS) {
-                triggerBrokenDownBus();
-            }
         }
+        reconcileBrokenDownBus(wasBrokenBus);
         return enabled;
     }
 
+    /**
+     * Dispatches an ambulance only into a lane with real entry clearance;
+     * returns null (and logs why) when every entry lane is blocked, instead
+     * of spawning overlapped into a queue.
+     */
     public synchronized VehicleSnapshot spawnAmbulance() {
-        Vehicle ambulance = spawner.spawnAmbulance(random);
-        if (ambulance == null) {
+        String entryRoadId = spawner.ambulanceEntryRoadId();
+        Road entryRoad = entryRoadId != null ? network.getRoad(entryRoadId).orElse(null) : null;
+        if (entryRoad == null) {
             return null;
         }
-        updateVehicleCoordinates(ambulance);
-        vehicles.add(ambulance);
-        logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
-        return toSnapshot(ambulance);
+        spatialGrid.rebuild(vehicles);
+        int preferredLane = Math.max(0, entryRoad.getLanes() - 1);
+        for (int attempt = 0; attempt < entryRoad.getLanes(); attempt++) {
+            int lane = (preferredLane + attempt) % entryRoad.getLanes();
+            Vehicle ambulance = spawner.spawnAmbulanceOnLane(lane);
+            if (ambulance == null) {
+                return null;
+            }
+            ambulance.ensureLateralInitialized(entryRoad);
+            if (spatialGrid.hasSpawnClearance(ambulance)) {
+                updateVehicleCoordinates(ambulance);
+                vehicles.add(ambulance);
+                spatialGrid.addOnRoad(ambulance);
+                logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
+                return toSnapshot(ambulance);
+            }
+        }
+        logEvent("Ambulance dispatch blocked: no clear entry lane on " + entryRoadId);
+        return null;
     }
 
     public synchronized SimulationSnapshot getSnapshot() {
@@ -574,6 +786,11 @@ public class SimulationEngine {
             if (v.getState() == WaitingState.INSTANCE) {
                 queuesByApproach.merge(v.getCurrentRoadId(), 1, Integer::sum);
             }
+        }
+
+        // 1b. Broken-down bus waiting for a clear slot retries each tick.
+        if (pendingBrokenBus && activeScenarios.contains(ScenarioType.BROKEN_DOWN_BUS)) {
+            triggerBrokenDownBus();
         }
 
         // 2. Spawn new vehicles if entry envelope has physical space (no overlap)
@@ -657,10 +874,28 @@ public class SimulationEngine {
         double nightHeadwayMult = isNight ? IdmModel.NIGHT_HEADWAY_MULTIPLIER : 1.0;
         double effectiveHeadwayMult = modifiers.getHeadwayMultiplier() * nightHeadwayMult * headwayMultiplierOverride;
 
-        Node kbNode = network.getNode("N_KARWAN_BAZAR").orElse(null);
+        // Network node id is N_KB (the old "N_KARWAN_BAZAR" lookup always
+        // returned null, so roundabout entry yielding never ran).
+        Node kbNode = network.getNode("N_KB")
+                .or(() -> network.getNode("N_KARWAN_BAZAR"))
+                .orElse(null);
 
         // 5. Move vehicles with IDM, continuous lateral filtering, junction rules,
         // stops & pedestrians
+        // Refresh every junction-space pose first, so the collision guard
+        // sees current positions for all vehicles, not a mix of this tick's
+        // and last tick's poses depending on processing order.
+        for (Vehicle v : vehicles) {
+            double[] g = computeGlidedRenderPose(v);
+            if (g != null) {
+                lastGlidePoses.put(v.getId(), new double[] {
+                        g[0], g[1], g[2], v.getLength(), v.getWidth(),
+                        g.length > 3 && g[3] > 0.5 ? 1.0 : 0.0, v.getSpeed()
+                });
+            } else {
+                lastGlidePoses.remove(v.getId());
+            }
+        }
         Iterator<Vehicle> iterator = vehicles.iterator();
         while (iterator.hasNext()) {
             Vehicle vehicle = iterator.next();
@@ -681,14 +916,21 @@ public class SimulationEngine {
             if (phase == SignalPhase.GREEN && kbNode != null && signal != null
                     && ("I2".equals(signal.getIntersectionId()) || "I_KARWAN_BAZAR".equals(signal.getIntersectionId()))
                     && !signal.isPoliceOverrideActive()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 28.0) {
-                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 28.0);
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 30.0) {
+                List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 42.0);
                 boolean circulating = false;
                 for (Vehicle other : nearKb) {
-                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId()) && other.getSpeed() > 1.2) {
+                    if (other != vehicle && !other.getCurrentRoadId().equals(road.getId())) {
                         Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-                        if (otherRoad != null && (otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 22.0
-                                || other.getPositionAlongRoad() <= 22.0)) {
+                        // Circulating = already past its stop line or on an exit
+                        // arm; stopped circulating vehicles count too, otherwise
+                        // entries drive into a queued bus on the ring.
+                        boolean otherEntering = otherRoad != null
+                                && otherRoad.getToNodeId().equals(kbNode.getId());
+                        if (otherRoad != null && (otherEntering
+                                        ? otherRoad.getLengthMeters() - other.getPositionAlongRoad()
+                                                < otherRoad.getStopLineBufferMeters()
+                                        : other.getPositionAlongRoad() <= 24.0)) {
                             circulating = true;
                             break;
                         }
@@ -740,60 +982,72 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
-            // Cross-road & glided-space collision guard inside junctions and roundabout (independent of visualJunctionGlide flag)
+            // Cross-road oriented-body collision guard inside junctions and
+            // the roundabout. Unlike the old forward-only check it tests the
+            // full body (length x width, so buses block properly) against
+            // every conflicting vehicle -- stopped or moving, ahead or
+            // crossing -- with speed-based lookahead and junction priority
+            // (see JunctionCollisionGuard). Independent of the glide flag:
+            // glide poses are the true junction-space positions either way.
             double[] myGlide = computeGlidedRenderPose(vehicle);
+            boolean myInside = myGlide != null && myGlide.length > 3 && myGlide[3] > 0.5;
             if (myGlide != null) {
                 lastGlidePoses.put(vehicle.getId(), new double[] {
-                        myGlide[0], myGlide[1], myGlide[2], vehicle.getLength(), vehicle.getWidth()
+                        myGlide[0], myGlide[1], myGlide[2], vehicle.getLength(), vehicle.getWidth(),
+                        myInside ? 1.0 : 0.0, vehicle.getSpeed()
                 });
             } else {
                 lastGlidePoses.remove(vehicle.getId());
             }
-            if (downstreamClear && phase == SignalPhase.GREEN
-                    && (road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 18.0
-                        || vehicle.getPositionAlongRoad() <= 18.0)) {
-                double vx = myGlide != null ? myGlide[0] : vehicle.getX();
-                double vy = myGlide != null ? myGlide[1] : vehicle.getY();
-                double vh = myGlide != null ? myGlide[2] : vehicle.getHeading();
-                double cosH = Math.cos(vh);
-                double sinH = Math.sin(vh);
-                double checkRange = vehicle.getLength() + 5.0;
-                for (Vehicle other : spatialGrid.queryNearby(vehicle.getX(), vehicle.getY(), checkRange)) {
-                    if (other == vehicle || other.getCurrentRoadId().equals(road.getId()) || other.getSpeed() <= 1.2) {
+            boolean nearJunction = myGlide != null
+                    || road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 32.0
+                    || vehicle.getPositionAlongRoad() <= 32.0;
+            if (nearJunction) {
+                JunctionCollisionGuard.Pose myPose = new JunctionCollisionGuard.Pose(
+                        myGlide != null ? myGlide[0] : vehicle.getX(),
+                        myGlide != null ? myGlide[1] : vehicle.getY(),
+                        myGlide != null ? myGlide[2] : vehicle.getHeading(),
+                        vehicle.getLength(), vehicle.getWidth());
+                java.util.Set<String> checked = new java.util.HashSet<>();
+                // Same-road following is IDM's job; the guard is for
+                // cross-road conflicts only.
+                for (Vehicle same : sameRoad) {
+                    checked.add(same.getId());
+                }
+                // Vehicles currently in junction space (glide poses are the
+                // authoritative positions there; grid cells use road poses).
+                for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
+                    String oid = e.getKey();
+                    if (oid.equals(vehicle.getId()) || !checked.add(oid)) {
                         continue;
                     }
-                    double[] og = lastGlidePoses.get(other.getId());
-                    double ox = og != null ? og[0] : other.getX();
-                    double oy = og != null ? og[1] : other.getY();
-                    double dx = ox - vx;
-                    double dy = oy - vy;
-                    double fwd = dx * cosH + dy * sinH;
-                    double lat = Math.abs(-dx * sinH + dy * cosH);
-                    double minLatSep = (vehicle.getWidth() + other.getWidth()) * 0.5 + 0.40;
-                    if (fwd > 0.2 && fwd < other.getLength() + 2.2 && lat < minLatSep
-                            && other.getId().compareTo(vehicle.getId()) < 0) {
+                    double[] og = e.getValue();
+                    if (Math.hypot(og[0] - myPose.frontX(), og[1] - myPose.frontY()) > 45.0) {
+                        continue;
+                    }
+                    JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
+                            og[0], og[1], og[2], og[3], og[4]);
+                    boolean otherInside = og.length > 5 && og[5] > 0.5;
+                    double otherSpeed = og.length > 6 ? og[6] : 0.0;
+                    if (JunctionCollisionGuard.shouldYield(myPose, vehicle.getSpeed(), myInside,
+                            vehicle.getId(), otherPose, otherSpeed, otherInside, oid)) {
                         downstreamClear = false;
                         phase = SignalPhase.RED;
                         break;
                     }
                 }
                 if (downstreamClear) {
-                    for (Map.Entry<String, double[]> e : lastGlidePoses.entrySet()) {
-                        String oid = e.getKey();
-                        if (oid.equals(vehicle.getId())) {
+                    for (Vehicle other : spatialGrid.queryNearby(myPose.frontX(), myPose.frontY(), 40.0)) {
+                        if (other == vehicle || other.getCurrentRoadId().equals(road.getId())
+                                || checked.contains(other.getId())
+                                || lastGlidePoses.containsKey(other.getId())) {
                             continue;
                         }
-                        double[] og = e.getValue();
-                        if (myGlide == null && og == null) {
-                            continue;
-                        }
-                        double dx = og[0] - vx;
-                        double dy = og[1] - vy;
-                        double fwd = dx * cosH + dy * sinH;
-                        double lat = Math.abs(-dx * sinH + dy * cosH);
-                        double minLatSep = (vehicle.getWidth() + og[4]) * 0.5 + 0.45;
-                        if (fwd > 0.2 && fwd < og[3] + 2.2 && lat < minLatSep
-                                && (myGlide == null || oid.compareTo(vehicle.getId()) < 0)) {
+                        JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
+                                other.getX(), other.getY(), other.getHeading(),
+                                other.getLength(), other.getWidth());
+                        if (JunctionCollisionGuard.shouldYield(myPose, vehicle.getSpeed(), myInside,
+                                vehicle.getId(), otherPose, other.getSpeed(), false, other.getId())) {
                             downstreamClear = false;
                             phase = SignalPhase.RED;
                             break;
@@ -930,16 +1184,62 @@ public class SimulationEngine {
         return (rearmost.getPositionAlongRoad() - rearmost.getLength()) > 2.2;
     }
 
+    /**
+     * Spawns the stalled bus mid-segment with a real clearance check. If every
+     * candidate slot is occupied it stays pending and retries each tick
+     * (never spawns overlapped). One-shot per activation: after its 25s
+     * breakdown it drives off and is not respawned until re-enabled.
+     */
     private void triggerBrokenDownBus() {
-        Vehicle bus = spawner.spawnBusOnRoad(
-                BrokenDownBusScenario.TARGET_ROAD_ID,
-                List.of("R_MAIN_SB_2", "R_MAIN_SB_3", "R_MAIN_SB_4"));
-        if (bus != null) {
-            bus.triggerBreakdown(25.0);
-            updateVehicleCoordinates(bus);
-            vehicles.add(bus);
-            logEvent("Broken-down bus blocking " + BrokenDownBusScenario.TARGET_ROAD_ID + " for 25s");
+        if (brokenBusSpawnedForActivation) {
+            pendingBrokenBus = false;
+            return;
         }
+        Road road = network.getRoad(BrokenDownBusScenario.TARGET_ROAD_ID).orElse(null);
+        if (road == null) {
+            log.warn("Broken-down bus target road {} not in network", BrokenDownBusScenario.TARGET_ROAD_ID);
+            return;
+        }
+        spatialGrid.rebuild(vehicles);
+        double basePos = Math.max(25.0, Math.min(road.getLengthMeters() - 25.0, road.getLengthMeters() * 0.45));
+        double[] positions = {basePos, basePos + 30.0, basePos - 30.0, basePos + 60.0, basePos - 60.0};
+        for (double pos : positions) {
+            if (pos < 15.0 || pos > road.getLengthMeters() - 15.0) {
+                continue;
+            }
+            for (int lane = 0; lane < Math.max(1, road.getLanes()); lane++) {
+                Vehicle bus = spawner.spawnBusOnRoad(
+                        BrokenDownBusScenario.TARGET_ROAD_ID,
+                        List.of("R_MAIN_SB_2", "R_MAIN_SB_3", "R_MAIN_SB_4"));
+                if (bus == null) {
+                    return;
+                }
+                // spawnBusOnRoad always uses lane 0; lateral position follows
+                // the lane, so set position then check overlap in road frame.
+                bus.setPositionAlongRoad(pos);
+                bus.ensureLateralInitialized(road);
+                if (lane > 0) {
+                    double laneCenter = (lane - (road.getLanes() - 1) / 2.0) * Vehicle.LANE_WIDTH_METERS;
+                    bus.setLane(lane);
+                    bus.setLateralOffsetMeters(laneCenter);
+                }
+                if (spatialGrid.hasNoOverlapAtPosition(bus)) {
+                    bus.triggerBreakdown(25.0);
+                    updateVehicleCoordinates(bus);
+                    vehicles.add(bus);
+                    spatialGrid.addOnRoad(bus);
+                    brokenBusId = bus.getId();
+                    brokenBusSpawnedForActivation = true;
+                    pendingBrokenBus = false;
+                    logEvent("Broken-down bus blocking " + BrokenDownBusScenario.TARGET_ROAD_ID + " for 25s");
+                    return;
+                }
+            }
+        }
+        if (!pendingBrokenBus) {
+            logEvent("Broken-down bus waiting for a clear slot on " + BrokenDownBusScenario.TARGET_ROAD_ID);
+        }
+        pendingBrokenBus = true;
     }
 
     private ScenarioModifiers computeModifiers() {
@@ -986,8 +1286,23 @@ public class SimulationEngine {
             for (int i = 0; i < steps; i++) {
                 step(FIXED_DT_SECONDS);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // Never freeze silently: log, surface in snapshot/event log, and
+            // pause so the failure is visible instead of repeating every tick.
+            running = false;
+            recordError("Simulation paused after engine error", e);
+            try {
+                notifyListeners(buildSnapshot());
+            } catch (Exception notifyFailure) {
+                log.error("Failed to broadcast error state", notifyFailure);
+            }
         }
+    }
+
+    private void recordError(String context, Throwable e) {
+        log.error(context, e);
+        lastError = context + ": " + e;
+        logEvent("ERROR: " + context + " (" + e.getMessage() + ")");
     }
 
     private void initSignals() {
@@ -996,6 +1311,12 @@ public class SimulationEngine {
             Intersection intersection = intersections.get(i);
             double offset = (i * 12.0) % 55.0;
             TrafficSignal signal = new TrafficSignal(intersection, signalStrategy, offset);
+            if (signalStrategy instanceof RecommendedSignalStrategy recommended) {
+                RecommendedSignalStrategy.Timing timing = recommended.getTimings().get(intersection.getId());
+                if (timing != null) {
+                    applyGreenWaveOffset(signal, timing);
+                }
+            }
             signals.add(signal);
             for (String roadId : intersection.getIncomingRoadIds()) {
                 signalsByRoadId.put(roadId, signal);
@@ -1069,7 +1390,53 @@ public class SimulationEngine {
                 v.getAcceleration() < -0.5 || v.getState() == WaitingState.INSTANCE,
                 v.getCurrentRoadId(),
                 v.getLane(),
-                Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0);
+                Math.round(v.getTotalWaitSeconds() * 10.0) / 10.0,
+                indicatorFor(v));
+    }
+
+    /**
+     * Turn indicator derived from the vehicle's actual route: within 45 m of
+     * the junction where its route turns, LEFT/RIGHT by turn geometry
+     * (local frame is +x east, +y south, so positive cross product is a
+     * right turn). Straight-on or far from the junction: NONE. Never faked.
+     */
+    private String indicatorFor(Vehicle v) {
+        List<String> route = v.getRoute();
+        int idx = v.getRouteIndex();
+        if (idx + 1 >= route.size()) {
+            return "NONE";
+        }
+        Road road = network.getRoad(v.getCurrentRoadId()).orElse(null);
+        Road nextRoad = network.getRoad(route.get(idx + 1)).orElse(null);
+        if (road == null || nextRoad == null) {
+            return "NONE";
+        }
+        if (road.getLengthMeters() - v.getPositionAlongRoad() > 45.0) {
+            return "NONE";
+        }
+        Node from = network.getNode(road.getFromNodeId()).orElse(null);
+        Node to = network.getNode(road.getToNodeId()).orElse(null);
+        Node nextTo = network.getNode(nextRoad.getToNodeId()).orElse(null);
+        if (from == null || to == null || nextTo == null) {
+            return "NONE";
+        }
+        double dx1 = to.getX() - from.getX();
+        double dy1 = to.getY() - from.getY();
+        double dx2 = nextTo.getX() - to.getX();
+        double dy2 = nextTo.getY() - to.getY();
+        double l1 = Math.hypot(dx1, dy1);
+        double l2 = Math.hypot(dx2, dy2);
+        if (l1 < 1e-3 || l2 < 1e-3) {
+            return "NONE";
+        }
+        double cross = (dx1 * dy2 - dy1 * dx2) / (l1 * l2);
+        if (cross > 0.35) {
+            return "RIGHT";
+        }
+        if (cross < -0.35) {
+            return "LEFT";
+        }
+        return "NONE";
     }
 
     public boolean isVisualJunctionGlide() {
@@ -1080,6 +1447,13 @@ public class SimulationEngine {
         this.visualJunctionGlide = visualJunctionGlide;
     }
 
+    /**
+     * Junction-space pose {frontX, frontY, heading, insideJunctionFlag}.
+     * The front bumper follows the junction path by arc length; heading is
+     * the front-to-rear chord along the path, so a long bus yaws gradually
+     * like a real turning bus instead of snapping to each segment tangent
+     * and appearing to slide sideways across the median.
+     */
     private double[] computeGlidedRenderPose(Vehicle v) {
         List<String> route = v.getRoute();
         int idx = v.getRouteIndex();
@@ -1091,6 +1465,7 @@ public class SimulationEngine {
         double pos = v.getPositionAlongRoad();
         JunctionPath jp = null;
         double dInWindow = 0.0;
+        boolean inside = false;
 
         if (idx + 1 < route.size()) {
             String nextRoadId = route.get(idx + 1);
@@ -1101,6 +1476,7 @@ public class SimulationEngine {
                 if (distToEnd < h) {
                     jp = candidate;
                     dInWindow = Math.max(0.0, h - distToEnd);
+                    inside = distToEnd < curRoad.getStopLineBufferMeters();
                 }
             }
         }
@@ -1112,6 +1488,7 @@ public class SimulationEngine {
                 if (pos < bOut) {
                     jp = candidate;
                     dInWindow = candidate.windowHalfMeters() + Math.max(0.0, pos);
+                    inside = true;
                 }
             }
         }
@@ -1130,11 +1507,32 @@ public class SimulationEngine {
         }
         double latOffset = (1.0 - u) * prevEntry.entryLatOffset() + u * curLat;
         if (jp.id().startsWith("JP_I2_")) {
-            latOffset = Math.max(-3.1, Math.min(3.1, latOffset));
+            // Taper toward the circulating ring centreline mid-arc instead of
+            // hard-clamping: entry lane offset is kept at both ends (no jump
+            // at glide start), while the body stays on the ring and off the
+            // central island / median while circulating.
+            latOffset *= 1.0 - 0.62 * Math.sin(Math.PI * u);
         }
 
         double targetArc = u * jp.length();
-        List<RoadPoint> pts = jp.points();
+        double[] front = pointAtArc(jp.points(), targetArc);
+        double rearArc = Math.max(0.0, targetArc - v.getLength() * 0.85);
+        double[] rear = pointAtArc(jp.points(), rearArc);
+        double heading;
+        if (Math.hypot(front[0] - rear[0], front[1] - rear[1]) > 0.5) {
+            heading = Math.atan2(front[1] - rear[1], front[0] - rear[0]);
+        } else {
+            heading = front[2];
+        }
+        double nx = Math.sin(heading);
+        double ny = -Math.cos(heading);
+        return new double[] {
+            front[0] + nx * latOffset, front[1] + ny * latOffset, heading, inside ? 1.0 : 0.0
+        };
+    }
+
+    /** Point {x, y, segmentHeading} at an arc-length distance along a polyline. */
+    private static double[] pointAtArc(List<RoadPoint> pts, double targetArc) {
         double walked = 0.0;
         for (int i = 0; i < pts.size() - 1; i++) {
             RoadPoint a = pts.get(i);
@@ -1143,26 +1541,15 @@ public class SimulationEngine {
             double dy = b.y() - a.y();
             double segLen = Math.hypot(dx, dy);
             if (walked + segLen >= targetArc || i == pts.size() - 2) {
-                double ratio = segLen > 1e-6 ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen)) : 0.0;
-                double cx = a.x() + dx * ratio;
-                double cy = a.y() + dy * ratio;
-                double hCur = Math.atan2(dy, dx);
-                double heading = hCur;
-                if (i + 1 < pts.size() - 1) {
-                    RoadPoint c = pts.get(i + 2);
-                    double hNext = Math.atan2(c.y() - b.y(), c.x() - b.x());
-                    double dH = hNext - hCur;
-                    while (dH > Math.PI) dH -= 2.0 * Math.PI;
-                    while (dH < -Math.PI) dH += 2.0 * Math.PI;
-                    heading = hCur + dH * Math.max(0.0, ratio - 0.5);
-                }
-                double nx = Math.sin(heading);
-                double ny = -Math.cos(heading);
-                return new double[] {cx + nx * latOffset, cy + ny * latOffset, heading};
+                double ratio = segLen > 1e-6
+                        ? Math.max(0.0, Math.min(1.0, (targetArc - walked) / segLen))
+                        : 0.0;
+                return new double[] {a.x() + dx * ratio, a.y() + dy * ratio, Math.atan2(dy, dx)};
             }
             walked += segLen;
         }
-        return null;
+        RoadPoint last = pts.get(pts.size() - 1);
+        return new double[] {last.x(), last.y(), 0.0};
     }
 
     private SimulationSnapshot buildSnapshot() {
@@ -1177,7 +1564,9 @@ public class SimulationEngine {
                     s.getIntersectionId(),
                     s.getNodeId(),
                     s.isPoliceOverrideActive(),
-                    new LinkedHashMap<>(s.getApproachPhases())));
+                    new LinkedHashMap<>(s.getApproachPhases()),
+                    s.getMainPhase(),
+                    Math.round(s.getRemainingSeconds() * 10.0) / 10.0));
         }
 
         List<PedestrianSnapshot> pedSnapshots = new ArrayList<>(pedestrianManager.getPedestrians().size());
@@ -1211,12 +1600,20 @@ public class SimulationEngine {
                 metricsCollector.getLatest(),
                 List.copyOf(vehicleSnapshots),
                 List.copyOf(signalSnapshots),
-                List.copyOf(pedSnapshots));
+                List.copyOf(pedSnapshots),
+                lastError);
     }
 
     private void notifyListeners(SimulationSnapshot snapshot) {
+        // Listener isolation: one failing observer must not break the engine
+        // or starve the remaining observers. (The WebSocket broadcaster only
+        // enqueues here; sending happens on its own thread.)
         for (SimulationListener listener : listeners) {
-            listener.onSimulationTick(snapshot);
+            try {
+                listener.onSimulationTick(snapshot);
+            } catch (RuntimeException e) {
+                log.warn("Simulation listener {} failed", listener.getClass().getSimpleName(), e);
+            }
         }
     }
 }
