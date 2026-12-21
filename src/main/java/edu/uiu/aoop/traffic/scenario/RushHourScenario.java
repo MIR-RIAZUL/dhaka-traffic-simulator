@@ -14,7 +14,7 @@ public final class RushHourScenario implements Scenario {
 
     @Override
     public String getDescription() {
-        return "Peak commute demand (+60% spawn rate, 10% frictional slowdown).";
+        return "Peak commute demand (+30% spawn rate; speed falls from demand and friction, no artificial slowdown).";
     }
 
     @Override

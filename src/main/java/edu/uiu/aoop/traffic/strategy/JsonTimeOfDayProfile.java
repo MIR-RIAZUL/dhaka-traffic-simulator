@@ -19,12 +19,14 @@ public class JsonTimeOfDayProfile implements TimeOfDayProfile {
     private static final String RESOURCE_PATH = "profiles/time-of-day.json";
 
     private final double baselineRushSpawnPerSecond;
+    private final String source;
     private final Map<DayType, HourEntry[]> entriesByDay = new EnumMap<>(DayType.class);
 
     public JsonTimeOfDayProfile() {
         ObjectMapper mapper = new ObjectMapper();
         try (InputStream is = new ClassPathResource(RESOURCE_PATH).getInputStream()) {
             JsonNode root = mapper.readTree(is);
+            this.source = root.path("source").asText("profiles/time-of-day.json");
             this.baselineRushSpawnPerSecond = root.path("baselineRushSpawnPerSecond").asDouble(8.5);
             JsonNode dayTypesNode = root.path("dayTypes");
             for (DayType dayType : DayType.values()) {
@@ -80,6 +82,11 @@ public class JsonTimeOfDayProfile implements TimeOfDayProfile {
         int h = Math.floorMod(hour, 24);
         HourEntry[] arr = entriesByDay.get(dayType == null ? DayType.WEEKDAY : dayType);
         return arr[h].label();
+    }
+
+    @Override
+    public String getSource() {
+        return source;
     }
 
     public record HourEntry(int hour, double spawnMultiplier, double speedMultiplier, String label) {

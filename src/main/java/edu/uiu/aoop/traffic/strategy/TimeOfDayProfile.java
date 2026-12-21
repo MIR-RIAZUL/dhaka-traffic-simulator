@@ -10,4 +10,9 @@ public interface TimeOfDayProfile {
     double getBaselineRushSpawnPerSecond();
 
     String getHourLabel(DayType dayType, int hour);
+
+    /** Provenance/assumption label for the profile data, for honest reporting. */
+    default String getSource() {
+        return "time-of-day profile";
+    }
 }

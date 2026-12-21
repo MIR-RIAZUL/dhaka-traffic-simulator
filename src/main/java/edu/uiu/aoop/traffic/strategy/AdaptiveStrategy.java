@@ -17,6 +17,20 @@ public final class AdaptiveStrategy implements SignalStrategy {
         return "ADAPTIVE";
     }
 
+    /**
+     * Green stages end early when the opposing queue dominates, so this is the
+     * maximum (forced-transition) remaining time, not an exact countdown.
+     * Yellow/all-red stages are exact.
+     */
+    @Override
+    public double stageDurationSeconds(TrafficSignal signal) {
+        return switch (signal.getStage()) {
+            case MAIN_GREEN, CROSS_GREEN -> MAX_GREEN_SEC;
+            case MAIN_YELLOW, CROSS_YELLOW -> YELLOW_SEC;
+            case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> ALL_RED_SEC;
+        };
+    }
+
     @Override
     public void update(TrafficSignal signal, double dt, Map<String, Integer> queueCountsByApproach) {
         signal.advanceTimer(dt);

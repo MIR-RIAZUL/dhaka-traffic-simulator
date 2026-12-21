@@ -64,7 +64,13 @@ public class RealWorldReferenceService {
             double observedSpeedKmh,
             String note,
             String source) {
-        if (observedSpeedKmh <= 0 || observedSpeedKmh > 120) {
+        if (dayType == null) {
+            throw new IllegalArgumentException("dayType is required (WEEKDAY, FRIDAY or WEEKEND)");
+        }
+        if (hourOfDay < 0 || hourOfDay > 23) {
+            throw new IllegalArgumentException("hourOfDay must be 0-23, got " + hourOfDay);
+        }
+        if (!Double.isFinite(observedSpeedKmh) || observedSpeedKmh <= 0 || observedSpeedKmh > 120) {
             throw new IllegalArgumentException("Observed speed must be between 0.1 and 120 km/h");
         }
         RealWorldObservation saved = repository.save(
@@ -85,6 +91,9 @@ public class RealWorldReferenceService {
     }
 
     public void deleteObservation(Long id) {
+        if (!repository.existsById(id)) {
+            throw new java.util.NoSuchElementException("Observation not found: " + id);
+        }
         repository.deleteById(id);
     }
 
