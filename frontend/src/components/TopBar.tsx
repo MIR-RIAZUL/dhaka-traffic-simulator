@@ -1,59 +1,181 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
+import { planScenarioToggles } from "../lib/simLogic";
 import { useSimStore } from "../store/useSimStore";
+import type { ScenarioType, SimulationSnapshot } from "../types/sim";
 import styles from "../App.module.css";
+
+interface DemoPriorState {
+  speedMultiplier: number;
+  strategyName: string;
+  activeScenarios: ScenarioType[];
+  running: boolean;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
 export function TopBar() {
   const connected = useSimStore((s) => s.connected);
   const simState = useSimStore((s) => s.simState);
   const setSimState = useSimStore((s) => s.setSimState);
   const setDemoCaption = useSimStore((s) => s.setDemoCaption);
+  const pushToast = useSimStore((s) => s.pushToast);
 
   const [demoRunning, setDemoRunning] = useState(false);
-  const timersRef = useRef<number[]>([]);
+  const [startEmpty, setStartEmpty] = useState(false);
+  const [warmStatus, setWarmStatus] = useState<{ warmingUp: boolean; progress: number }>({
+    warmingUp: false,
+    progress: 0,
+  });
+  // Generation counter: stopping the demo invalidates in-flight steps.
+  const demoGenRef = useRef(0);
+  const priorRef = useRef<DemoPriorState | null>(null);
 
-  const stopDemo = () => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-    setDemoRunning(false);
-    setDemoCaption(null);
+  const fail = (what: string) => (err: unknown) =>
+    pushToast("error", `${what} failed: ${apiErrorMessage(err)}`);
+
+  useEffect(() => {
+    if (!warmStatus.warmingUp) return;
+    const id = window.setInterval(() => {
+      api
+        .getWarmStartStatus()
+        .then((s) => {
+          setWarmStatus({ warmingUp: s.warmingUp, progress: s.progress });
+          if (!s.warmingUp) {
+            api.getSimState().then(setSimState).catch(fail("Refreshing simulation state"));
+          }
+        })
+        .catch(fail("Warm-start status"));
+    }, 250);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [warmStatus.warmingUp, setSimState]);
+
+  const handlePlay = () => {
+    api
+      .start()
+      .then((snap) => {
+        setSimState(snap);
+        if (!startEmpty && snap.tickCount === 0) {
+          setWarmStatus({ warmingUp: true, progress: 0 });
+        }
+      })
+      .catch(fail("Play"));
   };
 
-  useEffect(() => () => stopDemo(), []);
-
-  const toggleDemo = () => {
-    if (demoRunning) {
-      stopDemo();
-      return;
+  /** Set scenarios to exactly `target`, toggling only what differs from the
+   *  latest snapshot (backend exposes only a toggle endpoint). */
+  const setScenariosExact = async (
+    current: SimulationSnapshot,
+    target: ScenarioType[]
+  ): Promise<SimulationSnapshot> => {
+    let snap = current;
+    for (const type of planScenarioToggles(snap.activeScenarios || [], target)) {
+      snap = await api.toggleScenario(type);
+      setSimState(snap);
     }
+    return snap;
+  };
+
+  const restorePrior = async () => {
+    const prior = priorRef.current;
+    priorRef.current = null;
+    if (!prior) return;
+    try {
+      let snap = await api.getSimState();
+      snap = await setScenariosExact(snap, prior.activeScenarios);
+      if (snap.strategyName !== prior.strategyName) {
+        // RECOMMENDED timings can't be re-applied from here; fall back to FIXED
+        // only if the prior strategy is one the strategy endpoint accepts.
+        if (prior.strategyName === "FIXED" || prior.strategyName === "ADAPTIVE") {
+          snap = await api.setStrategy(prior.strategyName);
+        }
+      }
+      if (snap.speedMultiplier !== prior.speedMultiplier) {
+        snap = await api.setSpeed(prior.speedMultiplier);
+      }
+      snap = prior.running ? await api.start() : await api.pause();
+      setSimState(snap);
+    } catch (err) {
+      pushToast("error", `Restoring pre-demo state failed: ${apiErrorMessage(err)}`);
+    }
+  };
+
+  const stopDemo = () => {
+    demoGenRef.current++;
+    setDemoRunning(false);
+    setDemoCaption(null);
+    void restorePrior();
+  };
+
+  useEffect(
+    () => () => {
+      demoGenRef.current++;
+    },
+    []
+  );
+
+  const runDemo = async () => {
+    const gen = ++demoGenRef.current;
+    const alive = () => demoGenRef.current === gen;
     setDemoRunning(true);
-    setDemoCaption("Demo (1/5): Normal weekday flow with Fixed 55s/35s signals.");
-    api.reset().then(setSimState).catch(() => {});
-    api.setStrategy("FIXED").then(setSimState).catch(() => {});
-    api.setSpeed(2).then(setSimState).catch(() => {});
-    api.start().then(setSimState).catch(() => {});
+    try {
+      const priorSnap = await api.getSimState();
+      if (!alive()) return;
+      priorRef.current = {
+        speedMultiplier: priorSnap.speedMultiplier,
+        strategyName: priorSnap.strategyName,
+        activeScenarios: [...(priorSnap.activeScenarios || [])],
+        running: priorSnap.running,
+      };
 
-    const schedule = (ms: number, fn: () => void) => {
-      timersRef.current.push(window.setTimeout(fn, ms));
-    };
+      // Step 1: clean normal flow. Each step is awaited before the next.
+      setDemoCaption("Demo (1/5): Normal weekday flow with Fixed signals.");
+      let snap = await api.reset();
+      if (!alive()) return;
+      snap = await setScenariosExact(snap, []);
+      if (!alive()) return;
+      snap = await api.setStrategy("FIXED");
+      snap = await api.setSpeed(2);
+      snap = await api.start();
+      setSimState(snap);
+      await sleep(30000);
+      if (!alive()) return;
 
-    schedule(30000, () => {
-      api.toggleScenario("RUSH_HOUR").then(setSimState).catch(() => {});
       setDemoCaption("Demo (2/5): Peak Rush Hour surge — queues building at Farmgate & Karwan Bazar.");
-    });
-    schedule(65000, () => {
-      api.setStrategy("ADAPTIVE").then(setSimState).catch(() => {});
+      snap = await setScenariosExact(await api.getSimState(), ["RUSH_HOUR"]);
+      setSimState(snap);
+      await sleep(35000);
+      if (!alive()) return;
+
       setDemoCaption("Demo (3/5): Switched to Adaptive queue-responsive signal control.");
-    });
-    schedule(100000, () => {
-      api.spawnAmbulance().catch(() => {});
-      setDemoCaption("Demo (4/5): Emergency Ambulance dispatched — priority signal preemption & yielding.");
-    });
-    schedule(140000, () => {
-      api.toggleScenario("BROKEN_DOWN_BUS").then(setSimState).catch(() => {});
+      snap = await api.setStrategy("ADAPTIVE");
+      setSimState(snap);
+      await sleep(35000);
+      if (!alive()) return;
+
+      setDemoCaption("Demo (4/5): Emergency Ambulance dispatched — priority signal preemption.");
+      await api.spawnAmbulance();
+      await sleep(40000);
+      if (!alive()) return;
+
       setDemoCaption("Demo (5/5): Broken-Down Bus near Karwan Bazar — lane blockage & upstream jam.");
-    });
-    schedule(175000, stopDemo);
+      snap = await setScenariosExact(await api.getSimState(), ["RUSH_HOUR", "BROKEN_DOWN_BUS"]);
+      setSimState(snap);
+      await sleep(35000);
+      if (!alive()) return;
+
+      setDemoCaption(null);
+      setDemoRunning(false);
+      await restorePrior();
+    } catch (err) {
+      if (alive()) {
+        pushToast("error", `Demo stopped: ${apiErrorMessage(err)}`);
+        setDemoCaption(null);
+        setDemoRunning(false);
+        await restorePrior();
+      }
+    }
   };
 
   const speed = simState?.speedMultiplier ?? 1;
@@ -64,27 +186,43 @@ export function TopBar() {
       <div className={styles.titleGroup}>
         <h1 className={styles.title}>Dhaka Traffic Chaos Simulator</h1>
         <span className={styles.status}>
-          Backend: {connected ? "UP (WebSocket live)" : "connecting..."}
+          Backend: {connected ? "UP (WebSocket live)" : "DISCONNECTED — reconnecting…"}
         </span>
       </div>
       <div className={styles.controls}>
-        <button
-          type="button"
-          className={simState?.running ? styles.btnActive : ""}
-          onClick={() => api.start().then(setSimState).catch(() => {})}
-        >
-          Play
+        <button type="button" className={simState?.running ? styles.btnActive : ""} onClick={handlePlay}>
+          {warmStatus.warmingUp ? `Warming ${warmStatus.progress}%` : "Play"}
         </button>
-        <button
-          type="button"
-          onClick={() => api.pause().then(setSimState).catch(() => {})}
-        >
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "0.75rem", color: "#cbd5e1" }}>
+          <input
+            type="checkbox"
+            checked={startEmpty}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setStartEmpty(v);
+              api
+                .setStartEmpty(v)
+                .then(setSimState)
+                .catch((err) => {
+                  setStartEmpty(!v);
+                  fail("Start-empty setting")(err);
+                });
+            }}
+          />
+          Start empty
+        </label>
+        {warmStatus.warmingUp && (
+          <div
+            title={`Preloading steady state: ${warmStatus.progress}%`}
+            style={{ width: 70, height: 8, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}
+          >
+            <div style={{ width: `${warmStatus.progress}%`, height: "100%", background: "#38bdf8" }} />
+          </div>
+        )}
+        <button type="button" onClick={() => api.pause().then(setSimState).catch(fail("Pause"))}>
           Pause
         </button>
-        <button
-          type="button"
-          onClick={() => api.reset().then(setSimState).catch(() => {})}
-        >
+        <button type="button" onClick={() => api.reset().then(setSimState).catch(fail("Reset"))}>
           Reset
         </button>
         {[1, 2, 5].map((m) => (
@@ -92,7 +230,7 @@ export function TopBar() {
             key={m}
             type="button"
             className={speed === m ? styles.btnActive : ""}
-            onClick={() => api.setSpeed(m).then(setSimState).catch(() => {})}
+            onClick={() => api.setSpeed(m).then(setSimState).catch(fail("Speed change"))}
           >
             {m}x
           </button>
@@ -100,28 +238,36 @@ export function TopBar() {
         <select
           aria-label="Signal Strategy"
           value={strategy}
-          onChange={(e) => api.setStrategy(e.target.value).then(setSimState).catch(() => {})}
+          onChange={(e) => api.setStrategy(e.target.value).then(setSimState).catch(fail("Strategy change"))}
         >
           <option value="FIXED">Signal: Fixed</option>
           <option value="ADAPTIVE">Signal: Adaptive</option>
+          <option value="RECOMMENDED" disabled={strategy !== "RECOMMENDED"}>
+            Signal: Recommended (Green Light)
+          </option>
         </select>
         <button
           type="button"
           className={styles.btnDanger}
-          onClick={() => api.spawnAmbulance().catch(() => {})}
+          onClick={() =>
+            api
+              .spawnAmbulance()
+              .then(() => pushToast("info", "Ambulance dispatched."))
+              .catch(fail("Ambulance dispatch"))
+          }
         >
           + Ambulance
         </button>
         <button
           type="button"
           className={demoRunning ? styles.btnDemoActive : ""}
-          onClick={toggleDemo}
+          onClick={() => (demoRunning ? stopDemo() : void runDemo())}
         >
           {demoRunning ? "Stop Demo" : "Demo"}
         </button>
         <span className={styles.telemetry}>
-          t={(simState?.simTimeSeconds ?? 0).toFixed(1)}s | Vehicles:{" "}
-          {simState?.vehicles.length ?? 0} | {strategy}
+          t={(simState?.simTimeSeconds ?? 0).toFixed(1)}s | Vehicles: {simState?.vehicles.length ?? 0} |{" "}
+          {strategy}
         </span>
       </div>
     </header>

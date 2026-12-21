@@ -7,14 +7,34 @@ import java.util.Map;
 /** Fixed-time signal strategy using the documented Dhaka assumption (55s main green, 35s cross green, 3s yellow, 2s all-red). */
 public final class FixedTimeStrategy implements SignalStrategy {
 
-    private static final double MAIN_GREEN_SEC = 55.0;
-    private static final double CROSS_GREEN_SEC = 35.0;
-    private static final double YELLOW_SEC = 3.0;
-    private static final double ALL_RED_SEC = 2.0;
+    public static final double MAIN_GREEN_SEC = 55.0;
+    public static final double CROSS_GREEN_SEC = 35.0;
+    public static final double YELLOW_SEC = 3.0;
+    public static final double ALL_RED_SEC = 2.0;
 
     @Override
     public String getName() {
         return "FIXED";
+    }
+
+    @Override
+    public double stageDurationSeconds(TrafficSignal signal) {
+        return switch (signal.getStage()) {
+            case MAIN_GREEN -> MAIN_GREEN_SEC;
+            case CROSS_GREEN -> CROSS_GREEN_SEC;
+            case MAIN_YELLOW, CROSS_YELLOW -> YELLOW_SEC;
+            case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> ALL_RED_SEC;
+        };
+    }
+
+    @Override
+    public double mainGreenSeconds(String intersectionId) {
+        return MAIN_GREEN_SEC;
+    }
+
+    @Override
+    public double crossGreenSeconds(String intersectionId) {
+        return CROSS_GREEN_SEC;
     }
 
     @Override

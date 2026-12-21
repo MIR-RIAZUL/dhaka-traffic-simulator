@@ -21,8 +21,19 @@ export interface ChartHistoryPoint {
   jamLevel: number;
 }
 
+export interface Toast {
+  id: number;
+  kind: "error" | "success" | "info";
+  message: string;
+}
+
 interface SimStoreState {
   connected: boolean;
+  /** Wall-clock ms of the last snapshot received (REST or WebSocket). */
+  lastSnapshotAt: number | null;
+  toasts: Toast[];
+  pushToast: (kind: Toast["kind"], message: string) => void;
+  dismissToast: (id: number) => void;
   network: RoadNetwork | null;
   scenes: SceneDef[];
   activeSceneId: string;
@@ -33,6 +44,7 @@ interface SimStoreState {
   showCongestion: boolean;
   showTimers: boolean;
   showFps: boolean;
+  showCollisionBoxes: boolean;
   fps: number;
 
   selectedVehicleId: string | null;
@@ -56,6 +68,7 @@ interface SimStoreState {
   setShowCongestion: (v: boolean) => void;
   setShowTimers: (v: boolean) => void;
   setShowFps: (v: boolean) => void;
+  setShowCollisionBoxes: (v: boolean) => void;
   setFps: (fps: number) => void;
 
   setSelectedVehicleId: (id: string | null) => void;
@@ -82,6 +95,7 @@ export const useSimStore = create<SimStoreState>((set) => ({
   showCongestion: false,
   showTimers: false,
   showFps: false,
+  showCollisionBoxes: false,
   fps: 0,
 
   selectedVehicleId: null,
@@ -94,6 +108,17 @@ export const useSimStore = create<SimStoreState>((set) => ({
   configs: [],
   demoCaption: null,
 
+  lastSnapshotAt: null,
+  toasts: [],
+  pushToast: (kind, message) =>
+    set((s) => {
+      // Dedupe identical recent toasts (e.g. backend down firing many calls).
+      if (s.toasts.some((t) => t.kind === kind && t.message === message)) return s;
+      const toast: Toast = { id: Date.now() + Math.random(), kind, message };
+      window.setTimeout(() => useSimStore.getState().dismissToast(toast.id), kind === "error" ? 8000 : 4500);
+      return { toasts: [...s.toasts.slice(-4), toast] };
+    }),
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   setConnected: (connected) => set({ connected }),
   setNetwork: (network) => set({ network }),
   setScenes: (scenes, initialId) => set({ scenes, activeSceneId: initialId }),
@@ -118,6 +143,7 @@ export const useSimStore = create<SimStoreState>((set) => ({
         s.selectedVehicleId && simState.vehicles.some((v) => v.id === s.selectedVehicleId);
       return {
         simState,
+        lastSnapshotAt: Date.now(),
         chartHistory,
         selectedVehicleId: selectedStillExists ? s.selectedVehicleId : null,
         followingVehicleId: selectedStillExists ? s.followingVehicleId : null,
@@ -128,6 +154,7 @@ export const useSimStore = create<SimStoreState>((set) => ({
   setShowCongestion: (showCongestion) => set({ showCongestion }),
   setShowTimers: (showTimers) => set({ showTimers }),
   setShowFps: (showFps) => set({ showFps }),
+  setShowCollisionBoxes: (showCollisionBoxes) => set({ showCollisionBoxes }),
   setFps: (fps) => set({ fps }),
 
   setSelectedVehicleId: (selectedVehicleId) =>

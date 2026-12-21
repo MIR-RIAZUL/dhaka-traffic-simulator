@@ -9,6 +9,7 @@ import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.model.RoadNetworkBuilder;
 import edu.uiu.aoop.traffic.model.RoadPoint;
+import edu.uiu.aoop.traffic.model.RoundaboutRing;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -52,6 +53,18 @@ public class NetworkLoader {
             addProjectedNodes(config.nodes(), builder);
         }
         Map<String, List<List<Double>>> rawGeometry = loadGeometryIfPresent(objectMapper);
+        if (rawGeometry.containsKey("ROUNDABOUT_I2")) {
+            List<RoadPoint> ringPts = projectShapePoints(rawGeometry.get("ROUNDABOUT_I2"));
+            if (ringPts.size() >= 3) {
+                double ringLen = 0.0;
+                for (int i = 0; i < ringPts.size() - 1; i++) {
+                    ringLen += Math.hypot(ringPts.get(i + 1).x() - ringPts.get(i).x(),
+                            ringPts.get(i + 1).y() - ringPts.get(i).y());
+                }
+                builder.setRoundaboutRing(new RoundaboutRing(
+                        "RING_I2", "I2", "Saarc Shonargaon Circle", 3, ringLen, ringPts));
+            }
+        }
         if (config.roads() != null) {
             for (RoadConfig road : config.roads()) {
                 List<RoadPoint> shapePoints = projectShapePoints(rawGeometry.get(road.id()));

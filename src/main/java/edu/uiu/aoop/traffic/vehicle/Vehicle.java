@@ -2,6 +2,8 @@ package edu.uiu.aoop.traffic.vehicle;
 
 import edu.uiu.aoop.traffic.model.Node;
 import edu.uiu.aoop.traffic.model.Road;
+import edu.uiu.aoop.traffic.observer.MetricsCollector;
+import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.state.BrokenDownState;
 import edu.uiu.aoop.traffic.state.MovingState;
 import edu.uiu.aoop.traffic.state.ParkedState;
@@ -9,13 +11,18 @@ import edu.uiu.aoop.traffic.state.VehicleState;
 import edu.uiu.aoop.traffic.state.WaitingState;
 import edu.uiu.aoop.traffic.strategy.ChaosProfile;
 import edu.uiu.aoop.traffic.strategy.DriverStyleStrategy;
+import edu.uiu.aoop.traffic.strategy.IdmModel;
+import edu.uiu.aoop.traffic.strategy.IdmParams;
 import java.util.List;
 import java.util.Random;
 
 /** Abstract base class for all vehicles in the Dhaka heterogeneous traffic simulation. */
 public abstract class Vehicle {
 
+    public static final double LANE_WIDTH_METERS = 3.0;
     protected static final double STOP_LINE_BUFFER_METERS = 12.0;
+    private static final double LATERAL_CLEARANCE_METERS = 0.18;
+    private static final double LONGITUDINAL_CLEARANCE_METERS = 0.25;
 
     private final String id;
     private final VehicleType type;
@@ -29,6 +36,8 @@ public abstract class Vehicle {
     private int routeIndex;
     private String currentRoadId;
     private int lane;
+    private double lateralOffsetMeters;
+    private boolean lateralInitialized;
     private double positionAlongRoad;
     private double speed;
     private double acceleration;
@@ -40,6 +49,16 @@ public abstract class Vehicle {
     private double totalTravelSeconds;
     private double totalWaitSeconds;
     private double lateralDriftMeters;
+    private String decidedSignalRoadId = "";
+    private boolean decidedRunRedLight = false;
+    private String lastBusStopRoadId = "";
+    private String lastInformalStopRoadId = "";
+    private String redViolationRecordedRoadId = "";
+    private double nearMissCooldown = 0.0;
+    private double hardBrakeCooldown = 0.0;
+    private double squeezeCooldown = 0.0;
+    private int preferredSqueezeDir = 0;
+    private double blockCooldown = 0.0;
 
     protected Vehicle(
             String id,
@@ -85,7 +104,7 @@ public abstract class Vehicle {
         move(dt, currentRoad, ahead, signalRed, roadSpeedMultiplier, brakingFactor, new ChaosProfile(50), random);
     }
 
-    /** Advances the vehicle with environmental multipliers and Dhaka chaos profile. */
+    /** Advances the vehicle with environmental multipliers and Dhaka chaos profile (legacy delegate to IDM). */
     public void move(
             double dt,
             Road currentRoad,
@@ -95,7 +114,72 @@ public abstract class Vehicle {
             double brakingFactor,
             ChaosProfile chaos,
             Random random) {
+        List<Vehicle> neighbours = ahead != null ? List.of(ahead) : List.of();
+        SignalPhase phase = signalRed ? SignalPhase.RED : SignalPhase.GREEN;
+        moveWithIdm(
+                dt,
+                currentRoad,
+                neighbours,
+                phase,
+                true,
+                Double.POSITIVE_INFINITY,
+                0.0,
+                roadSpeedMultiplier,
+                1.0,
+                brakingFactor,
+                chaos,
+                random);
+    }
+
+    /**
+     * Advances the vehicle using the Intelligent Driver Model (IDM), continuous lateral gap filtering,
+     * yellow-light dilemma / red-light running, pedestrian yielding, encroachment narrowing, and a strict
+     * no-overlap bounding-box invariant.
+     */
+    public void moveWithIdm(
+            double dt,
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            SignalPhase signalPhase,
+            boolean downstreamClear,
+            double pedestrianDistAhead,
+            double rightCurbReductionMeters,
+            double roadSpeedMultiplier,
+            double headwayMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
+            Random random) {
+        moveWithIdm(
+                dt, currentRoad, sameRoadVehicles, signalPhase, downstreamClear,
+                pedestrianDistAhead, rightCurbReductionMeters, roadSpeedMultiplier,
+                headwayMultiplier, brakingFactor, chaos, random, false, null);
+    }
+
+    /**
+     * IDM longitudinal car-following + continuous lateral filtering + turning friction + conflict tracking.
+     */
+    public void moveWithIdm(
+            double dt,
+            Road currentRoad,
+            List<Vehicle> sameRoadVehicles,
+            SignalPhase signalPhase,
+            boolean downstreamClear,
+            double pedestrianDistAhead,
+            double rightCurbReductionMeters,
+            double roadSpeedMultiplier,
+            double headwayMultiplier,
+            double brakingFactor,
+            ChaosProfile chaos,
+            Random random,
+            boolean turningApproach,
+            MetricsCollector metrics) {
         totalTravelSeconds += dt;
+        ensureLateralInitialized(currentRoad);
+        nearMissCooldown = Math.max(0.0, nearMissCooldown - dt);
+        hardBrakeCooldown = Math.max(0.0, hardBrakeCooldown - dt);
+        squeezeCooldown = Math.max(0.0, squeezeCooldown - dt);
+        blockCooldown = Math.max(0.0, blockCooldown - dt);
+
         if (state == BrokenDownState.INSTANCE || state == ParkedState.INSTANCE) {
             totalWaitSeconds += dt;
             stateTimerSeconds -= dt;
@@ -109,72 +193,167 @@ public abstract class Vehicle {
         }
 
         double roadLimitMps = (currentRoad.getSpeedLimitKmh() / 3.6) * roadSpeedMultiplier;
-        double targetSpeed = Math.min(maxSpeed * roadSpeedMultiplier, roadLimitMps);
-        double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - STOP_LINE_BUFFER_METERS);
+        IdmParams idm = IdmModel.effectiveParams(
+                type, driverStyle, chaos, roadLimitMps, roadSpeedMultiplier, headwayMultiplier, brakingFactor);
 
-        double effectiveCompliance = Math.max(0.35, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance());
-        boolean mustStopForSignal = signalRed
-                && positionAlongRoad <= stopLinePos + 1.5
-                && stopLinePos - positionAlongRoad <= 45.0
-                && random.nextDouble() <= effectiveCompliance;
+        double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double minLat = -halfRoadW + width / 2.0 + 0.1;
+        double maxLat = Math.max(minLat, halfRoadW - rightCurbReductionMeters - width / 2.0 - 0.1);
+        lateralOffsetMeters = Math.max(minLat, Math.min(maxLat, lateralOffsetMeters));
 
-        // Deterministic lateral drift inside lane based on chaos level
-        double maxDrift = chaos.getLateralDriftMeters();
-        if (canFilterThroughGaps() && chaos.allowsGapSqueezing()) {
-            maxDrift += 0.45;
-        }
-        if (maxDrift > 0.01 && state == MovingState.INSTANCE) {
-            lateralDriftMeters = Math.max(-maxDrift, Math.min(maxDrift,
-                    lateralDriftMeters + (random.nextDouble() - 0.5) * 0.25));
-        } else if (maxDrift <= 0.01) {
-            lateralDriftMeters = 0.0;
-        }
+        // 1. Find closest longitudinal leader overlapping our lateral envelope
+        Vehicle leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
+        double leaderGap = leader != null
+                ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
+                : Double.POSITIVE_INFINITY;
+        double leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
 
-        double minGap = canFilterThroughGaps()
-                ? Math.max(0.6, driverStyle.getFollowingDistanceMeters() * 0.5)
-                : driverStyle.getFollowingDistanceMeters();
-
-        double gapToAhead = Double.POSITIVE_INFINITY;
-        if (ahead != null) {
-            gapToAhead = (ahead.getPositionAlongRoad() - ahead.getLength()) - positionAlongRoad;
-        }
-
-        double desiredSpeed = targetSpeed;
-        if (mustStopForSignal) {
-            double distToStop = Math.max(0.0, stopLinePos - positionAlongRoad);
-            if (distToStop <= 1.2) {
-                desiredSpeed = 0.0;
-            } else {
-                desiredSpeed = Math.min(desiredSpeed, Math.sqrt(2.0 * maxAcceleration * distToStop) * 0.85);
+        // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment avoidance)
+        if (lateralOffsetMeters > maxLat - 0.05) {
+            attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
+        } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65
+                && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
+                    || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 18.0)
+                && (type == VehicleType.AMBULANCE || speed > 0.3 || leaderGap > 2.2)) {
+            double chaosFactor = chaos.getChaosLevel() / 100.0;
+            double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
+                    ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
+                    : 0.55;
+            boolean shouldTry = type == VehicleType.AMBULANCE
+                    || (chaosFactor > 0.0 && (canFilterThroughGaps()
+                        ? random.nextDouble() < (0.92 * chaosFactor) * (chaos.allowsGapSqueezing() ? 1.0 : driverStyle.getOvertakeProbability())
+                        : (currentRoad.getLanes() > 1 && random.nextDouble() < (0.35 * chaosFactor) * driverStyle.getOvertakeProbability())));
+            if (shouldTry) {
+                if (preferredSqueezeDir == 0) {
+                    preferredSqueezeDir = random.nextBoolean() ? -1 : 1;
+                }
+                double step = maxLatSpeed * dt;
+                boolean shifted = attemptLateralShift(sameRoadVehicles, preferredSqueezeDir * step, minLat, maxLat);
+                if (!shifted) {
+                    preferredSqueezeDir = -preferredSqueezeDir;
+                    shifted = attemptLateralShift(sameRoadVehicles, preferredSqueezeDir * step, minLat, maxLat);
+                }
+                if (shifted && leaderGap < 10.0 && metrics != null && squeezeCooldown <= 0.0) {
+                    metrics.recordLateralSqueeze();
+                    squeezeCooldown = 1.5;
+                }
+                leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
+                leaderGap = leader != null
+                        ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
+                        : Double.POSITIVE_INFINITY;
+                leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
+            }
+        } else if (!canFilterThroughGaps()) {
+            // Cars and buses gently re-center toward their lane center when clear (ASSUMPTION)
+            double laneCenter = (lane - (currentRoad.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
+            double clampedCenter = Math.max(minLat, Math.min(maxLat, laneCenter));
+            double diff = clampedCenter - lateralOffsetMeters;
+            if (Math.abs(diff) > 0.05) {
+                double step = Math.signum(diff) * Math.min(Math.abs(diff), 0.45 * dt);
+                attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
             }
         }
 
-        if (gapToAhead < minGap + 18.0) {
-            double available = Math.max(0.0, gapToAhead - minGap);
-            if (available <= 0.3) {
-                desiredSpeed = 0.0;
-            } else {
-                double safeSpeed = Math.sqrt(2.0 * maxAcceleration * available);
-                desiredSpeed = Math.min(desiredSpeed, safeSpeed);
-                if (ahead != null && available < 4.0) {
-                    desiredSpeed = Math.min(desiredSpeed, Math.max(0.0, ahead.getSpeed()));
+        // 3. Signal compliance, yellow-light dilemma, and blocking-the-box prevention
+        double stopLinePos = Math.max(0.0, currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters());
+        double distToStop = stopLinePos - positionAlongRoad;
+        boolean mustStopForSignal = false;
+
+        if (!currentRoad.getId().equals(decidedSignalRoadId)) {
+            decidedSignalRoadId = currentRoad.getId();
+            double compliance = Math.max(0.35, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance());
+            decidedRunRedLight = random.nextDouble() > compliance;
+        }
+
+        if (distToStop >= -1.0 && distToStop <= 55.0) {
+            if (signalPhase == SignalPhase.RED) {
+                mustStopForSignal = !decidedRunRedLight || !downstreamClear;
+            } else if (signalPhase == SignalPhase.YELLOW) {
+                double stoppingDist = (speed * speed) / (2.0 * Math.max(1.0, idm.comfortDecelMps2()));
+                boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
+                mustStopForSignal = !inDilemmaClear && !decidedRunRedLight;
+            } else if (!downstreamClear && distToStop <= 14.0) {
+                // Prevent blocking the box unless high-chaos vehicle creeps in
+                mustStopForSignal = random.nextDouble() >= chaos.getJunctionBlockChance();
+                if (!mustStopForSignal && metrics != null && blockCooldown <= 0.0) {
+                    metrics.recordBlockedJunction();
+                    blockCooldown = 3.0;
                 }
             }
         }
 
-        double accelLimit = maxAcceleration * driverStyle.getAccelerationFactor();
-        double decelLimit = Math.max(3.5, maxAcceleration * 2.2) * brakingFactor;
-
-        if (desiredSpeed > speed) {
-            acceleration = Math.min(accelLimit, (desiredSpeed - speed) / Math.max(dt, 1e-3));
-        } else {
-            acceleration = -Math.min(decelLimit, (speed - desiredSpeed) / Math.max(dt, 1e-3));
+        // Near-miss conflict check (TTC < 1.5s)
+        if (leader != null && leaderGap > 0.0 && (speed - leaderSpeed) > 0.5) {
+            double ttc = leaderGap / (speed - leaderSpeed);
+            if (ttc < 1.5 && metrics != null && nearMissCooldown <= 0.0) {
+                metrics.recordNearMiss();
+                nearMissCooldown = 2.0;
+            }
         }
 
-        speed = Math.max(0.0, Math.min(targetSpeed, speed + acceleration * dt));
-        positionAlongRoad += speed * dt;
+        // 4. Effective gap combines physical leader, signal stop line, and crossing pedestrians
+        double effectiveGap = leaderGap;
+        double effectiveDeltaV = speed - leaderSpeed;
 
-        if (speed < 0.15 && (mustStopForSignal || gapToAhead <= minGap + 1.0)) {
+        if (mustStopForSignal && distToStop >= 0.0 && distToStop < effectiveGap) {
+            effectiveGap = Math.max(0.05, distToStop);
+            effectiveDeltaV = speed;
+        }
+        if (pedestrianDistAhead >= 0.0 && pedestrianDistAhead < effectiveGap) {
+            effectiveGap = Math.max(0.05, pedestrianDistAhead - 1.0);
+            effectiveDeltaV = speed;
+        }
+
+        // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
+        double targetDesiredSpeed = idm.desiredSpeedMps();
+        if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
+            targetDesiredSpeed = Math.min(targetDesiredSpeed, 5.6); // ASSUMPTION: 20.2 km/h turning speed
+        }
+        acceleration = IdmModel.computeAcceleration(speed, effectiveDeltaV, effectiveGap, idm);
+        if (acceleration < -3.0 && metrics != null && hardBrakeCooldown <= 0.0) {
+            metrics.recordHardBraking();
+            hardBrakeCooldown = 2.0;
+        }
+        double nextSpeed = Math.max(0.0, Math.min(targetDesiredSpeed, speed + acceleration * dt));
+        double prevPos = positionAlongRoad;
+        double nextPos = positionAlongRoad + 0.5 * (speed + nextSpeed) * dt;
+
+        // 6. Strict no-overlap bounding-box invariant guard against all same-road vehicles
+        double myEffLat = getEffectiveLateralOffset();
+        for (Vehicle other : sameRoadVehicles) {
+            if (other == this) {
+                continue;
+            }
+            if (Math.abs(other.getEffectiveLateralOffset() - myEffLat) < (width + other.width) * 0.5 + 0.15) {
+                if (other.positionAlongRoad > positionAlongRoad
+                        || (other.positionAlongRoad == positionAlongRoad && other.id.compareTo(id) > 0)) {
+                    double maxAllowedPos = (other.positionAlongRoad - other.length) - 0.25;
+                    if (nextPos > maxAllowedPos) {
+                        nextPos = Math.max(positionAlongRoad, maxAllowedPos);
+                        nextSpeed = Math.min(nextSpeed, Math.max(0.0, other.speed));
+                        if (nextPos <= positionAlongRoad + 0.01) {
+                            nextSpeed = 0.0;
+                            acceleration = Math.min(acceleration, -1.0);
+                        }
+                    }
+                }
+            }
+        }
+
+        speed = nextSpeed;
+        positionAlongRoad = nextPos;
+        if (decidedRunRedLight && signalPhase == SignalPhase.RED
+                && prevPos < stopLinePos && positionAlongRoad >= stopLinePos
+                && !currentRoad.getId().equals(redViolationRecordedRoadId)) {
+            redViolationRecordedRoadId = currentRoad.getId();
+            if (metrics != null) {
+                metrics.recordRedLightViolation();
+            }
+        }
+        lane = Math.max(0, Math.min(currentRoad.getLanes() - 1,
+                (int) Math.floor((lateralOffsetMeters + halfRoadW) / LANE_WIDTH_METERS)));
+
+        if (speed < 0.15 && (mustStopForSignal || effectiveGap <= idm.minGapMeters() + 1.2)) {
             state = WaitingState.INSTANCE;
             totalWaitSeconds += dt;
         } else {
@@ -182,13 +361,101 @@ public abstract class Vehicle {
         }
     }
 
-    /** Yields to an approaching ambulance by slowing and shifting to an adjacent lane if available. */
-    public void yieldForAmbulance(Road currentRoad, boolean canChangeLeft, boolean canChangeRight) {
-        speed = Math.min(speed, 2.0);
-        if (canChangeRight && lane < currentRoad.getLanes() - 1) {
-            lane++;
-        } else if (canChangeLeft && lane > 0) {
-            lane--;
+    private Vehicle findOverlappingLeader(List<Vehicle> sameRoadVehicles, double lat) {
+        Vehicle best = null;
+        double bestPos = Double.POSITIVE_INFINITY;
+        for (Vehicle other : sameRoadVehicles) {
+            if (other == this || other.positionAlongRoad <= positionAlongRoad) {
+                continue;
+            }
+            double latDist = Math.abs(other.lateralOffsetMeters - lat);
+            if (latDist < (width + other.width) * 0.5 + LATERAL_CLEARANCE_METERS) {
+                if (other.positionAlongRoad < bestPos) {
+                    bestPos = other.positionAlongRoad;
+                    best = other;
+                }
+            }
+        }
+        return best;
+    }
+
+    private boolean attemptLateralShift(
+            List<Vehicle> sameRoadVehicles, double deltaLat, double minLat, double maxLat) {
+        double candidateLat = Math.max(minLat, Math.min(maxLat, lateralOffsetMeters + deltaLat));
+        if (Math.abs(candidateLat - lateralOffsetMeters) < 1e-4) {
+            return false;
+        }
+        for (Vehicle other : sameRoadVehicles) {
+            if (other == this) {
+                continue;
+            }
+            double latDist = Math.abs(other.lateralOffsetMeters - candidateLat);
+            if (latDist < (width + other.width) * 0.5 + LATERAL_CLEARANCE_METERS) {
+                boolean lonOverlap = (positionAlongRoad + LONGITUDINAL_CLEARANCE_METERS > other.positionAlongRoad - other.length)
+                        && (other.positionAlongRoad + LONGITUDINAL_CLEARANCE_METERS > positionAlongRoad - length);
+                if (lonOverlap) {
+                    return false;
+                }
+            }
+        }
+        lateralOffsetMeters = candidateLat;
+        return true;
+    }
+
+    public void ensureLateralInitialized(Road road) {
+        if (!lateralInitialized && road != null) {
+            int clampedLane = Math.max(0, Math.min(road.getLanes() - 1, lane));
+            lateralOffsetMeters = (clampedLane - (road.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
+            lateralInitialized = true;
+        }
+    }
+
+    public double getLateralOffsetMeters() {
+        return lateralOffsetMeters;
+    }
+
+    public void setLateralOffsetMeters(double lateralOffsetMeters) {
+        this.lateralOffsetMeters = lateralOffsetMeters;
+        this.lateralInitialized = true;
+    }
+
+    /** Sets the nominal lane (used when placing a vehicle into a specific lane, e.g. broken-down bus). */
+    public void setLane(int lane) {
+        this.lane = Math.max(0, lane);
+    }
+
+    public void setPositionAlongRoad(double positionAlongRoad) {
+        this.positionAlongRoad = Math.max(0.0, positionAlongRoad);
+    }
+
+    public boolean hasStoppedAtBusZone(String roadId) {
+        return roadId.equals(lastBusStopRoadId);
+    }
+
+    public void triggerBusDwell(String roadId, double dwellSeconds) {
+        this.lastBusStopRoadId = roadId;
+        startTimedStop(ParkedState.INSTANCE, dwellSeconds);
+    }
+
+    public boolean hasInformalStoppedOnRoad(String roadId) {
+        return roadId.equals(lastInformalStopRoadId);
+    }
+
+    public void triggerInformalStop(String roadId, double dwellSeconds) {
+        this.lastInformalStopRoadId = roadId;
+        startTimedStop(ParkedState.INSTANCE, dwellSeconds);
+    }
+
+    /** Yields to an approaching ambulance by slowing and shifting laterally toward the curb/adjacent lane without overlapping. */
+    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, boolean canChangeLeft, boolean canChangeRight) {
+        speed = Math.min(speed, 1.5);
+        double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double minLat = -halfRoadW + width / 2.0 + 0.1;
+        double maxLat = halfRoadW - width / 2.0 - 0.1;
+        if (canChangeRight) {
+            attemptLateralShift(sameRoadVehicles, 0.12, minLat, maxLat);
+        } else if (canChangeLeft) {
+            attemptLateralShift(sameRoadVehicles, -0.12, minLat, maxLat);
         }
     }
 
@@ -250,7 +517,11 @@ public abstract class Vehicle {
         routeIndex++;
         currentRoadId = route.get(routeIndex);
         positionAlongRoad = 0.0;
-        lane = Math.min(lane, Math.max(0, nextRoad.getLanes() - 1));
+        double nextHalfW = (nextRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
+        double maxLat = Math.max(0.0, nextHalfW - width / 2.0 - 0.1);
+        lateralOffsetMeters = Math.max(-maxLat, Math.min(maxLat, lateralOffsetMeters));
+        lane = Math.max(0, Math.min(nextRoad.getLanes() - 1,
+                (int) Math.floor((lateralOffsetMeters + nextHalfW) / LANE_WIDTH_METERS)));
         return true;
     }
 
@@ -298,8 +569,8 @@ public abstract class Vehicle {
         }
 
         this.heading = Math.atan2(dy, dx);
-        double laneWidthMeters = 3.0;
-        double laneOffset = (lane - (road.getLanes() - 1) / 2.0) * laneWidthMeters + lateralDriftMeters;
+        ensureLateralInitialized(road);
+        double laneOffset = lateralOffsetMeters + lateralDriftMeters;
         double nx = dy / len;
         double ny = -dx / len;
 
@@ -344,6 +615,14 @@ public abstract class Vehicle {
 
     public List<String> getRoute() {
         return route;
+    }
+
+    public int getRouteIndex() {
+        return routeIndex;
+    }
+
+    public double getEffectiveLateralOffset() {
+        return lateralOffsetMeters + lateralDriftMeters;
     }
 
     public String getCurrentRoadId() {

@@ -1,5 +1,7 @@
 package edu.uiu.aoop.traffic.factory;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.uiu.aoop.traffic.model.Road;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.scenario.ScenarioModifiers;
@@ -9,38 +11,104 @@ import edu.uiu.aoop.traffic.strategy.DriverStyleStrategy;
 import edu.uiu.aoop.traffic.strategy.RuleFollowingDriverStrategy;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-/** Spawns vehicles at corridor entry points using Dhaka research traffic mix weights and active scenario modifiers. */
+/**
+ * Spawns vehicles at corridor entry points using per-arm hourly demand and vehicle mix
+ * from profiles/demand.json (docs/research/demand-data.md) and active scenario modifiers.
+ */
 public final class VehicleSpawner {
 
-    // Relative weights from docs/research/dhaka-corridor-data.md:
-    // Motorbike 27%, Rickshaw 22%, Car 20%, CNG 13%, Bus 3%, Ambulance/Other 1%.
-    private static final double WEIGHT_MOTORBIKE = 27.0;
-    private static final double WEIGHT_RICKSHAW = 22.0;
-    private static final double WEIGHT_CAR = 20.0;
-    private static final double WEIGHT_CNG = 13.0;
-    private static final double WEIGHT_BUS = 3.0;
-    private static final double WEIGHT_AMBULANCE = 1.0;
+    private static final Logger log = LoggerFactory.getLogger(VehicleSpawner.class);
+
+    /** Default driver-style mix (percent), matching the historical 35/40/25 split. */
+    public static final Map<String, Double> DEFAULT_DRIVER_MIX =
+            Map.of("AGGRESSIVE", 35.0, "RULE_FOLLOWING", 40.0, "CAUTIOUS", 25.0);
+
+    private record EntryArmDemand(
+            String roadId,
+            double peakVehiclesPerHour,
+            Map<VehicleType, Double> mixWeights) {}
 
     private final RoadNetwork network;
     private final VehicleFactory factory = new VehicleFactory();
     private final AtomicInteger sequence = new AtomicInteger(1);
     private final List<List<String>> throughRoutes;
     private final List<List<String>> crossTurnRoutes;
+    private final Map<String, List<List<String>>> routesByEntryRoad = new LinkedHashMap<>();
+    private final List<EntryArmDemand> entryArms = new ArrayList<>();
+    private final double baselineTotalPerSec;
 
     private double spawnRatePerSecond;
     private double accumulator;
+    private boolean nightPreDawnMode;
+    // User/config overrides. Null = use per-arm demand.json mix / default driver
+    // mix, which preserves the original deterministic behaviour bit-for-bit.
+    private Map<VehicleType, Double> trafficMixOverride;
+    private Map<String, Double> driverMixOverride;
 
     public VehicleSpawner(RoadNetwork network, TrafficProfile profile) {
         this.network = network;
-        this.spawnRatePerSecond = profile.getSpawnsPerSecond();
         this.throughRoutes = buildThroughRoutes(network);
         this.crossTurnRoutes = buildCrossTurnRoutes(network);
+        indexRoutesByEntry();
+        loadDemandProfile();
+        double sumPerSec = entryArms.stream().mapToDouble(a -> a.peakVehiclesPerHour() / 3600.0).sum();
+        this.baselineTotalPerSec = sumPerSec > 0.0 ? sumPerSec : profile.getSpawnsPerSecond();
+        this.spawnRatePerSecond = profile.getSpawnsPerSecond();
+    }
+
+    private void indexRoutesByEntry() {
+        for (List<String> r : throughRoutes) {
+            if (!r.isEmpty()) {
+                routesByEntryRoad.computeIfAbsent(r.get(0), k -> new ArrayList<>()).add(r);
+            }
+        }
+        for (List<String> r : crossTurnRoutes) {
+            if (!r.isEmpty()) {
+                routesByEntryRoad.computeIfAbsent(r.get(0), k -> new ArrayList<>()).add(r);
+            }
+        }
+    }
+
+    private void loadDemandProfile() {
+        try (InputStream is = getClass().getClassLoader().getResourceAsStream("profiles/demand.json")) {
+            if (is == null) {
+                return;
+            }
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode root = mapper.readTree(is);
+            for (JsonNode node : root.path("entryArms")) {
+                String roadId = node.path("roadId").asText();
+                double vph = node.path("peakVehiclesPerHour").asDouble(1200.0);
+                Map<VehicleType, Double> mix = new EnumMap<>(VehicleType.class);
+                JsonNode mixNode = node.path("mix");
+                for (VehicleType vt : VehicleType.values()) {
+                    mix.put(vt, mixNode.path(vt.name()).asDouble(1.0));
+                }
+                if (routesByEntryRoad.containsKey(roadId)) {
+                    entryArms.add(new EntryArmDemand(roadId, vph, mix));
+                }
+            }
+        } catch (Exception e) {
+            // Fall back to uniform route picking if demand.json cannot be read,
+            // but never silently: a broken demand file changes realism.
+            log.warn("Could not load profiles/demand.json; falling back to uniform route picking", e);
+        }
+    }
+
+    public double getBaselineTotalPerSec() {
+        return baselineTotalPerSec;
     }
 
     public List<Vehicle> trySpawn(
@@ -49,7 +117,7 @@ public final class VehicleSpawner {
             int currentVehicleCount,
             int maxVehicles,
             ScenarioModifiers modifiers) {
-        if (currentVehicleCount >= maxVehicles) {
+        if (currentVehicleCount >= maxVehicles || spawnRatePerSecond <= 0.0) {
             return List.of();
         }
         accumulator += spawnRatePerSecond * modifiers.getSpawnRateMultiplier() * dt;
@@ -65,7 +133,10 @@ public final class VehicleSpawner {
     }
 
     public Vehicle spawnOne(Random random, ScenarioModifiers modifiers) {
-        List<String> route = pickRoute(random, modifiers.getClosedRoadIds());
+        EntryArmDemand arm = pickEntryArm(random, modifiers.getClosedRoadIds());
+        List<String> route = arm != null
+                ? pickRouteForArm(arm.roadId(), random, modifiers.getClosedRoadIds())
+                : pickFallbackRoute(random, modifiers.getClosedRoadIds());
         if (route.isEmpty()) {
             return null;
         }
@@ -73,7 +144,7 @@ public final class VehicleSpawner {
         if (firstRoad == null) {
             return null;
         }
-        VehicleType type = pickVehicleType(random, modifiers);
+        VehicleType type = pickVehicleType(arm, random, modifiers);
         DriverStyleStrategy style = pickDriverStyle(type, random);
         int lane = random.nextInt(Math.max(1, firstRoad.getLanes()));
         String id = "V" + sequence.getAndIncrement();
@@ -87,8 +158,22 @@ public final class VehicleSpawner {
         }
         Road firstRoad = network.getRoad(route.get(0)).orElse(null);
         int lane = firstRoad != null ? Math.max(0, firstRoad.getLanes() - 1) : 0;
+        return spawnAmbulanceOnLane(lane);
+    }
+
+    /** Creates an ambulance on a specific entry lane (engine checks clearance per lane). */
+    public Vehicle spawnAmbulanceOnLane(int lane) {
+        List<String> route = throughRoutes.isEmpty() ? List.of() : throughRoutes.get(0);
+        if (route.isEmpty()) {
+            return null;
+        }
         String id = "AMB-" + sequence.getAndIncrement();
-        return factory.create(id, VehicleType.AMBULANCE, new AggressiveDriverStrategy(), route, lane);
+        return factory.create(id, VehicleType.AMBULANCE, new AggressiveDriverStrategy(), route, Math.max(0, lane));
+    }
+
+    /** Entry road id used by dispatched ambulances, or null if no through route exists. */
+    public String ambulanceEntryRoadId() {
+        return throughRoutes.isEmpty() || throughRoutes.get(0).isEmpty() ? null : throughRoutes.get(0).get(0);
     }
 
     public Vehicle spawnBusOnRoad(String roadId, List<String> route) {
@@ -100,26 +185,144 @@ public final class VehicleSpawner {
         return factory.create(id, VehicleType.BUS, new RuleFollowingDriverStrategy(), route, 0);
     }
 
+    public Vehicle spawnSpecificVehicleOnRoad(String roadId, List<String> route, int lane, double posAlongRoad) {
+        Road road = network.getRoad(roadId).orElse(null);
+        if (road == null) {
+            return null;
+        }
+        String id = "V-" + sequence.getAndIncrement();
+        Vehicle v = factory.create(id, VehicleType.CAR, new RuleFollowingDriverStrategy(), route, lane);
+        v.setPositionAlongRoad(posAlongRoad);
+        return v;
+    }
+
     public double getSpawnRatePerSecond() {
         return spawnRatePerSecond;
     }
 
     public void setSpawnRatePerSecond(double spawnRatePerSecond) {
-        this.spawnRatePerSecond = Math.max(0.1, spawnRatePerSecond);
+        this.spawnRatePerSecond = Math.max(0.0, spawnRatePerSecond);
+    }
+
+    /** ASSUMPTION: Pre-dawn (00:00-05:59) arterial rickshaw share is 0.15x daytime share. */
+    public void setNightPreDawnMode(boolean nightPreDawnMode) {
+        this.nightPreDawnMode = nightPreDawnMode;
     }
 
     public void reset() {
         accumulator = 0.0;
         sequence.set(1);
+        // Mix overrides intentionally survive reset: config load applies them
+        // and then resets, and they must still be in force afterwards.
     }
 
-    private VehicleType pickVehicleType(Random random, ScenarioModifiers modifiers) {
-        double wMoto = WEIGHT_MOTORBIKE * modifiers.getMotorbikeWeightFactor();
-        double wRick = WEIGHT_RICKSHAW * modifiers.getRickshawWeightFactor();
-        double wCar = WEIGHT_CAR * modifiers.getCarWeightFactor();
-        double wCng = WEIGHT_CNG;
-        double wBus = WEIGHT_BUS * modifiers.getBusWeightFactor();
-        double wAmb = WEIGHT_AMBULANCE;
+    /**
+     * Sets a global traffic-mix override (weights per vehicle type), replacing
+     * the per-arm demand.json mix until cleared with {@code null}. Weights are
+     * relative; they need not sum to 100.
+     */
+    public void setTrafficMixOverride(Map<VehicleType, Double> mix) {
+        this.trafficMixOverride = (mix == null || mix.isEmpty()) ? null : Map.copyOf(mix);
+    }
+
+    public Map<VehicleType, Double> getTrafficMixOverride() {
+        return trafficMixOverride;
+    }
+
+    /**
+     * Effective traffic mix for reporting/config save: the override if set,
+     * otherwise the demand-weighted average of the per-arm demand.json mixes.
+     */
+    public Map<VehicleType, Double> getEffectiveTrafficMix() {
+        if (trafficMixOverride != null) {
+            return trafficMixOverride;
+        }
+        Map<VehicleType, Double> weighted = new EnumMap<>(VehicleType.class);
+        double totalVph = 0.0;
+        for (EntryArmDemand arm : entryArms) {
+            totalVph += arm.peakVehiclesPerHour();
+            for (VehicleType type : VehicleType.values()) {
+                weighted.merge(type,
+                        arm.mixWeights().getOrDefault(type, 0.0) * arm.peakVehiclesPerHour(),
+                        Double::sum);
+            }
+        }
+        if (totalVph <= 0.0) {
+            return Map.of(VehicleType.MOTORBIKE, 27.0, VehicleType.RICKSHAW, 22.0,
+                    VehicleType.CAR, 20.0, VehicleType.CNG, 13.0, VehicleType.BUS, 3.0,
+                    VehicleType.AMBULANCE, 1.0);
+        }
+        double total = totalVph;
+        weighted.replaceAll((type, value) -> Math.round(value / total * 10.0) / 10.0);
+        return weighted;
+    }
+
+    /** Sets driver-style mix weights (AGGRESSIVE/RULE_FOLLOWING/CAUTIOUS); null restores defaults. */
+    public void setDriverMixOverride(Map<String, Double> mix) {
+        this.driverMixOverride = (mix == null || mix.isEmpty()) ? null : Map.copyOf(mix);
+    }
+
+    public Map<String, Double> getEffectiveDriverMix() {
+        return driverMixOverride != null ? driverMixOverride : DEFAULT_DRIVER_MIX;
+    }
+
+    private EntryArmDemand pickEntryArm(Random random, Set<String> closedRoads) {
+        if (entryArms.isEmpty()) {
+            return null;
+        }
+        double totalW = 0.0;
+        List<EntryArmDemand> openArms = new ArrayList<>();
+        for (EntryArmDemand arm : entryArms) {
+            if (!closedRoads.contains(arm.roadId()) && !pickOpenRoutes(arm.roadId(), closedRoads).isEmpty()) {
+                openArms.add(arm);
+                totalW += arm.peakVehiclesPerHour();
+            }
+        }
+        if (openArms.isEmpty() || totalW <= 0.0) {
+            return null;
+        }
+        double roll = random.nextDouble() * totalW;
+        for (EntryArmDemand arm : openArms) {
+            roll -= arm.peakVehiclesPerHour();
+            if (roll <= 0.0) {
+                return arm;
+            }
+        }
+        return openArms.get(openArms.size() - 1);
+    }
+
+    private List<List<String>> pickOpenRoutes(String entryRoadId, Set<String> closedRoads) {
+        List<List<String>> all = routesByEntryRoad.getOrDefault(entryRoadId, List.of());
+        List<List<String>> open = new ArrayList<>();
+        for (List<String> r : all) {
+            if (r.stream().noneMatch(closedRoads::contains)) {
+                open.add(r);
+            }
+        }
+        return open;
+    }
+
+    private List<String> pickRouteForArm(String entryRoadId, Random random, Set<String> closedRoads) {
+        List<List<String>> open = pickOpenRoutes(entryRoadId, closedRoads);
+        if (open.isEmpty()) {
+            return List.of();
+        }
+        return open.get(random.nextInt(open.size()));
+    }
+
+    private VehicleType pickVehicleType(EntryArmDemand arm, Random random, ScenarioModifiers modifiers) {
+        // Config override replaces the per-arm mix (scenario factors still apply).
+        Map<VehicleType, Double> mix = trafficMixOverride != null
+                ? trafficMixOverride
+                : (arm != null ? arm.mixWeights() : null);
+        double wMoto = (mix != null ? mix.getOrDefault(VehicleType.MOTORBIKE, 27.0) : 27.0) * modifiers.getMotorbikeWeightFactor();
+        double wRick = (mix != null ? mix.getOrDefault(VehicleType.RICKSHAW, 22.0) : 22.0)
+                * modifiers.getRickshawWeightFactor()
+                * (nightPreDawnMode ? 0.15 : 1.0);
+        double wCar = (mix != null ? mix.getOrDefault(VehicleType.CAR, 20.0) : 20.0) * modifiers.getCarWeightFactor();
+        double wCng = mix != null ? mix.getOrDefault(VehicleType.CNG, 13.0) : 13.0;
+        double wBus = (mix != null ? mix.getOrDefault(VehicleType.BUS, 3.0) : 3.0) * modifiers.getBusWeightFactor();
+        double wAmb = mix != null ? mix.getOrDefault(VehicleType.AMBULANCE, 1.0) : 1.0;
         double total = wMoto + wRick + wCar + wCng + wBus + wAmb;
         if (total <= 0) {
             return VehicleType.CAR;
@@ -137,17 +340,28 @@ public final class VehicleSpawner {
         if (type == VehicleType.AMBULANCE) {
             return new AggressiveDriverStrategy();
         }
-        double roll = random.nextDouble();
-        if (roll < 0.35) {
+        // Single roll against cumulative weights. With the default 35/40/25 mix
+        // the thresholds are exactly 0.35 / 0.75 as before, so seeded runs are
+        // unchanged when no override is set.
+        Map<String, Double> mix = getEffectiveDriverMix();
+        double aggressive = Math.max(0.0, mix.getOrDefault("AGGRESSIVE", 0.0));
+        double ruleFollowing = Math.max(0.0, mix.getOrDefault("RULE_FOLLOWING", 0.0));
+        double cautious = Math.max(0.0, mix.getOrDefault("CAUTIOUS", 0.0));
+        double total = aggressive + ruleFollowing + cautious;
+        if (total <= 0.0) {
+            return new RuleFollowingDriverStrategy();
+        }
+        double roll = random.nextDouble() * total;
+        if (roll < aggressive) {
             return new AggressiveDriverStrategy();
         }
-        if (roll < 0.75) {
+        if (roll < aggressive + ruleFollowing) {
             return new RuleFollowingDriverStrategy();
         }
         return new CautiousDriverStrategy();
     }
 
-    private List<String> pickRoute(Random random, Set<String> closedRoads) {
+    private List<String> pickFallbackRoute(Random random, Set<String> closedRoads) {
         List<List<String>> openThrough = throughRoutes.stream()
                 .filter(r -> r.stream().noneMatch(closedRoads::contains))
                 .toList();
@@ -159,9 +373,6 @@ public final class VehicleSpawner {
         }
         if (!openCross.isEmpty()) {
             return openCross.get(random.nextInt(openCross.size()));
-        }
-        if (!throughRoutes.isEmpty()) {
-            return throughRoutes.get(random.nextInt(throughRoutes.size()));
         }
         return List.of();
     }

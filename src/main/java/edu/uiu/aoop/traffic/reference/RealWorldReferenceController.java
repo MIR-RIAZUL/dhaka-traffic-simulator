@@ -2,6 +2,7 @@ package edu.uiu.aoop.traffic.reference;
 
 import edu.uiu.aoop.traffic.reference.RealWorldReferenceService.AutoMatchResult;
 import edu.uiu.aoop.traffic.reference.RealWorldReferenceService.ComparisonRow;
+import edu.uiu.aoop.traffic.jobs.SimulationJobService;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -18,24 +19,33 @@ import org.springframework.web.bind.annotation.RestController;
 public class RealWorldReferenceController {
 
     private final RealWorldReferenceService service;
+    private final SimulationJobService jobs;
 
-    public RealWorldReferenceController(RealWorldReferenceService service) {
+    public RealWorldReferenceController(RealWorldReferenceService service, SimulationJobService jobs) {
         this.service = service;
+        this.jobs = jobs;
     }
 
     @GetMapping
     public List<ComparisonRow> list() {
-        return service.listWithComparison();
+        // May run headless hour simulations (cached); keep off the HTTP thread.
+        return jobs.submitAndWait("reference comparison", ctx -> service.listWithComparison(), 600);
     }
 
     @PostMapping
     public ComparisonRow add(@RequestBody AddObservationRequest request) {
-        return service.addObservation(
+        if (request == null || request.dayType() == null) {
+            throw new IllegalArgumentException("dayType is required (WEEKDAY, FRIDAY or WEEKEND)");
+        }
+        if (request.hourOfDay() < 0 || request.hourOfDay() > 23) {
+            throw new IllegalArgumentException("hourOfDay must be 0-23, got " + request.hourOfDay());
+        }
+        return jobs.submitAndWait("add reference observation", ctx -> service.addObservation(
                 request.dayType(),
                 request.hourOfDay(),
                 request.observedSpeedKmh(),
                 request.note(),
-                request.source());
+                request.source()), 600);
     }
 
     @DeleteMapping("/{id}")
@@ -45,7 +55,8 @@ public class RealWorldReferenceController {
 
     @PostMapping("/auto-match")
     public AutoMatchResult autoMatch() {
-        return service.autoMatch();
+        // Calibration sweep (36 headless runs) on the worker pool.
+        return jobs.submitAndWait("calibration auto-match", ctx -> service.autoMatch(), 900);
     }
 
     public record AddObservationRequest(

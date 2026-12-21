@@ -1,5 +1,5 @@
 export type VehicleType = "RICKSHAW" | "CNG" | "BUS" | "CAR" | "MOTORBIKE" | "AMBULANCE";
-export type VehicleStateType = "MOVING" | "WAITING" | "YIELDING" | "COMPLETED";
+export type VehicleStateType = "MOVING" | "WAITING" | "BROKEN_DOWN" | "PARKED";
 export type SignalPhase = "GREEN" | "YELLOW" | "RED";
 export type DayType = "WEEKDAY" | "FRIDAY" | "WEEKEND";
 export type TrafficProfile = "RUSH_HOUR" | "OFF_PEAK" | "TIME_OF_DAY" | "REAL_MATCHED";
@@ -10,7 +10,9 @@ export type ScenarioType =
   | "HARTAL"
   | "VIP_CLOSURE"
   | "BROKEN_DOWN_BUS"
-  | "WATERLOGGING";
+  | "WATERLOGGING"
+  | "BUS_STOPS"
+  | "ENCROACHMENT";
 
 export interface VehicleSnapshot {
   id: string;
@@ -27,6 +29,7 @@ export interface VehicleSnapshot {
   roadId: string;
   lane: number;
   waitSeconds: number;
+  indicator?: "NONE" | "LEFT" | "RIGHT";
 }
 
 export interface SignalSnapshot {
@@ -34,6 +37,10 @@ export interface SignalSnapshot {
   nodeId: string;
   policeOverride: boolean;
   approachPhases: Record<string, SignalPhase>;
+  /** Real seconds until the main phase changes (backend-provided; absent on older backends). */
+  remainingSeconds?: number;
+  /** Current main-road phase, when the backend provides it. */
+  phase?: SignalPhase;
 }
 
 export interface MetricsSnapshot {
@@ -45,6 +52,22 @@ export interface MetricsSnapshot {
   queueLengthByIntersection: Record<string, number>;
   vehiclesCompleted: number;
   ambulanceTravelSeconds: number;
+  activePedestrians?: number;
+  nearMissCount?: number;
+  hardBrakingCount?: number;
+  lateralSqueezeCount?: number;
+  redLightViolationCount?: number;
+  blockedJunctionCount?: number;
+  delayVarianceSec2?: number;
+  spaceUtilizationPercent?: number;
+  overlapCount?: number;
+}
+
+export interface PedestrianSnapshot {
+  id: string;
+  lat: number;
+  lon: number;
+  jaywalking: boolean;
 }
 
 export interface SimulationSnapshot {
@@ -63,6 +86,7 @@ export interface SimulationSnapshot {
   metrics: MetricsSnapshot;
   vehicles: VehicleSnapshot[];
   signals: SignalSnapshot[];
+  pedestrians?: PedestrianSnapshot[];
 }
 
 export interface NetworkNode {
@@ -95,10 +119,44 @@ export interface NetworkIntersection {
   incomingRoadIds: string[];
 }
 
+export interface JunctionConnector {
+  id: string;
+  from: string;
+  to: string;
+  intersectionId: string;
+  movement: "THROUGH" | "LEFT" | "RIGHT" | "U_TURN";
+  fromSetbackMeters: number;
+  toSetbackMeters: number;
+  lengthMeters: number;
+  lanes: number;
+  speedLimitKmh: number;
+  points: NetworkPoint[];
+}
+
+export interface RoundaboutRing {
+  id: string;
+  intersectionId: string;
+  name?: string;
+  lanes: number;
+  lengthMeters: number;
+  points: NetworkPoint[];
+}
+
+export interface JunctionPathDto {
+  id: string;
+  fromRoadId: string;
+  toRoadId: string;
+  points: NetworkPoint[];
+  length: number;
+}
+
 export interface RoadNetwork {
   nodes: NetworkNode[];
   roads: NetworkRoad[];
   intersections: NetworkIntersection[];
+  connectors?: JunctionConnector[];
+  junctionPaths?: JunctionPathDto[];
+  roundaboutRing?: RoundaboutRing | null;
 }
 
 export interface SceneDef {
@@ -123,11 +181,15 @@ export interface ScenesConfig {
 export type GeoCategory =
   | "building"
   | "park"
+  | "landuse"
   | "water"
   | "footway"
   | "other_road"
   | "bridge_flyover"
-  | "railway_metro";
+  | "railway_metro"
+  | "metro_station"
+  | "tree"
+  | "poi";
 
 export interface GeoFeature {
   type: "Feature";
@@ -135,15 +197,20 @@ export interface GeoFeature {
     osmId?: number;
     category: GeoCategory;
     name?: string;
+    poiType?: "metro" | "hospital" | "edu" | "park" | "mall" | "landmark";
     highway?: string;
     railway?: string;
+    landuse?: string;
     layer?: string;
     bridge?: string;
     lanes?: string;
+    "building:levels"?: string;
+    levels?: string;
   };
   geometry:
     | { type: "Polygon"; coordinates: [number, number][][] }
-    | { type: "LineString"; coordinates: [number, number][] };
+    | { type: "LineString"; coordinates: [number, number][] }
+    | { type: "Point"; coordinates: [number, number] };
 }
 
 export interface SceneGeoJson {
@@ -214,4 +281,85 @@ export interface ScenarioConfigDto {
   scenarios: string;
   spawnRate: number;
   randomSeed: number;
+}
+
+export type PredictionException =
+  | "RAIN"
+  | "WATERLOGGING"
+  | "HARTAL"
+  | "VIP_CLOSURE"
+  | "ACCIDENT"
+  | "ROADWORK";
+
+export interface PredictionWeather {
+  available: boolean;
+  temperatureC?: number | null;
+  precipitationMm?: number | null;
+  precipitationProbabilityPercent?: number | null;
+  description?: string | null;
+  source?: string | null;
+}
+
+export interface PredictionResult {
+  predictionId?: string;
+  date: string;
+  time: string;
+  dayType?: string;
+  holidayName?: string | null;
+  congestionLevel: string;
+  predictedAvgSpeedKmh: number;
+  predictedTravelTimeMinutes: number;
+  predictedQueueVehicles: number;
+  confidencePercent: number;
+  confidenceLabel?: string;
+  insufficientData?: boolean;
+  reasons?: string[];
+  dataSources?: string[];
+  weather?: PredictionWeather | null;
+  baseline?: { source?: string; sampleCount?: number; avgSpeedKmh?: number } | null;
+}
+
+export interface RecommendationIntersection {
+  intersectionId: string;
+  name?: string;
+  currentMainGreenSeconds: number;
+  currentCrossGreenSeconds: number;
+  recommendedMainGreenSeconds: number;
+  recommendedCrossGreenSeconds: number;
+  offsetSeconds: number;
+  reason?: string;
+}
+
+export interface RecommendationResult {
+  date: string;
+  time: string;
+  method?: string;
+  candidatesTested?: number;
+  confidencePercent?: number;
+  explanation?: string;
+  intersections: RecommendationIntersection[];
+  predictedImpact?: {
+    travelTimeMinutesBefore: number;
+    travelTimeMinutesAfter: number;
+    delayReductionPercent: number;
+    stopsReductionPercent: number;
+    emissionsReductionPercent: number;
+    basis?: string;
+  } | null;
+  comparison?: Array<{
+    strategy: string;
+    avgSpeedKmh: number;
+    avgWaitSeconds: number;
+    vehiclesCompleted: number;
+    jamLevel: number;
+  }>;
+}
+
+export interface ApplyRecommendationPayload {
+  intersections: Array<{
+    intersectionId: string;
+    mainGreenSeconds: number;
+    crossGreenSeconds: number;
+    offsetSeconds: number;
+  }>;
 }

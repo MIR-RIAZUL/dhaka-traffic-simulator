@@ -2,6 +2,20 @@
   "_comment": "8 focused scenes along the Farmgate - Shahbag corridor (Kazi Nazrul Islam Ave). Stretches and approaches are selected from docs/research/dhaka-corridor-data.md based on arterial length, lane bottlenecks, roundabout/cross-flow complexity, and documented queue spillback (Prothom Alo, IST, BUET).",
   "scenes": [
     {
+      "id": "corridor",
+      "name": "Full Corridor",
+      "type": "stretch",
+      "centerLat": 23.748325,
+      "centerLon": 90.39292,
+      "radiusMeters": 1650,
+      "borderMeters": 150,
+      "zoom": 16,
+      "minZoom": 15,
+      "maxZoom": 20,
+      "junctionId": "I_KARWAN_BAZAR",
+      "reason": "Full 2.35 km Kazi Nazrul Islam Avenue corridor from Farmgate to Shahbag in one continuous map."
+    },
+    {
       "id": "farmgate",
       "name": "Farmgate",
       "type": "junction",

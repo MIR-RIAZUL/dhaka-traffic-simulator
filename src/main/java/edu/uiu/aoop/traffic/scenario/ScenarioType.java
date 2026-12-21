@@ -8,5 +8,7 @@ public enum ScenarioType {
     HARTAL,
     VIP_CLOSURE,
     BROKEN_DOWN_BUS,
-    WATERLOGGING
+    WATERLOGGING,
+    BUS_STOPS,
+    ENCROACHMENT
 }
