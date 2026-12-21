@@ -2386,7 +2386,7 @@ export class SceneRenderer {
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
       ];
       const nowSec = performance.now() * 0.006;
-      const pedScale = Math.max(1, Math.min(3.2, 2.4 / Math.max(0.45, this.pxPerMeter)));
+      const pedScale = Math.max(1, Math.min(5.0, 4.0 / Math.max(0.45, this.pxPerMeter))); // recognisable people, not dots
       for (const ped of this.simState.pedestrians) {
         const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
         if (Math.hypot(x, y) > sr) continue;
@@ -2456,7 +2456,7 @@ export class SceneRenderer {
     const headlightAlpha = Math.min(1, 0.22 + darkness * 0.78 + (raining ? 0.25 : 0));
     this.selectionRing.clear();
     this.collisionBoxesLayer.clear();
-    const minW = this.pxPerMeter < 2.8 ? 3.4 / this.pxPerMeter : 0;
+    const minW = this.pxPerMeter < 2.8 ? 4.8 / this.pxPerMeter : 0; // recognisable vehicles at junction zoom
 
     for (const [id, item] of this.vehicles.entries()) {
       const t = Math.min(1, (now - item.lastUpdateMs) / INTERP_MS);
@@ -2484,8 +2484,10 @@ export class SceneRenderer {
         item.sprite.tint = 0xffffff;
         item.sprite.alpha = 1;
       }
-      item.sprite.width = Math.max(minW, item.data.length);
-      item.sprite.height = Math.max(minW * 0.45, item.data.width);
+      // Bigger at low zoom but capped near the real footprint so queued
+      // vehicles do not visually overlap their neighbours.
+      item.sprite.width = Math.max(item.data.length, Math.min(minW, item.data.length * 1.3));
+      item.sprite.height = Math.max(item.data.width, Math.min(minW * 0.45, item.data.width * 1.3));
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 

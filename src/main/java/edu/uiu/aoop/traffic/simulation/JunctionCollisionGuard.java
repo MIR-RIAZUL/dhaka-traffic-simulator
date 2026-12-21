@@ -112,10 +112,30 @@ public final class JunctionCollisionGuard {
             Pose mine, Pose mineProjected, double mySpeed, boolean myInsideJunction, String myId,
             Pose other, Pose otherProjected, double otherSpeed, boolean otherInsideJunction, String otherId,
             double clearance) {
-        double myLookahead = clamp(mySpeed * 1.6, 6.0, 20.0);
+        // Lookahead scales with speed: a stopped vehicle must not project
+        // 6 m into the queue ahead and guard-freeze itself (and the whole
+        // queue behind it) far from the stop line. Moving vehicles still
+        // brake early for space another body occupies.
+        double myLookahead = clamp(mySpeed * 1.6, mySpeed < 0.15 ? 0.5 : 6.0, 20.0);
         double otherLookahead = clamp(otherSpeed * 0.8, 0.0, 10.0);
         Pose myProj = mineProjected != null ? mineProjected : mine.projected(myLookahead);
         Pose otherProj = otherProjected != null ? otherProjected : other.projected(otherLookahead);
+        double headingCosEarly = Math.cos(mine.heading() - other.heading());
+        if (clearance <= 0.0 && headingCosEarly > 0.85
+                && (mineProjected == null || Math.cos(mineProjected.heading() - other.heading()) > 0.85)) {
+            // Same-direction lane neighbours / queue: IDM following owns
+            // longitudinal spacing. Guard only actual body overlap, or a
+            // vehicle closing into the body ahead -- otherwise every
+            // queued vehicle yields to the one ahead and queues freeze with
+            // multi-metre gaps instead of compressing to the stop line.
+            double fwd = (other.centreX() - mine.centreX()) * Math.cos(mine.heading())
+                    + (other.centreY() - mine.centreY()) * Math.sin(mine.heading());
+            if (fwd <= 0.0) {
+                return false;
+            }
+            return bodiesOverlap(mine, other, 0.0)
+                    || (mySpeed > 0.15 && bodiesOverlap(myProj, other, 0.0));
+        }
         boolean conflict = bodiesOverlap(mine, other, clearance)
                 || bodiesOverlap(myProj, other, clearance)
                 || bodiesOverlap(mine, otherProj, clearance)

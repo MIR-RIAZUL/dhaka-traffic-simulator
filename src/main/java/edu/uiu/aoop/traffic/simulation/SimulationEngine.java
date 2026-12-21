@@ -862,7 +862,7 @@ public class SimulationEngine {
                 ? 0.25
                 : timeOfDayProfile.getSpawnMultiplier(dayType, simHour, simMinute))
                 * pedestrianDemandMultiplierOverride;
-        pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random, signalsByRoadId);
+        pedestrianManager.update(dt, pedDemandMult, modifiers.getPedestrianSpeedMultiplier(), chaosProfile, random, signalsByRoadId, vehicles, lastGlidePoses);
 
         double baseSpeedMult;
         if (customBaseSpeedMultiplier >= 0.0) {
@@ -988,10 +988,10 @@ public class SimulationEngine {
                             if (other != vehicle
                                     && !other.getCurrentRoadId().equals(road.getId())
                                     && !other.getCurrentRoadId().equals(nextRoadId)
-                                    && other.getSpeed() > 1.5) {
+                                    && other.getSpeed() > 2.5) {
                                 Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
                                 if (otherRoad != null && otherRoad.getToNodeId().equals(road.getToNodeId())
-                                        && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 25.0) {
+                                        && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 18.0) {
                                     phase = SignalPhase.RED;
                                     break;
                                 }
@@ -1027,6 +1027,9 @@ public class SimulationEngine {
                     || road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 45.0
                     || vehicle.getPositionAlongRoad() <= 25.0;
             boolean guardHold = false;
+            boolean guardYieldSameRoad = false;
+            boolean guardActualOverlap = false;
+            boolean guardConvertedToStopLine = false;
             // Deadlock escape bookkeeping: a vehicle stopped inside a
             // junction for >10s is granted priority over the guard (one at
             // a time, longest-stuck first) so it can clear the box instead
@@ -1051,7 +1054,7 @@ public class SimulationEngine {
                         myGlide != null ? myGlide[1] : vehicle.getY(),
                         myGlide != null ? myGlide[2] : vehicle.getHeading(),
                         vehicle.getLength(), vehicle.getWidth());
-                double myLook = Math.max(6.0, Math.min(20.0, vehicle.getSpeed() * 1.6));
+                double myLook = Math.max(vehicle.getSpeed() < 0.15 ? 0.5 : 6.0, Math.min(20.0, vehicle.getSpeed() * 1.6));
                 double[] myProjGlide = computeGlidedRenderPoseAt(vehicle, myLook);
                 JunctionCollisionGuard.Pose myProj = myProjGlide != null
                         ? new JunctionCollisionGuard.Pose(myProjGlide[0], myProjGlide[1], myProjGlide[2],
@@ -1127,6 +1130,8 @@ public class SimulationEngine {
                     }
                     if (yield) {
                         guardHold = true;
+                        guardYieldSameRoad = guardClearance <= 0.0;
+                        guardActualOverlap = escaping;
                         downstreamClear = false;
                         phase = SignalPhase.RED;
                         break;
@@ -1154,6 +1159,8 @@ public class SimulationEngine {
                                         myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false,
                                         other.getId(), guardClearance)) {
                             guardHold = true;
+                            guardYieldSameRoad = guardClearance <= 0.0;
+                            guardActualOverlap = escaping;
                             downstreamClear = false;
                             phase = SignalPhase.RED;
                             break;
@@ -1161,28 +1168,57 @@ public class SimulationEngine {
                     }
                 }
             }
+            // Stop-line discipline: a cross-traffic guard yield BEFORE the
+            // stop line must not freeze the vehicle wherever it happens to
+            // be on the road. Convert it to a signal stop: IDM creeps the
+            // front bumper to the painted stop line (before the zebra) and
+            // queues there; when the conflict clears it discharges at once.
+            double distToStopLine = (road.getLengthMeters() - road.getStopLineBufferMeters())
+                    - vehicle.getPositionAlongRoad();
+            if (guardHold && !myInside && !guardYieldSameRoad && distToStopLine > 1.0) {
+                guardHold = false;
+                guardConvertedToStopLine = true;
+                phase = SignalPhase.RED;
+                downstreamClear = false;
+            }
             // Deadlock escape: multi-vehicle guard cycles (A yields B, B
             // yields C, C yields A) cannot be resolved pairwise. A vehicle
-            // guard-held stopped for >8s on green / inside the junction is
-            // granted a short one-at-a-time escape so traffic always
-            // eventually moves; IDM leader following still applies.
-            if (guardHold && vehicle.getSpeed() < 0.15) {
+            // stopped in the box / on the zebra, or held at the stop line on
+            // green, for >8s is granted a one-at-a-time escape so traffic
+            // always eventually moves; actual body overlap still holds it
+            // (no driving through another vehicle), IDM following applies.
+            boolean signalGreenNow = signal != null
+                    && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
+            // Right-turn yield / guard / pedestrian holds can starve a
+            // vehicle at the stop line through whole green phases while
+            // oncoming flow never gaps. Stopped at the line on green with
+            // a forced red for >12s also earns the escape.
+            boolean greenStarved = signalGreenNow && (phase == SignalPhase.RED || !downstreamClear)
+                    && distToStopLine >= -2.0 && distToStopLine <= 3.0;
+            boolean heldStopped = (guardHold || guardConvertedToStopLine || greenStarved)
+                    && vehicle.getSpeed() < 0.15;
+            if (heldStopped) {
                 double held = guardHeldSeconds.merge(vehicle.getId(), dt, Double::sum);
                 boolean signalGreen = signal != null
                         && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
-                if (held > 25.0 && myInside
+                if (held > (greenStarved && !guardHold ? 12.0 : 8.0) && (myInside || distToStopLine < 0.0 || signalGreen)
                         && (escapeVehicleId == null || tickCount > escapeUntilTick)) {
                     escapeVehicleId = vehicle.getId();
-                    escapeUntilTick = tickCount + 90;
+                    escapeUntilTick = tickCount + 150;
                     guardHeldSeconds.remove(vehicle.getId());
                 }
-            } else if (!guardHold) {
+            } else if (!guardHold && !guardConvertedToStopLine && !greenStarved) {
                 guardHeldSeconds.remove(vehicle.getId());
             }
-            if (vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick) {
+            if (vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick
+                    && !guardActualOverlap) {
                 guardHold = false;
-                if (phase == SignalPhase.RED && signal != null
-                        && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN) {
+                guardConvertedToStopLine = false;
+                boolean signalGreen = signal != null
+                        && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
+                if (phase == SignalPhase.RED && signalGreen) {
+                    // Clear the box even if the phase turned red while stuck
+                    // in it; entering traffic still guard-yields to this body.
                     phase = SignalPhase.GREEN;
                     downstreamClear = true;
                 }
@@ -1243,6 +1279,11 @@ public class SimulationEngine {
                     && (road.getId().startsWith("R_MAIN_") != nextRoadId.startsWith("R_MAIN_"));
 
             double pedDist = pedestrianManager.nearestBlockingDistance(vehicle, road, phase);
+            if (nextRoadObj != null) {
+                double pedNext = pedestrianManager.nearestBlockingDistanceAhead(
+                        vehicle, nextRoadObj, road.getLengthMeters() - vehicle.getPositionAlongRoad());
+                pedDist = Math.min(pedDist, pedNext);
+            }
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             vehicle.moveWithIdm(

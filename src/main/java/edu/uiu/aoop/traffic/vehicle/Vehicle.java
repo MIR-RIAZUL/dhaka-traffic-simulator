@@ -238,7 +238,9 @@ public abstract class Vehicle {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
         } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65
                 && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
-                    || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 18.0)
+                    || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 26.0)
+                && (type == VehicleType.AMBULANCE || canFilterThroughGaps()
+                    || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 26.0)
                 && (type == VehicleType.AMBULANCE || speed > 0.3 || leaderGap > 2.2)) {
             double chaosFactor = chaos.getChaosLevel() / 100.0;
             double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
@@ -297,7 +299,7 @@ public abstract class Vehicle {
                 double stoppingDist = (speed * speed) / (2.0 * Math.max(1.0, idm.comfortDecelMps2()));
                 boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
                 mustStopForSignal = !inDilemmaClear && !decidedRunRedLight;
-            } else if (!downstreamClear && distToStop <= 14.0) {
+            } else if (!downstreamClear && distToStop <= 55.0) {
                 // Never enter a junction whose exit is blocked: that is
                 // what left vehicles stuck sideways in the box. Chaos
                 // drivers still run reds elsewhere, but not into a
@@ -318,9 +320,11 @@ public abstract class Vehicle {
         // 4. Effective gap combines physical leader, signal stop line, and crossing pedestrians
         double effectiveGap = leaderGap;
         double effectiveDeltaV = speed - leaderSpeed;
-
-        if (mustStopForSignal && distToStop >= 0.0 && distToStop < effectiveGap) {
-            effectiveGap = Math.max(0.05, distToStop);
+        if (mustStopForSignal && distToStop >= 0.0 && distToStop + idm.minGapMeters() * 0.55 < effectiveGap) {
+            // IDM equilibrium gap is minGap, so offsetting by 0.55*minGap
+            // puts the front bumper just before the painted stop line
+            // (before the zebra), not a full car gap back on the road.
+            effectiveGap = Math.max(0.05, distToStop + idm.minGapMeters() * 0.55);
             effectiveDeltaV = speed;
         }
         if (guardHold) {
@@ -334,15 +338,19 @@ public abstract class Vehicle {
                 effectiveDeltaV = speed;
             }
         }
-        if (pedestrianDistAhead >= 0.0 && pedestrianDistAhead < effectiveGap) {
-            effectiveGap = Math.max(0.05, pedestrianDistAhead - 1.0);
+        boolean pedestrianHold = pedestrianDistAhead >= 0.0
+                && pedestrianDistAhead <= Math.max(2.5, speed * 1.1);
+        if (pedestrianDistAhead >= 0.0 && pedestrianDistAhead - 0.6 < effectiveGap) {
+            // Stop before the person (front bumper clear of the crossing
+            // line), on zebra and jaywalking alike; resume when they clear.
+            effectiveGap = Math.max(0.05, pedestrianDistAhead - 0.6);
             effectiveDeltaV = speed;
         }
 
         // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
         double targetDesiredSpeed = idm.desiredSpeedMps();
         if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
-            targetDesiredSpeed = Math.min(targetDesiredSpeed, 5.6); // ASSUMPTION: 20.2 km/h turning speed
+            targetDesiredSpeed = Math.min(targetDesiredSpeed, 7.0); // ASSUMPTION: 25 km/h turning speed
         }
         acceleration = IdmModel.computeAcceleration(speed, effectiveDeltaV, effectiveGap, idm);
         if (acceleration < -3.0 && metrics != null && hardBrakeCooldown <= 0.0) {
@@ -375,6 +383,16 @@ public abstract class Vehicle {
             }
         }
 
+        if (pedestrianHold) {
+            nextSpeed = Math.min(nextSpeed, Math.max(0.0, speed - 4.0 * dt));
+            if (speed < 0.6 && pedestrianDistAhead < 2.5) {
+                nextSpeed = 0.0;
+                nextPos = positionAlongRoad;
+            } else {
+                nextPos = Math.min(nextPos,
+                        positionAlongRoad + 0.5 * (speed + nextSpeed) * dt);
+            }
+        }
         if (guardHold) {
             // Hard hold: firm braking and no creep into the conflict
             // space. IDM alone let held vehicles inch forward until
