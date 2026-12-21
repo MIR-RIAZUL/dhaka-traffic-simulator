@@ -97,7 +97,7 @@ public final class TrafficSignal {
             boolean inTargetGreen = wantMain ? stage == CycleStage.MAIN_GREEN : stage == CycleStage.CROSS_GREEN;
             if (inTargetGreen) {
                 pendingPreemptMain = null;
-                preemptHoldSeconds = 6.0;
+                preemptHoldSeconds = 10.0;
                 advanceTimer(dt);
                 return;
             }
@@ -108,10 +108,10 @@ public final class TrafficSignal {
             advanceTimer(dt);
             switch (stage) {
                 case MAIN_GREEN -> {
-                    if (elapsedInStageSeconds >= 5.0) transitionTo(CycleStage.MAIN_YELLOW);
+                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.MAIN_YELLOW);
                 }
                 case CROSS_GREEN -> {
-                    if (elapsedInStageSeconds >= 5.0) transitionTo(CycleStage.CROSS_YELLOW);
+                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.CROSS_YELLOW);
                 }
                 case MAIN_YELLOW -> {
                     if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.ALL_RED_TO_CROSS);
@@ -120,10 +120,10 @@ public final class TrafficSignal {
                     if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.ALL_RED_TO_MAIN);
                 }
                 case ALL_RED_TO_CROSS -> {
-                    if (elapsedInStageSeconds >= 2.0) transitionTo(CycleStage.CROSS_GREEN);
+                    if (elapsedInStageSeconds >= 1.5) transitionTo(CycleStage.CROSS_GREEN);
                 }
                 case ALL_RED_TO_MAIN -> {
-                    if (elapsedInStageSeconds >= 2.0) transitionTo(CycleStage.MAIN_GREEN);
+                    if (elapsedInStageSeconds >= 1.5) transitionTo(CycleStage.MAIN_GREEN);
                 }
             }
             return;
@@ -157,15 +157,21 @@ public final class TrafficSignal {
         if (!isMain && !crossApproachIds.contains(roadId)) {
             return;
         }
-        if (pendingPreemptMain != null || preemptHoldSeconds > 0.0 || preemptCooldownSeconds > 0.0) {
+        if (pendingPreemptMain != null || preemptHoldSeconds > 0.0) {
             return;
         }
         boolean alreadyGreen = isMain ? stage == CycleStage.MAIN_GREEN : stage == CycleStage.CROSS_GREEN;
         if (alreadyGreen) {
+            // Hold the green the ambulance is approaching on so it does not
+            // turn red just before arrival (green corridor).
+            preemptHoldSeconds = 10.0;
+            return;
+        }
+        if (preemptCooldownSeconds > 0.0) {
             return;
         }
         pendingPreemptMain = isMain;
-        preemptCooldownSeconds = 60.0;
+        preemptCooldownSeconds = 20.0;
     }
 
     public SignalPhase getPhaseForApproach(String roadId) {
@@ -219,6 +225,21 @@ public final class TrafficSignal {
     public double getRemainingSeconds() {
         if (policeOverrideActive) {
             return Math.max(0.0, policeOverrideRemainingSeconds);
+        }
+        if (preemptHoldSeconds > 0.0) {
+            // Truthful countdown during an ambulance green hold: the hold
+            // itself, counting down every tick (never frozen at full).
+            return Math.max(0.0, preemptHoldSeconds);
+        }
+        if (pendingPreemptMain != null) {
+            // Seconds until the current stage ends under preemption
+            // sequencing (prompt yellow/all-red), counting down truthfully.
+            double stageLimit = switch (stage) {
+                case MAIN_GREEN, CROSS_GREEN -> 3.0;
+                case MAIN_YELLOW, CROSS_YELLOW -> 3.0;
+                case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> 1.5;
+            };
+            return Math.max(0.0, stageLimit - elapsedInStageSeconds);
         }
         double duration = strategy.stageDurationSeconds(this);
         if (duration < 0.0) {

@@ -243,7 +243,9 @@ public abstract class Vehicle {
                     || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 26.0)
                 && (type == VehicleType.AMBULANCE || speed > 0.3 || leaderGap > 2.2)) {
             double chaosFactor = chaos.getChaosLevel() / 100.0;
-            double maxLatSpeed = (canFilterThroughGaps() || type == VehicleType.AMBULANCE)
+            double maxLatSpeed = type == VehicleType.AMBULANCE
+                    ? 0.90 // urgent but safe lateral move into a real gap only
+                    : canFilterThroughGaps()
                     ? (type == VehicleType.RICKSHAW ? 0.70 : 1.35) // ASSUMPTION: m/s lateral filtering speed
                     : 0.55;
             boolean shouldTry = type == VehicleType.AMBULANCE
@@ -294,7 +296,9 @@ public abstract class Vehicle {
 
         if (distToStop >= -1.0 && distToStop <= 55.0) {
             if (signalPhase == SignalPhase.RED) {
-                mustStopForSignal = !decidedRunRedLight || !downstreamClear;
+                // Chaos red-running never into a person on/near the zebra.
+                mustStopForSignal = !decidedRunRedLight || !downstreamClear
+                        || (pedestrianDistAhead >= 0.0 && pedestrianDistAhead <= distToStop + 9.0);
             } else if (signalPhase == SignalPhase.YELLOW) {
                 double stoppingDist = (speed * speed) / (2.0 * Math.max(1.0, idm.comfortDecelMps2()));
                 boolean inDilemmaClear = distToStop < 16.0 && stoppingDist > distToStop && speed > 4.0;
@@ -341,9 +345,14 @@ public abstract class Vehicle {
         boolean pedestrianHold = pedestrianDistAhead >= 0.0
                 && pedestrianDistAhead <= Math.max(2.5, speed * 1.1);
         if (pedestrianDistAhead >= 0.0 && pedestrianDistAhead - 0.6 < effectiveGap) {
-            // Stop before the person (front bumper clear of the crossing
-            // line), on zebra and jaywalking alike; resume when they clear.
-            effectiveGap = Math.max(0.05, pedestrianDistAhead - 0.6);
+            // Stop before the person. If the person is on the zebra beyond
+            // the stop line, stop AT the stop line instead of creeping
+            // onto the zebra to just behind them.
+            double pedGap = pedestrianDistAhead - 0.6;
+            if (distToStop >= 0.0 && pedestrianDistAhead > distToStop) {
+                pedGap = Math.min(pedGap, distToStop + idm.minGapMeters() * 0.55);
+            }
+            effectiveGap = Math.max(0.05, pedGap);
             effectiveDeltaV = speed;
         }
 
@@ -404,6 +413,16 @@ public abstract class Vehicle {
             } else {
                 nextPos = Math.min(nextPos,
                         positionAlongRoad + 0.5 * (speed + nextSpeed) * dt);
+            }
+        }
+        if (mustStopForSignal && distToStop >= 0.0 && nextPos > stopLinePos + 0.2) {
+            // Hard stop-line clamp: IDM overshoot at approach speed was
+            // leaving front bumpers stopped on the zebra.
+            nextPos = Math.max(positionAlongRoad, stopLinePos + 0.2);
+            if (nextPos <= positionAlongRoad + 0.01) {
+                nextSpeed = 0.0;
+            } else {
+                nextSpeed = Math.min(nextSpeed, Math.max(0.0, (nextPos - positionAlongRoad) / Math.max(dt, 1e-6)));
             }
         }
         speed = nextSpeed;
@@ -512,17 +531,36 @@ public abstract class Vehicle {
         startTimedStop(ParkedState.INSTANCE, dwellSeconds);
     }
 
-    /** Yields to an approaching ambulance by slowing and shifting laterally toward the curb/adjacent lane without overlapping. */
-    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, boolean canChangeLeft, boolean canChangeRight) {
-        speed = Math.min(speed, 1.5);
+    /**
+     * Conditional ambulance yield (Riazul's rule): if there is space beside
+     * this vehicle, move aside out of the ambulance path and ease off; if
+     * there is no space (jam), do not freeze in place -- keep creeping with
+     * the queue and the ambulance waits behind like real Dhaka traffic.
+     * attemptLateralShift refuses any move into another body.
+     */
+    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles,
+            boolean canChangeLeft, boolean canChangeRight) {
+        yieldForAmbulance(currentRoad, sameRoadVehicles, lateralOffsetMeters);
+    }
+
+    public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, double ambulanceLat) {
+        if (type == VehicleType.AMBULANCE || !state.canMove()) {
+            return;
+        }
         double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         double minLat = -halfRoadW + width / 2.0 + 0.1;
         double maxLat = halfRoadW - width / 2.0 - 0.1;
-        if (canChangeRight) {
-            attemptLateralShift(sameRoadVehicles, 0.12, minLat, maxLat);
-        } else if (canChangeLeft) {
-            attemptLateralShift(sameRoadVehicles, -0.12, minLat, maxLat);
+        double away = Math.abs(lateralOffsetMeters - ambulanceLat) > 0.3
+                ? Math.signum(lateralOffsetMeters - ambulanceLat)
+                : (lateralOffsetMeters <= 0.0 ? -1.0 : 1.0); // toward nearer kerb
+        boolean moved = attemptLateralShift(sameRoadVehicles, away * 0.04, minLat, maxLat);
+        if (!moved) {
+            moved = attemptLateralShift(sameRoadVehicles, -away * 0.04, minLat, maxLat);
         }
+        if (moved && Math.abs(lateralOffsetMeters - ambulanceLat) < (width + 1.95) * 0.5 + 0.35) {
+            speed = Math.min(speed, 2.5); // ease off while clearing the path
+        }
+        // No space: speed untouched, queue keeps creeping, ambulance queues.
     }
 
     /** Forces a timed breakdown stop (used by BrokenDownBusScenario). */

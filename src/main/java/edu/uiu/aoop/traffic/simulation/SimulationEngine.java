@@ -112,6 +112,8 @@ public class SimulationEngine {
     private volatile boolean startEmpty = false;
     private volatile boolean visualJunctionGlide = true;
     private final Map<String, GlideEntry> glideEntries = new HashMap<>();
+    /** Anchored glide arc mapping per junction path: [dStop, arcStop, dNode, arcNode]. */
+    private final Map<String, double[]> glideAnchorCache = new HashMap<>();
     private final Map<String, double[]> lastGlidePoses = new HashMap<>(); // [rx, ry, rh, len, wid]
     /** Seconds each vehicle has been stopped inside a junction (deadlock escape). */
     private final Map<String, Double> stuckInsideSeconds = new HashMap<>();
@@ -835,23 +837,36 @@ public class SimulationEngine {
         }
         for (Vehicle ambulance : ambulances) {
             Road road = network.getRoad(ambulance.getCurrentRoadId()).orElse(null);
-            if (road != null && road.getLengthMeters() - ambulance.getPositionAlongRoad() <= 130.0) {
+            if (road != null && road.getLengthMeters() - ambulance.getPositionAlongRoad() <= 190.0) {
                 TrafficSignal signal = signalsByRoadId.get(road.getId());
                 if (signal != null) {
                     signal.preemptForApproach(road.getId());
                 }
             }
-            for (Vehicle other : spatialGrid.queryNearby(ambulance.getX(), ambulance.getY(), 48.0)) {
-                if (other != ambulance && other.getCurrentRoadId().equals(ambulance.getCurrentRoadId())
+            // Conditional yield: vehicles ahead on this road (and just past
+            // the junction on the ambulance's exit road) move aside only
+            // where a real gap exists; in a jam they keep creeping and the
+            // ambulance queues behind -- it never ghosts through bodies.
+            String ambNextRoad = ambulance.getRouteIndex() + 1 < ambulance.getRoute().size()
+                    ? ambulance.getRoute().get(ambulance.getRouteIndex() + 1) : null;
+            for (Vehicle other : spatialGrid.queryNearby(ambulance.getX(), ambulance.getY(), 70.0)) {
+                if (other == ambulance || other.getType() == VehicleType.AMBULANCE) {
+                    continue;
+                }
+                boolean aheadSameRoad = other.getCurrentRoadId().equals(ambulance.getCurrentRoadId())
                         && other.getPositionAlongRoad() > ambulance.getPositionAlongRoad()
-                        && Math.abs(other.getLateralOffsetMeters() - ambulance.getLateralOffsetMeters()) < 2.2) {
+                        && other.getPositionAlongRoad() - ambulance.getPositionAlongRoad() <= 65.0;
+                boolean aheadExitRoad = ambNextRoad != null
+                        && other.getCurrentRoadId().equals(ambNextRoad)
+                        && other.getPositionAlongRoad() <= 55.0;
+                if ((aheadSameRoad || aheadExitRoad)
+                        && Math.abs(other.getLateralOffsetMeters() - ambulance.getLateralOffsetMeters()) < 3.6) {
                     Road ambRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
                     if (ambRoad != null) {
                         other.yieldForAmbulance(
                                 ambRoad,
                                 spatialGrid.getOnRoad(ambRoad.getId()),
-                                other.getLane() > 0,
-                                other.getLane() < ambRoad.getLanes() - 1);
+                                ambulance.getLateralOffsetMeters());
                     }
                 }
             }
@@ -1116,14 +1131,26 @@ public class SimulationEngine {
                             && Math.cos(myPose.heading() - otherPose.heading()) > 0.85
                             ? 0.0 : JunctionCollisionGuard.CLEARANCE_METERS;
                     boolean yield = false;
+                    boolean iAmAmbulance = vehicle.getType() == VehicleType.AMBULANCE;
+                    boolean otherAmbulance = otherVeh != null
+                            && otherVeh.getType() == VehicleType.AMBULANCE;
                     for (int si = 0; si < mySweep.size(); si++) {
                         if (si > 0 && !otherInside) continue;
                         JunctionCollisionGuard.Pose sweepPose = mySweep.get(si);
-                        if (escaping
+                        // Ambulance priority, conditional: cross traffic
+                        // yields before entering its path; the ambulance
+                        // itself is held only by an actual body in the way
+                        // (jam), never ghosting through it.
+                        boolean conflict = (escaping || iAmAmbulance)
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, sweepPose, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, otherProj, otherSpeed, otherInside, oid,
-                                        guardClearance)) {
+                                        guardClearance)
+                                        || (otherAmbulance && !myInside
+                                                && JunctionCollisionGuard.bodiesOverlap(
+                                                        sweepPose, otherProj != null ? otherProj : otherPose,
+                                                        JunctionCollisionGuard.CLEARANCE_METERS));
+                        if (conflict) {
                             yield = true;
                             break;
                         }
@@ -1153,11 +1180,16 @@ public class SimulationEngine {
                         JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
                                 other.getX(), other.getY(), other.getHeading(),
                                 other.getLength(), other.getWidth());
-                        if (escaping
+                        boolean iAmAmbulance = vehicle.getType() == VehicleType.AMBULANCE;
+                        boolean otherAmbulance = other.getType() == VehicleType.AMBULANCE;
+                        if ((escaping || iAmAmbulance)
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, myProj, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false,
-                                        other.getId(), guardClearance)) {
+                                        other.getId(), guardClearance)
+                                        || (otherAmbulance && !myInside
+                                                && JunctionCollisionGuard.bodiesOverlap(myProj, otherPose,
+                                                        JunctionCollisionGuard.CLEARANCE_METERS))) {
                             guardHold = true;
                             guardYieldSameRoad = guardClearance <= 0.0;
                             guardActualOverlap = escaping;
@@ -1175,7 +1207,7 @@ public class SimulationEngine {
             // queues there; when the conflict clears it discharges at once.
             double distToStopLine = (road.getLengthMeters() - road.getStopLineBufferMeters())
                     - vehicle.getPositionAlongRoad();
-            if (guardHold && !myInside && !guardYieldSameRoad && distToStopLine > 1.0) {
+            if (guardHold && !myInside && !guardYieldSameRoad && !guardActualOverlap && distToStopLine > 1.0) {
                 guardHold = false;
                 guardConvertedToStopLine = true;
                 phase = SignalPhase.RED;
@@ -1201,7 +1233,8 @@ public class SimulationEngine {
                 double held = guardHeldSeconds.merge(vehicle.getId(), dt, Double::sum);
                 boolean signalGreen = signal != null
                         && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
-                if (held > (greenStarved && !guardHold ? 12.0 : 8.0) && (myInside || distToStopLine < 0.0 || signalGreen)
+                if (held > (greenStarved && !guardHold ? 12.0 : 8.0)
+                        && (myInside || distToStopLine < 0.0 || (signalGreen && downstreamClear))
                         && (escapeVehicleId == null || tickCount > escapeUntilTick)) {
                     escapeVehicleId = vehicle.getId();
                     escapeUntilTick = tickCount + 150;
@@ -1237,7 +1270,9 @@ public class SimulationEngine {
             }
 
             // Bus stop dwell check (baseline 35% chance 5-10s; BUS_STOPS scenario intensifies to 100% 8-15s)
-            if (vehicle.getType() == VehicleType.BUS && !vehicle.hasStoppedAtBusZone(road.getId())) {
+            if (vehicle.getType() == VehicleType.BUS && vehicle.getLane() == 0
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() > 70.0
+                    && !vehicle.hasStoppedAtBusZone(road.getId())) {
                 for (EncroachmentZone stop : EncroachmentZone.BUS_STOP_ZONES) {
                     if (stop.getRoadId().equals(road.getId()) && stop.contains(vehicle.getPositionAlongRoad())) {
                         if (modifiers.isBusStopsEnabled() || random.nextDouble() < 0.35) {
@@ -1256,7 +1291,8 @@ public class SimulationEngine {
             if ((vehicle.getType() == VehicleType.RICKSHAW || vehicle.getType() == VehicleType.CNG)
                     && !vehicle.hasInformalStoppedOnRoad(road.getId())) {
                 double pos = vehicle.getPositionAlongRoad();
-                if (pos >= 35.0 && pos <= Math.max(40.0, road.getLengthMeters() - 30.0)) {
+                if (vehicle.getLane() == 0 && pos >= 35.0
+                        && pos <= Math.max(40.0, road.getLengthMeters() - 80.0)) {
                     double stopProb = 0.015 + 0.035 * (chaosProfile.getChaosLevel() / 100.0);
                     if (random.nextDouble() < stopProb * dt * 30.0 * 0.05) {
                         vehicle.triggerInformalStop(road.getId(), 2.5 + random.nextDouble() * 2.5);
@@ -1648,11 +1684,12 @@ public class SimulationEngine {
                 JunctionPath jpNext = network.getJunctionPath(curRoadId, route.get(idx + 1)).orElse(null);
                 if (jpNext != null && overflow < jpNext.exitWindowMeters()) {
                     double w = jpNext.windowHalfMeters() + jpNext.exitWindowMeters();
-                    double u = Math.max(0.0, Math.min(1.0,
-                            (jpNext.windowHalfMeters() + overflow) / Math.max(1e-6, w)));
-                    double[] front = pointAtArc(jpNext.points(), u * jpNext.length());
+                    double dIn = jpNext.windowHalfMeters() + overflow;
+                    double u = Math.max(0.0, Math.min(1.0, dIn / Math.max(1e-6, w)));
+                    double targetArc = anchoredGlideArc(jpNext, curRoad, dIn);
+                    double[] front = pointAtArc(jpNext.points(), targetArc);
                     double[] rear = pointAtArc(jpNext.points(),
-                            Math.max(0.0, u * jpNext.length() - v.getLength() * 0.85));
+                            Math.max(0.0, targetArc - v.getLength() * 0.85));
                     double heading = Math.hypot(front[0] - rear[0], front[1] - rear[1]) > 0.5
                             ? Math.atan2(front[1] - rear[1], front[0] - rear[0]) : front[2];
                     double lat = v.getEffectiveLateralOffset();
@@ -1716,7 +1753,8 @@ public class SimulationEngine {
             latOffset *= 1.0 - 0.62 * Math.sin(Math.PI * u);
         }
 
-        double targetArc = u * jp.length();
+        Road inRoad = network.getRoad(jp.fromRoadId()).orElse(curRoad);
+        double targetArc = anchoredGlideArc(jp, inRoad, dInWindow);
         double[] front = pointAtArc(jp.points(), targetArc);
         double rearArc = Math.max(0.0, targetArc - v.getLength() * 0.85);
         double[] rear = pointAtArc(jp.points(), rearArc);
@@ -1731,6 +1769,87 @@ public class SimulationEngine {
         return new double[] {
             front[0] + nx * latOffset, front[1] + ny * latOffset, heading, inside ? 1.0 : 0.0
         };
+    }
+
+    /**
+     * Maps longitudinal window distance to junction-path arc length through
+     * anchors at the painted stop line and the junction node. The old
+     * proportional mapping (u * pathLength) rendered the front bumper up to
+     * ~21 m ahead of the backend position when a path (e.g. a roundabout
+     * arc) was far longer than its window, so a bus stopped correctly at
+     * the backend stop line appeared diagonal on the zebra. Anchoring makes
+     * rendered front = backend front at the stop line and at the node.
+     */
+    private double anchoredGlideArc(JunctionPath jp, Road inRoad, double dInWindow) {
+        double w = jp.windowHalfMeters() + jp.exitWindowMeters();
+        double d = Math.max(0.0, Math.min(w, dInWindow));
+        double[] a = glideAnchorCache.computeIfAbsent(jp.id(), id -> {
+            double dStop = Math.max(0.0, jp.windowHalfMeters() - inRoad.getStopLineBufferMeters());
+            double arcStop = nearestArc(jp.points(),
+                    roadPointAt(inRoad, inRoad.getLengthMeters() - inRoad.getStopLineBufferMeters()));
+            Node node = network.getNode(inRoad.getToNodeId()).orElse(null);
+            double arcNode = node != null
+                    ? nearestArc(jp.points(), new double[] {node.getX(), node.getY()})
+                    : jp.length() * 0.5;
+            arcStop = Math.max(0.0, Math.min(jp.length(), arcStop));
+            arcNode = Math.max(arcStop, Math.min(jp.length(), arcNode));
+            return new double[] {dStop, arcStop, jp.windowHalfMeters(), arcNode};
+        });
+        double[][] anchors = {{0.0, 0.0}, {a[0], a[1]}, {a[2], a[3]}, {w, jp.length()}};
+        for (int i = 1; i < anchors.length; i++) {
+            if (d <= anchors[i][0] || i == anchors.length - 1) {
+                double d0 = anchors[i - 1][0];
+                double d1 = anchors[i][0];
+                double t = d1 - d0 > 1e-6 ? Math.max(0.0, Math.min(1.0, (d - d0) / (d1 - d0))) : 1.0;
+                return anchors[i - 1][1] + t * (anchors[i][1] - anchors[i - 1][1]);
+            }
+        }
+        return jp.length();
+    }
+
+    private double[] roadPointAt(Road road, double distAlong) {
+        var pts = road.getShapePoints();
+        if (pts.size() < 2) {
+            Node to = network.getNode(road.getToNodeId()).orElse(null);
+            return to != null ? new double[] {to.getX(), to.getY()} : new double[] {0.0, 0.0};
+        }
+        double target = Math.max(0.0, Math.min(road.getLengthMeters(), distAlong));
+        double walked = 0.0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            double seg = Math.hypot(pts.get(i + 1).x() - pts.get(i).x(), pts.get(i + 1).y() - pts.get(i).y());
+            if (walked + seg >= target || i == pts.size() - 2) {
+                double t = seg > 1e-6 ? Math.max(0.0, Math.min(1.0, (target - walked) / seg)) : 0.0;
+                return new double[] {
+                    pts.get(i).x() + (pts.get(i + 1).x() - pts.get(i).x()) * t,
+                    pts.get(i).y() + (pts.get(i + 1).y() - pts.get(i).y()) * t};
+            }
+            walked += seg;
+        }
+        var last = pts.get(pts.size() - 1);
+        return new double[] {last.x(), last.y()};
+    }
+
+    private static double nearestArc(List<RoadPoint> pts, double[] target) {
+        double bestD = Double.POSITIVE_INFINITY;
+        double bestArc = 0.0;
+        double walked = 0.0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            double ax = pts.get(i).x();
+            double ay = pts.get(i).y();
+            double dx = pts.get(i + 1).x() - ax;
+            double dy = pts.get(i + 1).y() - ay;
+            double seg2 = dx * dx + dy * dy;
+            double t = seg2 > 1e-9
+                    ? Math.max(0.0, Math.min(1.0, ((target[0] - ax) * dx + (target[1] - ay) * dy) / seg2))
+                    : 0.0;
+            double d = Math.hypot(target[0] - (ax + dx * t), target[1] - (ay + dy * t));
+            if (d < bestD) {
+                bestD = d;
+                bestArc = walked + t * Math.sqrt(seg2);
+            }
+            walked += Math.sqrt(seg2);
+        }
+        return bestArc;
     }
 
     /** Point {x, y, segmentHeading} at an arc-length distance along a polyline. */

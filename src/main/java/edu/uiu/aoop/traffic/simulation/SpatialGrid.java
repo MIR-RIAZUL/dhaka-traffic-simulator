@@ -106,13 +106,15 @@ public final class SpatialGrid {
             double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
-        double needed = candidate.getLength() + 1.8;
+        // Require room to clear the exit zebra and join the exit queue
+        // without stopping in the box. Any-lane check: turning traffic
+        // merges across exit lanes, so a queue tail in a neighbouring
+        // exit lane still blocks the box (Farmgate/Shahbag spillback).
+        double needed = candidate.getLength() + 14.0;
         for (Vehicle other : onNext) {
-            if (Math.abs(other.getLateralOffsetMeters() - targetLat)
-                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.20) {
-                if ((other.getPositionAlongRoad() - other.getLength()) < needed) {
-                    return false;
-                }
+            if ((other.getPositionAlongRoad() - other.getLength()) < needed
+                    && other.getSpeed() < 3.0) {
+                return false;
             }
         }
         return true;

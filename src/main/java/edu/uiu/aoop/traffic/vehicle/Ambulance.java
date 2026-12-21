@@ -17,6 +17,6 @@ import java.util.List;
 public final class Ambulance extends Vehicle {
 
     public Ambulance(String id, DriverStyleStrategy driverStyle, List<String> route, int initialLane) {
-        super(id, VehicleType.AMBULANCE, 5.20, 1.95, 55.0, 2.20, driverStyle, route, initialLane);
+        super(id, VehicleType.AMBULANCE, 5.20, 1.95, 68.0, 3.00, driverStyle, route, initialLane);
     }
 }
