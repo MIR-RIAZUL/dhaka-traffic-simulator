@@ -110,7 +110,7 @@ public final class SpatialGrid {
         // without stopping in the box. Any-lane check: turning traffic
         // merges across exit lanes, so a queue tail in a neighbouring
         // exit lane still blocks the box (Farmgate/Shahbag spillback).
-        double needed = candidate.getLength() + 14.0;
+        double needed = candidate.getLength() + 17.0;
         for (Vehicle other : onNext) {
             if ((other.getPositionAlongRoad() - other.getLength()) < needed
                     && other.getSpeed() < 3.0) {

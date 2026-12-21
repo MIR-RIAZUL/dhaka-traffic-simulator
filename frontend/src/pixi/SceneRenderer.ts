@@ -1386,25 +1386,76 @@ export class SceneRenderer {
             ctx.fill();
           }
 
-          // White stop bar (0.5 m wide across approach lanes, 1.5 m before zebra crossing)
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.94)";
-          ctx.lineWidth = minMarkingW(0.5);
+          // Clear white stop bar before the zebra (dark underlay so it
+          // reads on pale junction concrete as well as dark asphalt).
+          ctx.lineCap = "butt";
+          ctx.strokeStyle = "rgba(18, 20, 22, 0.38)";
+          ctx.lineWidth = minMarkingW(0.85);
           ctx.beginPath();
-          ctx.moveTo(sx - nx * (rw / 2), sy - ny * (rw / 2));
-          ctx.lineTo(sx + nx * (rw / 2), sy + ny * (rw / 2));
+          ctx.moveTo(sx - nx * (rw / 2 + 0.15), sy - ny * (rw / 2 + 0.15));
+          ctx.lineTo(sx + nx * (rw / 2 + 0.15), sy + ny * (rw / 2 + 0.15));
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+          ctx.lineWidth = minMarkingW(0.62);
+          ctx.beginPath();
+          ctx.moveTo(sx - nx * (rw / 2 + 0.15), sy - ny * (rw / 2 + 0.15));
+          ctx.lineTo(sx + nx * (rw / 2 + 0.15), sy + ny * (rw / 2 + 0.15));
           ctx.stroke();
 
-          // Zebra crossing stripes (0.5 m wide, 0.5 m gap, 3.0 m long) 1.5 m downstream of stop bar
-          ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
-          ctx.lineWidth = minMarkingW(0.5);
-          for (let y = -rw / 2 + 0.4; y < rw / 2 - 0.3; y += 1.0) {
-            const z0x = sx + ux * 1.5 + nx * y;
-            const z0y = sy + uy * 1.5 + ny * y;
+          // Zebra crossing: ONE continuous band across the whole arm —
+          // incoming carriageway, divider gap/refuge, outgoing
+          // carriageway — in a single straight arm frame. White bars are
+          // parallel to traffic flow (standard zebra), band perpendicular
+          // to the road, starting 1.2 m downstream of the stop bar.
+          // Drawing two halves from each carriageway's own geometry put
+          // stripes offset in the middle between lanes, because OSM
+          // carriageway endpoints do not meet at the junction node.
+          let bestOut: { pts: Array<{ x: number; y: number }>; width: number; dot: number } | null = null;
+          for (const out of this.network.roads) {
+            if (out.fromNodeId !== inter.nodeId) continue;
+            const outPts = roadPtsMap.get(out.id) || this.getRoadMeterPoints(out, nodeById);
+            if (outPts.length < 2) continue;
+            const os = sampleAtDist(outPts, 2.0);
+            const dot = os.ux * ux + os.uy * uy;
+            if (dot < -0.65 && (!bestOut || dot < bestOut.dot)) {
+              bestOut = { pts: outPts, width: out.lanes * laneW, dot };
+            }
+          }
+          // Lateral span in the incoming arm frame (normal n). Outgoing
+          // centre offset is clamped to a sane divided-arm width so bad
+          // geometry endpoints cannot stretch the crossing across the map.
+          let latMin = -rw / 2;
+          let latMax = rw / 2;
+          if (bestOut) {
+            const os = sampleAtDist(bestOut.pts, Math.max(1.0, stopDist - 3.0));
+            const rawOff = (os.x - sx) * nx + (os.y - sy) * ny;
+            const maxOff = rw / 2 + bestOut.width / 2 + 4.0;
+            const off = Math.max(-maxOff, Math.min(maxOff, rawOff));
+            latMin = Math.min(latMin, off - bestOut.width / 2);
+            latMax = Math.max(latMax, off + bestOut.width / 2);
+          }
+          const zx = sx + ux * 1.2;
+          const zy = sy + uy * 1.2;
+          let stripe = 0;
+          for (let y = latMin + 0.45; y < latMax - 0.25; y += 1.1, stripe++) {
+            const x0 = zx + nx * y;
+            const y0 = zy + ny * y;
+            ctx.strokeStyle = "rgba(18, 20, 22, 0.34)";
+            ctx.lineWidth = minMarkingW(0.82);
             ctx.beginPath();
-            ctx.moveTo(z0x, z0y);
-            ctx.lineTo(z0x + ux * 3.0, z0y + uy * 3.0);
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x0 + ux * 3.6, y0 + uy * 3.6);
+            ctx.stroke();
+            // Slight per-stripe wear, still clearly white.
+            const alpha = 0.90 + ((stripe * 37) % 10) / 125;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+            ctx.lineWidth = minMarkingW(0.65);
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x0 + ux * 3.6, y0 + uy * 3.6);
             ctx.stroke();
           }
+          ctx.lineCap = "round";
 
           // Painted lane arrows (left, straight, right) 20 m before stop line
           if (this.showLanes && segLen > 24) {
@@ -2500,7 +2551,7 @@ export class SceneRenderer {
         0xdb2777, 0xca8a04, 0xdc2626, 0x059669, 0xea580c,
       ];
       const nowSec = performance.now() * 0.006;
-      const pedScale = Math.max(0.85, Math.min(2.4, 2.4 / Math.max(0.45, this.pxPerMeter))); // recognisable, not giant icons
+      const pedScale = Math.max(1.15, Math.min(2.6, 3.2 / Math.max(0.45, this.pxPerMeter))); // recognisable people, not dots
       for (const ped of this.simState.pedestrians) {
         const { x, y } = this.latLonToMeters(ped.lat, ped.lon);
         if (Math.hypot(x, y) > sr) continue;
