@@ -426,8 +426,8 @@ export class SceneRenderer {
         const sprite = new Sprite(pickVehicleTexture(this.textures, v.type, v.id));
         sprite.anchor.set(0.5);
         const minW = this.pxPerMeter < 2.8 ? 4.4 / this.pxPerMeter : 0;
-        sprite.width = Math.max(minW, v.length * 1.10);
-        sprite.height = Math.max(minW * 0.55, v.width * 1.15);
+        sprite.width = Math.max(minW, v.length);
+        sprite.height = Math.max(minW * 0.55, v.width);
 
         const shadow = new Sprite(this.textures.shadow);
         shadow.anchor.set(0.5);
@@ -2140,7 +2140,7 @@ export class SceneRenderer {
 
       const sigInfo = signalMap.get(inter.id);
       const phases = sigInfo?.phases || {};
-      const lampR = Math.max(0.24, Math.min(0.44, 1.35 / Math.max(2.0, this.pxPerMeter)));
+      const lampR = Math.max(0.42, Math.min(0.72, 2.4 / Math.max(2.0, this.pxPerMeter)));
       const lampGap = lampR * 2.25;
 
       // Head faces its approach: housing elongated along the approach axis
@@ -2400,40 +2400,40 @@ export class SceneRenderer {
         const sinS = Math.sin(sway);
 
         // Soft ground shadow
-        this.pedestriansLayer.circle(x + 0.22, y + 0.24, 0.48).fill({ color: 0x141618, alpha: 0.28 });
+        this.pedestriansLayer.circle(x + 0.34, y + 0.36, 0.78).fill({ color: 0x141618, alpha: 0.28 });
 
         // Shoulders (~0.56 m wide capsule)
-        const s1x = x - cosS * 0.42;
-        const s1y = y - sinS * 0.42;
-        const s2x = x + cosS * 0.42;
-        const s2y = y + sinS * 0.42;
+        const s1x = x - cosS * 0.72;
+        const s1y = y - sinS * 0.72;
+        const s2x = x + cosS * 0.72;
+        const s2y = y + sinS * 0.72;
         this.pedestriansLayer
           .moveTo(s1x, s1y)
           .lineTo(s2x, s2y)
-          .stroke({ width: 0.52, color: shirt, cap: "round" });
+          .stroke({ width: 0.88, color: shirt, cap: "round" });
         if (ped.jaywalking) {
           this.pedestriansLayer
             .moveTo(s1x, s1y)
             .lineTo(s2x, s2y)
-            .stroke({ width: 0.62, color: 0xf59e0b, cap: "round", alpha: 0.50 });
+            .stroke({ width: 1.02, color: 0xf59e0b, cap: "round", alpha: 0.50 });
         }
 
         // Walking legs (swing opposite each other around the body centre)
         const legSwing = Math.sin(nowSec * 1.7 + (idx % 17)) * 0.30;
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x - sinS * 0.34 + cosS * legSwing, y + cosS * 0.34 + sinS * legSwing)
-          .stroke({ width: 0.20, color: 0x334155, cap: "round" });
+          .lineTo(x - sinS * 0.58 + cosS * legSwing, y + cosS * 0.58 + sinS * legSwing)
+          .stroke({ width: 0.34, color: 0x334155, cap: "round" });
         this.pedestriansLayer
           .moveTo(x, y)
-          .lineTo(x + sinS * 0.34 - cosS * legSwing, y - cosS * 0.34 - sinS * legSwing)
-          .stroke({ width: 0.20, color: 0x475569, cap: "round" });
+          .lineTo(x + sinS * 0.58 - cosS * legSwing, y - cosS * 0.58 - sinS * legSwing)
+          .stroke({ width: 0.34, color: 0x475569, cap: "round" });
 
         // Head
         this.pedestriansLayer
-          .circle(x, y, 0.27)
+          .circle(x, y, 0.46)
           .fill(0x2c221e)
-          .stroke({ width: 0.09, color: 0xf5f5f4 });
+          .stroke({ width: 0.14, color: 0xf5f5f4 });
       }
     }
   }
@@ -2483,8 +2483,8 @@ export class SceneRenderer {
         item.sprite.tint = 0xffffff;
         item.sprite.alpha = 1;
       }
-      item.sprite.width = Math.max(minW, item.data.length * 1.10);
-      item.sprite.height = Math.max(minW * 0.55, item.data.width * 1.15);
+      item.sprite.width = Math.max(minW, item.data.length);
+      item.sprite.height = Math.max(minW * 0.55, item.data.width);
       item.sprite.position.set(cx, cy);
       item.sprite.rotation = heading;
 
