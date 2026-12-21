@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api } from "../api/client";
+import { useEffect, useRef, useState } from "react";
+import { api, apiErrorMessage } from "../api/client";
 import { useSimStore } from "../store/useSimStore";
 import type { DayType } from "../types/sim";
 import styles from "../App.module.css";
@@ -27,17 +27,31 @@ export function SceneToolbar() {
   const [dayType, setDayType] = useState<DayType>("WEEKDAY");
   const [clockVal, setClockVal] = useState("09:00");
   const [chaos, setChaos] = useState(60);
+  const pushToast = useSimStore((s) => s.pushToast);
+  const chaosTimerRef = useRef<number | null>(null);
+  const chaosPendingRef = useRef(false);
 
+  // Reflect backend chaos level, but never fight the user mid-drag.
   useEffect(() => {
-    if (simState?.chaosLevel !== undefined) {
+    if (simState?.chaosLevel !== undefined && !chaosPendingRef.current) {
       setChaos(simState.chaosLevel);
     }
   }, [simState?.chaosLevel]);
 
+  useEffect(
+    () => () => {
+      if (chaosTimerRef.current !== null) window.clearTimeout(chaosTimerRef.current);
+    },
+    []
+  );
+
+  const fail = (what: string) => (err: unknown) =>
+    pushToast("error", `${what} failed: ${apiErrorMessage(err)}`);
+
   const selectScene = (id: string) => {
     setActiveSceneId(id);
     if (!geoJsonCache["corridor"] && !geoJsonCache[id]) {
-      api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch(() => {});
+      api.getSceneGeoJson("corridor").then((gj) => cacheGeoJson("corridor", gj)).catch(fail("Map geometry load"));
     }
   };
 
@@ -45,7 +59,7 @@ export function SceneToolbar() {
     const [hStr, mStr] = clockVal.split(":");
     const hour = parseInt(hStr || "9", 10);
     const minute = parseInt(mStr || "0", 10);
-    api.setClock(dayType, hour, minute).then(setSimState).catch(() => {});
+    api.setClock(dayType, hour, minute).then(setSimState).catch(fail("Clock change"));
   };
 
   return (
@@ -100,8 +114,23 @@ export function SceneToolbar() {
           style={{ width: 68, padding: 0 }}
           onChange={(e) => {
             const val = parseInt(e.target.value, 10);
-            setChaos(val);
-            api.setChaos(val).then(setSimState).catch(() => {});
+            setChaos(val); // immediate local feedback
+            chaosPendingRef.current = true;
+            if (chaosTimerRef.current !== null) window.clearTimeout(chaosTimerRef.current);
+            // Debounce: one POST after the slider settles (~250 ms).
+            chaosTimerRef.current = window.setTimeout(() => {
+              api
+                .setChaos(val)
+                .then(setSimState)
+                .catch((err) => {
+                  fail("Chaos level change")(err);
+                  const backendLevel = useSimStore.getState().simState?.chaosLevel;
+                  if (backendLevel !== undefined) setChaos(backendLevel);
+                })
+                .finally(() => {
+                  chaosPendingRef.current = false;
+                });
+            }, 250);
           }}
         />
         <span style={{ fontSize: "0.73rem", color: "#fbbf24", width: 22 }}>{chaos}</span>

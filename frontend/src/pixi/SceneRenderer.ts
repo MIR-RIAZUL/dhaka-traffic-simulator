@@ -19,6 +19,7 @@ import type {
   VehicleSnapshot,
 } from "../types/sim";
 import type { SceneMetrics } from "../store/useSimStore";
+import { buildingLevels, darknessForHour, fnvHash, lightingModeForHour } from "../lib/simLogic";
 import { createVehicleTextureBank, pickVehicleTexture, type VehicleTextureBank } from "./vehicleSprites";
 
 interface InterpVehicle {
@@ -107,6 +108,24 @@ export class SceneRenderer {
   private effectsLayer = new Container();
   private collisionBoxesLayer = new Graphics();
   private selectionRing = new Graphics();
+  /** Schematic scenario overlays (flooding, barriers, stalls, bus stops, wet roads). */
+  private scenarioLayer = new Graphics();
+  /** Street-light glow, alpha driven by time-of-day darkness. */
+  private streetLightLayer = new Graphics();
+  /** Screen-space layers (not scaled by camera): lighting tint + rain. */
+  private lightingOverlay = new Graphics();
+  private rainLayer = new Graphics();
+  private tileSprites: Array<{ sprite: Sprite; x0: number; y0: number; x1: number; y1: number }> = [];
+  private timerTexts = new Map<string, Text>();
+  private queueTexts = new Map<string, Text>();
+  private overlayKey = "";
+  private lightingBucket = "day";
+  private streetLightPositions: Array<{ x: number; y: number }> | null = null;
+  private geoHashCache = new WeakMap<object, string>();
+  private resizeObserver: ResizeObserver | null = null;
+  private detachInteractions: (() => void) | null = null;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchDistance = 0;
 
   private textures: VehicleTextureBank | null = null;
 
@@ -150,7 +169,8 @@ export class SceneRenderer {
         resizeTo: this.host,
         preference: "webgl",
         antialias: true,
-        resolution: Math.max(2, window.devicePixelRatio || 1),
+        // Cap resolution for integrated GPUs; static tiles carry the detail.
+        resolution: Math.min(1.75, Math.max(1, window.devicePixelRatio || 1)),
         autoDensity: true,
         backgroundColor: 0xe4e6e8,
       });
@@ -169,6 +189,7 @@ export class SceneRenderer {
       this.world.addChild(this.staticBaseLayer);
       this.world.addChild(this.labelsLayer);
       this.dynamicLayer.addChild(
+        this.scenarioLayer,
         this.congestionLayer,
         this.queueLabelsContainer,
         this.signalsLayer,
@@ -180,9 +201,19 @@ export class SceneRenderer {
       this.world.addChild(this.dynamicLayer);
       this.effectsLayer.addChild(this.collisionBoxesLayer, this.selectionRing);
       this.world.addChild(this.effectsLayer);
+      this.world.addChild(this.streetLightLayer);
       app.stage.addChild(this.world);
+      app.stage.addChild(this.lightingOverlay);
+      app.stage.addChild(this.rainLayer);
 
       this.attachInteractions(app.canvas);
+      if (typeof ResizeObserver !== "undefined") {
+        this.resizeObserver = new ResizeObserver(() => {
+          this.updateCameraTransform();
+          this.drawLightingOverlay();
+        });
+        this.resizeObserver.observe(this.host);
+      }
       app.ticker.add(() => this.onTick());
       this.rebuildStaticBase();
       this.updateCameraTransform();
@@ -194,6 +225,14 @@ export class SceneRenderer {
 
   destroy(): void {
     this.destroyed = true;
+    this.detachInteractions?.();
+    this.detachInteractions = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.activePointers.clear();
+    this.timerTexts.clear();
+    this.queueTexts.clear();
+    this.tileSprites = [];
     if (this.app) {
       this.app.destroy(true, { children: true });
       this.app = null;
@@ -202,6 +241,7 @@ export class SceneRenderer {
 
   setSceneData(scene: SceneDef, geoJson: SceneGeoJson | null, network: RoadNetwork | null): void {
     const sceneChanged = this.scene?.id !== scene.id;
+    if (network && network !== this.network) this.streetLightPositions = null;
     this.scene = scene;
     this.geoJson = geoJson;
     this.network = network;
@@ -217,14 +257,56 @@ export class SceneRenderer {
       this.callbacks.onCameraZoomChange(this.pxPerMeter);
     }
 
-    const nextKey = `${geoJson?.metadata?.featureCount || 0}:${network?.roads.length || 0}:${this.showLanes}`;
+    const nextKey = this.staticCacheKey();
     if (nextKey !== this.staticBuiltKey) {
       this.staticBuiltKey = nextKey;
       this.rebuildStaticBase();
     }
     this.clampCamera();
     this.updateCameraTransform();
+    this.redrawScenarioOverlays();
     this.redrawSignalsAndCongestion();
+  }
+
+  private staticCacheKey(): string {
+    let geoHash = "none";
+    if (this.geoJson) {
+      geoHash = this.geoHashCache.get(this.geoJson) || "";
+      if (!geoHash) {
+        // Sampled geometry hash: feature count alone missed geometry edits.
+        const feats = this.geoJson.features;
+        let acc = `${feats.length}|${this.geoJson.metadata?.sceneId || ""}|`;
+        const step = Math.max(1, Math.floor(feats.length / 400));
+        for (let i = 0; i < feats.length; i += step) {
+          const f = feats[i];
+          const c =
+            f.geometry.type === "Point"
+              ? f.geometry.coordinates
+              : f.geometry.type === "LineString"
+                ? f.geometry.coordinates[0]
+                : f.geometry.coordinates[0]?.[0];
+          acc += `${f.properties.category}:${f.properties.osmId || 0}:${c ? c[0].toFixed(5) + "," + c[1].toFixed(5) : ""};`;
+        }
+        geoHash = fnvHash(acc);
+        this.geoHashCache.set(this.geoJson, geoHash);
+      }
+    }
+    const netHash = this.network
+      ? fnvHash(
+          this.network.roads.map((r) => `${r.id}:${r.lanes}:${Math.round(r.lengthMeters)}`).join(";") +
+            "|" +
+            this.network.intersections.map((i) => i.id).join(";")
+        )
+      : "none";
+    // Lighting mode is part of the key: building/tree shadow direction and
+    // length in the static layer depend on it (dawn/day/dusk/night).
+    return [
+      this.scene?.id || "none",
+      geoHash,
+      netHash,
+      this.showLanes ? "lanes" : "nolanes",
+      this.lightingBucket || "day",
+    ].join(":");
   }
 
   setToggles(opts: {
@@ -242,6 +324,7 @@ export class SceneRenderer {
       this.collisionBoxesLayer.clear();
     }
     if (lanesChanged) {
+      this.staticBuiltKey = this.staticCacheKey();
       this.rebuildStaticBase();
     }
     this.redrawSignalsAndCongestion();
@@ -436,6 +519,24 @@ export class SceneRenderer {
       junctionQueue: qVal,
     });
 
+    // Time-of-day lighting: rebuild static shadows only when the mode
+    // bucket changes; tint overlay + street-light alpha update cheaply.
+    const mode = lightingModeForHour(state.simHour ?? 9);
+    if (mode !== this.lightingBucket) {
+      this.lightingBucket = mode;
+      this.staticBuiltKey = this.staticCacheKey();
+      this.rebuildStaticBase();
+    }
+    this.drawLightingOverlay();
+    this.streetLightLayer.alpha = darknessForHour(state.simHour ?? 9) * 0.85;
+    if (!this.streetLightPositions && this.network) this.buildStreetLights();
+
+    const oKey = [...(state.activeScenarios || [])].sort().join(",");
+    if (oKey !== this.overlayKey) {
+      this.overlayKey = oKey;
+      this.redrawScenarioOverlays();
+    }
+
     this.redrawSignalsAndCongestion();
   }
 
@@ -465,7 +566,11 @@ export class SceneRenderer {
     const rTotal = 2500;
     const tileW = 700;
     const tileH = 900;
-    const pxPerM = 3.5;
+    // 2.75 px/m => 1925x2475 per tile, 16 tiles ≈ 76 Mpx total (was 3.5 px/m
+    // ≈ 123 Mpx). Caps GPU memory on integrated graphics; vector labels and
+    // vehicles stay crisp, static base is only slightly softer at max zoom.
+    const pxPerM = 2.75;
+    this.tileSprites = [];
 
     const groundTile = document.createElement("canvas");
     groundTile.width = 128;
@@ -651,17 +756,27 @@ export class SceneRenderer {
             if (!h && coords.length > 0) {
               h = Math.abs(Math.round(coords[0][0] * 1e5) * 31 + Math.round(coords[0][1] * 1e5));
             }
-            const parsedLevels = parseInt(f.properties["building:levels"] || f.properties.levels || "", 10);
-            const levels = Number.isFinite(parsedLevels) && parsedLevels >= 1 ? Math.min(20, parsedLevels) : 3 + (h % 5);
-            return { h, levels };
+            const { levels, estimated } = buildingLevels(f.properties, h);
+            return { h, levels, estimated };
           };
 
-          ctx.fillStyle = "rgba(16, 18, 20, 0.15)";
+          // Sun position by lighting mode: dawn sun in east (long west
+          // shadows), midday south-east short shadows, dusk sun in west
+          // (long east shadows), night almost none.
+          const shadowVec =
+            this.lightingBucket === "dawn"
+              ? { x: -1.15, y: 0.35, alpha: 0.17 }
+              : this.lightingBucket === "dusk"
+                ? { x: 1.15, y: 0.35, alpha: 0.17 }
+                : this.lightingBucket === "night"
+                  ? { x: 0.3, y: 0.3, alpha: 0.06 }
+                  : { x: 0.55, y: 0.62, alpha: 0.15 };
+          ctx.fillStyle = `rgba(16, 18, 20, ${shadowVec.alpha})`;
           for (const f of tileFeatures) {
             if (f.properties.category === "building" && f.geometry.type === "Polygon") {
               const { levels } = buildingInfo(f);
               const offD = 0.8 + levels * 0.48;
-              traceGeo(f.geometry.coordinates[0], offD, offD);
+              traceGeo(f.geometry.coordinates[0], shadowVec.x * offD, shadowVec.y * offD);
               ctx.closePath();
               ctx.fill();
             }
@@ -1443,12 +1558,88 @@ export class SceneRenderer {
       }
     }
 
+        // 5. Pseudo-3D building extrusion (drawn over roads, under vehicles):
+        // south/east walls in darker shades + roof raised north by height.
+        // Heights: OSM building:levels where tagged, else deterministic
+        // ESTIMATE of 3-7 levels (labelled as estimated in the legend).
+        if (tileFeatures.length > 0) {
+          const roofPalette2 = ["#c9c8c2", "#bdbbb4", "#d3c9b8", "#c08f76", "#a7b0b8", "#b5bbc1"];
+          const wallSouth = ["#8f8d87", "#86837c", "#978a76", "#8a6552", "#757e87", "#7f868d"];
+          const wallEast = ["#a8a69f", "#9d9b94", "#b0a28c", "#a37a64", "#8c959d", "#989fa6"];
+          const tracePts2 = (pts: Array<{ x: number; y: number }>, dx = 0, dy = 0) => {
+            ctx.beginPath();
+            pts.forEach((pt, i) => {
+              if (i === 0) ctx.moveTo(pt.x + dx, pt.y + dy);
+              else ctx.lineTo(pt.x + dx, pt.y + dy);
+            });
+            ctx.closePath();
+          };
+          for (const f of tileFeatures) {
+            if (f.properties.category !== "building" || f.geometry.type !== "Polygon") continue;
+            const ring = f.geometry.coordinates[0];
+            if (!ring || ring.length < 4) continue;
+            const pts = ring.map((c) => this.latLonToMeters(c[1], c[0]));
+            let seedH = f.properties.osmId ? Math.abs(Math.imul(f.properties.osmId, 2654435761)) : 0;
+            if (!seedH) seedH = Math.abs(Math.round(ring[0][0] * 1e5) * 31 + Math.round(ring[0][1] * 1e5));
+            const { levels } = buildingLevels(f.properties, seedH);
+            const raise = Math.min(7.5, 0.9 + levels * 0.55); // metres of visual lift
+            // Signed area decides outward-normal orientation.
+            let area2 = 0;
+            for (let i = 0; i < pts.length - 1; i++) {
+              area2 += pts[i].x * pts[i + 1].y - pts[i + 1].x * pts[i].y;
+            }
+            const orient = area2 >= 0 ? 1 : -1;
+            for (let i = 0; i < pts.length - 1; i++) {
+              const a = pts[i];
+              const b = pts[i + 1];
+              const ex = b.x - a.x;
+              const ey = b.y - a.y;
+              const elen = Math.hypot(ex, ey);
+              if (elen < 0.4) continue;
+              const nx = (orient * ey) / elen;
+              const ny = (-orient * ex) / elen;
+              const isSouth = ny > 0.18;
+              const isEast = !isSouth && nx > 0.18;
+              if (!isSouth && !isEast) continue;
+              ctx.fillStyle = isSouth
+                ? wallSouth[seedH % wallSouth.length]
+                : wallEast[seedH % wallEast.length];
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.lineTo(b.x, b.y - raise);
+              ctx.lineTo(a.x, a.y - raise);
+              ctx.closePath();
+              ctx.fill();
+              // Faint floor lines on taller walls
+              if (levels >= 5) {
+                ctx.strokeStyle = "rgba(30,32,36,0.16)";
+                ctx.lineWidth = 0.14;
+                for (let fl = 1; fl < Math.min(levels, 8); fl++) {
+                  const fy = (raise * fl) / Math.min(levels, 8);
+                  ctx.beginPath();
+                  ctx.moveTo(a.x, a.y - fy);
+                  ctx.lineTo(b.x, b.y - fy);
+                  ctx.stroke();
+                }
+              }
+            }
+            ctx.fillStyle = roofPalette2[seedH % roofPalette2.length];
+            ctx.strokeStyle = "#7d7c76";
+            ctx.lineWidth = 0.4;
+            tracePts2(pts, 0, -raise);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
         const baseSprite = new Sprite(Texture.from(off));
         baseSprite.anchor.set(0, 0);
         baseSprite.position.set(x0, y0);
         baseSprite.width = tileW;
         baseSprite.height = tileH;
         this.staticBaseLayer.addChild(baseSprite);
+        this.tileSprites.push({ sprite: baseSprite, x0, y0, x1: x0 + tileW, y1: y0 + tileH });
       }
     }
 
@@ -1613,20 +1804,267 @@ export class SceneRenderer {
     this.updateCameraTransform();
   }
 
+
+  /** Single screen-space tint rect: dawn warm, dusk orange, night deep blue. */
+  private drawLightingOverlay(): void {
+    const g = this.lightingOverlay;
+    g.clear();
+    const hour = this.simState?.simHour ?? 9;
+    const darkness = darknessForHour(hour);
+    const mode = lightingModeForHour(hour);
+    if (darkness <= 0.01 && mode === "day") return;
+    const w = this.host.clientWidth || 800;
+    const h = this.host.clientHeight || 600;
+    const color = mode === "dawn" ? 0xffb37a : mode === "dusk" ? 0xff8c4a : 0x0b1e3f;
+    const alpha = mode === "night" ? 0.42 : 0.10 + darkness * 0.30;
+    g.rect(0, 0, w, h).fill({ color, alpha });
+  }
+
+  private buildStreetLights(): void {
+    if (!this.network) return;
+    const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
+    const positions: Array<{ x: number; y: number }> = [];
+    for (const road of this.network.roads) {
+      const pts = this.getRoadMeterPoints(road, nodeById);
+      if (pts.length < 2) continue;
+      const poleOff = (road.lanes * 3.0) / 2 + 1.15;
+      let accum = 12;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 1) continue;
+        const nx = -dy / segLen;
+        const ny = dx / segLen;
+        for (let d = (32 - (accum % 32)) % 32; d < segLen; d += 32) {
+          const t = d / segLen;
+          positions.push({ x: a.x + dx * t + nx * poleOff, y: a.y + dy * t + ny * poleOff });
+          if (positions.length > 900) break;
+        }
+        accum += segLen;
+      }
+    }
+    this.streetLightPositions = positions;
+    const g = this.streetLightLayer;
+    g.clear();
+    for (const pos of positions) {
+      g.circle(pos.x, pos.y, 5.2).fill({ color: 0xffd98a, alpha: 0.16 });
+      g.circle(pos.x, pos.y, 1.15).fill({ color: 0xffe9b0, alpha: 0.75 });
+    }
+  }
+
+  /**
+   * Schematic scenario overlays driven by activeScenarios. Locations are
+   * illustrative markers for the scenario (labelled as such in the legend),
+   * not surveyed data; vehicle counts/speeds still come from the backend.
+   */
+  private redrawScenarioOverlays(): void {
+    const g = this.scenarioLayer;
+    g.clear();
+    if (!this.network || !this.simState) return;
+    const active = new Set(this.simState.activeScenarios || []);
+    if (active.size === 0) return;
+    const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
+    const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
+
+    const alongRoad = (
+      road: NetworkRoad,
+      everyM: number,
+      startM: number,
+      cb: (x: number, y: number, ux: number, uy: number, idx: number) => void
+    ) => {
+      const pts = this.getRoadMeterPoints(road, nodeById);
+      let accum = 0;
+      let idx = 0;
+      let nextAt = startM;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 0.5) continue;
+        while (nextAt <= accum + segLen) {
+          const t = (nextAt - accum) / segLen;
+          cb(a.x + dx * t, a.y + dy * t, dx / segLen, dy / segLen, idx++);
+          nextAt += everyM;
+        }
+        accum += segLen;
+      }
+    };
+
+    // Wet-road sheen for rain / waterlogging
+    if (active.has("RAIN") || active.has("WATERLOGGING")) {
+      for (const road of this.network.roads) {
+        const pts = this.getRoadMeterPoints(road, nodeById);
+        if (pts.length < 2) continue;
+        drawPolyline(g, pts);
+        g.stroke({ width: road.lanes * 3.0, color: 0x1e3a5f, alpha: 0.20, cap: "round" });
+        drawPolyline(g, pts);
+        g.stroke({ width: 1.1, color: 0xbfdbfe, alpha: 0.13, cap: "round" });
+      }
+    }
+
+    // Waterlogging: flooded patches around Karwan Bazar (known hotspot)
+    if (active.has("WATERLOGGING")) {
+      const inter =
+        this.network.intersections.find((i) => i.id === "I_KARWAN_BAZAR") ||
+        this.network.intersections[0];
+      const node = inter ? nodeById.get(inter.nodeId) : null;
+      if (node) {
+        const c = this.latLonToMeters(node.lat, node.lon);
+        const patches: Array<[number, number, number, number]> = [
+          [0, 0, 52, 34], [-34, 58, 38, 24], [28, 96, 34, 22],
+          [-18, -74, 32, 20], [40, -40, 26, 17], [-52, -18, 24, 16],
+        ];
+        for (const [ox, oy, rx, ry] of patches) {
+          g.ellipse(c.x + ox, c.y + oy, rx, ry).fill({ color: 0x2563eb, alpha: 0.40 });
+          g.ellipse(c.x + ox, c.y + oy, rx, ry).stroke({ width: 0.5, color: 0x93c5fd, alpha: 0.65 });
+          g.ellipse(c.x + ox, c.y + oy, rx * 0.55, ry * 0.55).stroke({ width: 0.35, color: 0xdbeafe, alpha: 0.5 });
+        }
+      }
+    }
+
+    // Closure barriers: VIP = main-corridor approaches; hartal = corridor
+    // gateways (Farmgate + Shahbag main approaches).
+    const drawBarrier = (road: NetworkRoad) => {
+      const pts = this.getRoadMeterPoints(road, nodeById);
+      if (pts.length < 2) return;
+      const pEnd = pts[pts.length - 1];
+      const pPrev = pts[pts.length - 2];
+      const dx = pEnd.x - pPrev.x;
+      const dy = pEnd.y - pPrev.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const bx = pEnd.x - ux * 13;
+      const by = pEnd.y - uy * 13;
+      const halfW = (road.lanes * 3.0) / 2;
+      const segs = Math.max(4, Math.round(halfW));
+      for (let i = 0; i < segs; i++) {
+        const t0 = -halfW + (2 * halfW * i) / segs;
+        const t1 = -halfW + (2 * halfW * (i + 1)) / segs;
+        g.poly([
+          bx + nx * t0 - ux * 0.45, by + ny * t0 - uy * 0.45,
+          bx + nx * t1 - ux * 0.45, by + ny * t1 - uy * 0.45,
+          bx + nx * t1 + ux * 0.45, by + ny * t1 + uy * 0.45,
+          bx + nx * t0 + ux * 0.45, by + ny * t0 + uy * 0.45,
+        ]).fill(i % 2 === 0 ? 0xdc2626 : 0xf8fafc);
+      }
+      // Red X above the barrier
+      const xr = 2.4;
+      g.moveTo(bx - xr, by - xr).lineTo(bx + xr, by + xr)
+        .moveTo(bx + xr, by - xr).lineTo(bx - xr, by + xr)
+        .stroke({ width: 0.65, color: 0xef4444, cap: "round" });
+    };
+    if (active.has("VIP_CLOSURE") || active.has("HARTAL")) {
+      for (const inter of this.network.intersections) {
+        const isGateway = inter.id === "I_FARMGATE" || inter.id === "I_SHAHBAG";
+        if (active.has("HARTAL") && !active.has("VIP_CLOSURE") && !isGateway) continue;
+        for (const roadId of inter.incomingRoadIds || []) {
+          const road = roadById.get(roadId);
+          if (road && road.id.includes("_MAIN_")) drawBarrier(road);
+        }
+      }
+    }
+
+    // Encroachment: roadside stalls with umbrellas on main-road edges
+    if (active.has("ENCROACHMENT")) {
+      const stallColors = [0xd97706, 0x0d9488, 0xdb2777, 0x65a30d, 0x7c3aed];
+      for (const road of this.network.roads) {
+        if (!road.id.includes("_MAIN_")) continue;
+        const edge = (road.lanes * 3.0) / 2 + 0.9;
+        alongRoad(road, 52, 26, (x, y, ux, uy, idx) => {
+          const side = idx % 2 === 0 ? 1 : -1;
+          const nx = -uy * side;
+          const ny = ux * side;
+          const cx = x + nx * edge;
+          const cy = y + ny * edge;
+          const color = stallColors[idx % stallColors.length];
+          g.poly([
+            cx - ux * 1.5 - nx * 0.9, cy - uy * 1.5 - ny * 0.9,
+            cx + ux * 1.5 - nx * 0.9, cy + uy * 1.5 - ny * 0.9,
+            cx + ux * 1.5 + nx * 0.9, cy + uy * 1.5 + ny * 0.9,
+            cx - ux * 1.5 + nx * 0.9, cy - uy * 1.5 + ny * 0.9,
+          ]).fill({ color: 0x78716c, alpha: 0.95 });
+          g.circle(cx, cy, 1.35).fill({ color, alpha: 0.92 });
+          g.circle(cx, cy, 0.28).fill(0xf8fafc);
+        });
+      }
+    }
+
+    // Bus stops: sign + shelter line + waiting-passenger dots (schematic)
+    if (active.has("BUS_STOPS")) {
+      for (const road of this.network.roads) {
+        if (!road.id.includes("_MAIN_")) continue;
+        const edge = (road.lanes * 3.0) / 2 + 1.7;
+        alongRoad(road, 185, 70, (x, y, ux, uy, idx) => {
+          const nx = -uy;
+          const ny = ux;
+          const cx = x + nx * edge;
+          const cy = y + ny * edge;
+          // Shelter
+          g.moveTo(cx - ux * 4.2, cy - uy * 4.2).lineTo(cx + ux * 4.2, cy + uy * 4.2)
+            .stroke({ width: 1.5, color: 0x0ea5e9, alpha: 0.85, cap: "round" });
+          // Sign pole + board
+          g.circle(cx + ux * 4.8, cy + uy * 4.8, 0.32).fill(0x334155);
+          g.roundRect(cx + ux * 4.8 - 0.95, cy + uy * 4.8 - 0.95, 1.9, 1.9, 0.35)
+            .fill(0x0284c7).stroke({ width: 0.22, color: 0xf8fafc });
+          g.circle(cx + ux * 4.8, cy + uy * 4.8, 0.42).fill(0xf8fafc);
+          // Waiting passengers (deterministic schematic dots)
+          const count = 3 + (idx % 3);
+          for (let i = 0; i < count; i++) {
+            const off = -3 + i * 1.5;
+            const jitter = ((idx * 7 + i * 3) % 5) * 0.16;
+            g.circle(cx + ux * off + nx * (0.9 + jitter), cy + uy * off + ny * (0.9 + jitter), 0.34)
+              .fill(0x1f2937).stroke({ width: 0.1, color: 0xf8fafc });
+          }
+        });
+      }
+    }
+  }
+
+  /** Animated rain streaks in screen space; cheap (~130 lines/frame). */
+  private drawRain(now: number): void {
+    const g = this.rainLayer;
+    g.clear();
+    if (!this.simState?.activeScenarios?.includes("RAIN")) return;
+    const w = this.host.clientWidth || 800;
+    const h = this.host.clientHeight || 600;
+    const drops = 130;
+    for (let i = 0; i < drops; i++) {
+      const seed = i * 2654435761 % 10000;
+      const speed = 620 + (seed % 260);
+      const x = ((seed * 37) % Math.max(1, Math.floor(w))) + ((now * 0.06 + seed) % 40) - 20;
+      const y = (seed * 91 + now * speed / 1000) % (h + 30) - 15;
+      g.moveTo(x, y).lineTo(x - 3.5, y + 13);
+    }
+    g.stroke({ width: 1, color: 0xdbeafe, alpha: 0.38, cap: "round" });
+  }
+
   private redrawSignalsAndCongestion(): void {
     if (!this.network || !this.scene) return;
     const nodeById = new Map(this.network.nodes.map((n) => [n.id, n]));
     const roadById = new Map(this.network.roads.map((r) => [r.id, r]));
     const sr = 2000;
 
-    // 1. Signals
+    // 1. Signals. Timer/queue Text objects are pooled and updated in place
+    // (no per-snapshot destroy/create churn).
     this.signalsLayer.clear();
-    this.signalTimersContainer.removeChildren().forEach((c) => c.destroy());
+    const seenTimers = new Set<string>();
 
-    const signalMap = new Map<string, Record<string, SignalPhase>>();
+    const signalMap = new Map<string, { phases: Record<string, SignalPhase>; remainingSeconds?: number; phase?: SignalPhase }>();
     if (this.simState?.signals) {
       for (const s of this.simState.signals) {
-        signalMap.set(s.intersectionId, s.approachPhases);
+        signalMap.set(s.intersectionId, {
+          phases: s.approachPhases,
+          remainingSeconds: s.remainingSeconds,
+          phase: s.phase,
+        });
       }
     }
 
@@ -1643,21 +2081,31 @@ export class SceneRenderer {
       const cp = this.latLonToMeters(node.lat, node.lon);
       if (Math.hypot(cp.x, cp.y) > sr) continue;
 
-      const phases = signalMap.get(inter.id) || {};
+      const sigInfo = signalMap.get(inter.id);
+      const phases = sigInfo?.phases || {};
       const lampR = Math.max(0.24, Math.min(0.44, 1.35 / Math.max(2.0, this.pxPerMeter)));
       const lampGap = lampR * 2.25;
 
-      const drawSignalHead = (hx: number, hy: number, phase: SignalPhase, turnPhase?: SignalPhase) => {
-        const boxW = lampR * 2.55;
-        const boxH = lampGap * 3 + lampR * 0.85;
-        // Soft drop shadow + sleek dark signal housing (red top, amber middle, green bottom)
-        this.signalsLayer
-          .roundRect(hx - boxW / 2 + 0.16, hy - boxH / 2 + 0.18, boxW, boxH, lampR * 0.55)
+      // Head faces its approach: housing elongated along the approach axis
+      // (ux, uy = direction of travel), lamps stacked along that axis.
+      const drawSignalHead = (
+        hx: number, hy: number, phase: SignalPhase, ux: number, uy: number, turnPhase?: SignalPhase
+      ) => {
+        const boxW = lampR * 2.55; // across approach
+        const boxH = lampGap * 3 + lampR * 0.85; // along approach
+        const px = -uy;
+        const py = ux;
+        const corner = (along: number, across: number) => [
+          hx + ux * along + px * across,
+          hy + uy * along + py * across,
+        ];
+        const housing = [
+          ...corner(-boxH / 2, -boxW / 2), ...corner(boxH / 2, -boxW / 2),
+          ...corner(boxH / 2, boxW / 2), ...corner(-boxH / 2, boxW / 2),
+        ];
+        this.signalsLayer.poly(housing.map((v, i) => v + (i % 2 === 0 ? 0.16 : 0.18)))
           .fill({ color: 0x09090b, alpha: 0.35 });
-        this.signalsLayer
-          .roundRect(hx - boxW / 2, hy - boxH / 2, boxW, boxH, lampR * 0.55)
-          .fill(0x18181b)
-          .stroke({ width: 0.14, color: 0x52525b });
+        this.signalsLayer.poly(housing).fill(0x18181b).stroke({ width: 0.14, color: 0x52525b });
 
         const bulbs: Array<{ k: SignalPhase; dy: number; on: number; off: number }> = [
           { k: "RED", dy: -lampGap, on: 0xef4444, off: 0x450a0a },
@@ -1665,16 +2113,18 @@ export class SceneRenderer {
           { k: "GREEN", dy: lampGap, on: 0x22c55e, off: 0x052e16 },
         ];
         for (const b of bulbs) {
+          const lx2 = hx + ux * b.dy;
+          const ly2 = hy + uy * b.dy;
           const active = phase === b.k;
           if (active) {
-            this.signalsLayer.circle(hx, hy + b.dy, lampR * 1.55).fill({ color: b.on, alpha: 0.28 });
+            this.signalsLayer.circle(lx2, ly2, lampR * 1.55).fill({ color: b.on, alpha: 0.28 });
           }
-          this.signalsLayer.circle(hx, hy + b.dy, lampR).fill(active ? b.on : b.off);
+          this.signalsLayer.circle(lx2, ly2, lampR).fill(active ? b.on : b.off);
         }
         if (turnPhase) {
           const tColor = turnPhase === "GREEN" ? 0x22c55e : turnPhase === "YELLOW" ? 0xfacc15 : 0xef4444;
-          const ax = hx + boxW / 2 + lampR * 0.85;
-          const ay = hy + lampGap;
+          const ax = hx + px * (boxW / 2 + lampR * 0.85) + ux * lampGap;
+          const ay = hy + py * (boxW / 2 + lampR * 0.85) + uy * lampGap;
           this.signalsLayer.circle(ax, ay, lampR * 0.78).fill(0x18181b).stroke({ width: 0.12, color: 0x52525b });
           this.signalsLayer.circle(ax, ay, lampR * 0.50).fill(tColor);
         }
@@ -1752,7 +2202,7 @@ export class SceneRenderer {
         const head1Y = poleY - ly * 1.1;
         this.signalsLayer.circle(poleX, poleY, 0.42).fill(0x27272a);
         this.signalsLayer.moveTo(poleX, poleY).lineTo(head1X, head1Y).stroke({ width: 0.38, color: 0x3f3f46 });
-        drawSignalHead(head1X, head1Y, phase, turnPhase);
+        drawSignalHead(head1X, head1Y, phase, ux, uy, turnPhase);
 
         // Second 3-lamp head ONLY on the median of divided main-corridor roads (never inside opposite lanes)
         const isDividedMain = road.id.includes("_MAIN_") && !isRing;
@@ -1761,7 +2211,7 @@ export class SceneRenderer {
           const head2X = sx + lx * head2Off;
           const head2Y = sy + ly * head2Off;
           this.signalsLayer.circle(head2X, head2Y, 0.36).fill(0x27272a);
-          drawSignalHead(head2X, head2Y, phase, turnPhase);
+          drawSignalHead(head2X, head2Y, phase, ux, uy, turnPhase);
         }
 
         // Pedestrian signal heads (red/green figure) at left kerb and median/outer edge of zebra crossing
@@ -1775,27 +2225,48 @@ export class SceneRenderer {
 
         if (this.showTimers) {
           const c = phase === "GREEN" ? 0x22c55e : phase === "YELLOW" ? 0xfacc15 : 0xef4444;
-          const t = new Text({
-            text: phase[0],
-            style: new TextStyle({
-              fontFamily: "Inter, system-ui, sans-serif",
-              fontSize: 10,
-              fontWeight: "700",
-              fill: c,
-              stroke: { color: 0x0f172a, width: 2.5 },
-            }),
-          });
-          t.anchor.set(0.5, 1);
-          t.scale.set(0.28);
+          // remainingSeconds is time until the MAIN phase changes: show it
+          // only on approaches currently in that main phase (or green/yellow
+          // when the backend does not send the main phase). Never invent it.
+          const isMainPhase = sigInfo?.phase ? phase === sigInfo.phase : phase !== "RED";
+          const label =
+            isMainPhase && typeof sigInfo?.remainingSeconds === "number"
+              ? `${phase[0]} ${Math.max(0, Math.ceil(sigInfo.remainingSeconds))}s`
+              : phase[0];
+          const key = `${inter.id}:${roadId}`;
+          seenTimers.add(key);
+          let t = this.timerTexts.get(key);
+          if (!t) {
+            t = new Text({
+              text: label,
+              style: new TextStyle({
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: 10,
+                fontWeight: "700",
+                fill: c,
+                stroke: { color: 0x0f172a, width: 2.5 },
+              }),
+            });
+            t.anchor.set(0.5, 1);
+            t.scale.set(0.28);
+            this.timerTexts.set(key, t);
+            this.signalTimersContainer.addChild(t);
+          }
+          if (t.text !== label) t.text = label;
+          t.style.fill = c;
+          t.visible = true;
           t.position.set(head1X, head1Y - 2.6);
-          this.signalTimersContainer.addChild(t);
         }
       }
     }
 
+    for (const [key, t] of this.timerTexts) {
+      if (!seenTimers.has(key)) t.visible = false;
+    }
+
     // 2. Curb Congestion Strip + Queue Labels (off by default)
     this.congestionLayer.clear();
-    this.queueLabelsContainer.removeChildren().forEach((c) => c.destroy());
+    const seenQueues = new Set<string>();
     if (this.showCongestion) {
       const queuedByRoad = new Map<string, number>();
       if (this.simState?.vehicles) {
@@ -1819,22 +2290,35 @@ export class SceneRenderer {
 
         if (q > 0) {
           const mid = pts[Math.floor(pts.length * 0.72)];
-          const lbl = new Text({
-            text: `Q:${q}`,
-            style: new TextStyle({
-              fontFamily: "Inter, system-ui, sans-serif",
-              fontSize: 10,
-              fontWeight: "700",
-              fill: color,
-              stroke: { color: 0x0f172a, width: 3 },
-            }),
-          });
-          lbl.anchor.set(0.5);
-          lbl.scale.set(0.32);
+          seenQueues.add(road.id);
+          let lbl = this.queueTexts.get(road.id);
+          if (!lbl) {
+            lbl = new Text({
+              text: `Q:${q}`,
+              style: new TextStyle({
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: 10,
+                fontWeight: "700",
+                fill: color,
+                stroke: { color: 0x0f172a, width: 3 },
+              }),
+            });
+            lbl.anchor.set(0.5);
+            lbl.scale.set(0.32);
+            this.queueTexts.set(road.id, lbl);
+            this.queueLabelsContainer.addChild(lbl);
+          }
+          const label = `Q:${q}`;
+          if (lbl.text !== label) lbl.text = label;
+          lbl.style.fill = color;
+          lbl.visible = true;
           lbl.position.set(mid.x, mid.y);
-          this.queueLabelsContainer.addChild(lbl);
         }
       }
+    }
+
+    for (const [key, t] of this.queueTexts) {
+      if (!seenQueues.has(key)) t.visible = false;
     }
 
     // 3. Pedestrians (top-down human shapes: shoulders ~0.5 m wide + head + walking sway, no blue dots)
@@ -1896,7 +2380,11 @@ export class SceneRenderer {
       this.callbacks.onFps(fps);
     }
 
+    this.drawRain(now);
     const flashRed = Math.floor(now / 180) % 2 === 0;
+    const darkness = darknessForHour(this.simState?.simHour ?? 9);
+    const raining = this.simState?.activeScenarios?.includes("RAIN") ?? false;
+    const headlightAlpha = Math.min(1, 0.22 + darkness * 0.78 + (raining ? 0.25 : 0));
     this.selectionRing.clear();
     this.collisionBoxesLayer.clear();
     const minW = this.pxPerMeter < 2.8 ? 3.2 / this.pxPerMeter : 0;
@@ -1915,6 +2403,18 @@ export class SceneRenderer {
       const cx = x - cos * halfL;
       const cy = y - sin * halfL;
 
+      // Distinct states: broken-down = amber tint + hazard blink (below),
+      // parked = desaturated/dimmed at the kerb.
+      if (item.data.state === "BROKEN_DOWN") {
+        item.sprite.tint = 0xfbbf24;
+        item.sprite.alpha = 1;
+      } else if (item.data.state === "PARKED") {
+        item.sprite.tint = 0x9ca3af;
+        item.sprite.alpha = 0.82;
+      } else {
+        item.sprite.tint = 0xffffff;
+        item.sprite.alpha = 1;
+      }
       item.sprite.width = Math.max(minW, item.data.length);
       item.sprite.height = Math.max(minW * 0.55, item.data.width);
       item.sprite.position.set(cx, cy);
@@ -1941,6 +2441,11 @@ export class SceneRenderer {
       }
 
       // Headlights at front bumper (x, y)
+      item.hlLeft.alpha = headlightAlpha;
+      item.hlRight.alpha = headlightAlpha;
+      const hlLen = raining || darkness > 0.4 ? 1.7 : 1.05;
+      item.hlLeft.width = hlLen;
+      item.hlRight.width = hlLen;
       item.hlLeft.position.set(x - sin * (-halfW), y + cos * (-halfW));
       item.hlLeft.rotation = heading;
       item.hlRight.position.set(x - sin * halfW, y + cos * halfW);
@@ -1955,6 +2460,20 @@ export class SceneRenderer {
         const ry = y - sin * item.data.length;
         item.blLeft.position.set(rx - sin * (-halfW), ry + cos * (-halfW));
         item.blRight.position.set(rx - sin * halfW, ry + cos * halfW);
+      }
+
+      // Hazard flashers for broken-down vehicles (both sides, amber ring)
+      if (item.data.state === "BROKEN_DOWN" && Math.floor(now / 380) % 2 === 0) {
+        for (const lat of [-item.data.width * 0.46, item.data.width * 0.46]) {
+          this.selectionRing
+            .circle(x - cos * 0.3 - sin * lat, y - sin * 0.3 + cos * lat, 0.34)
+            .fill(0xf59e0b);
+        }
+        this.selectionRing.circle(cx, cy, Math.max(item.data.length, item.data.width) * 0.66).stroke({
+          width: 0.3,
+          color: 0xf59e0b,
+          alpha: 0.8,
+        });
       }
 
       // Turn indicator blinker (LEFT / RIGHT)
@@ -1997,6 +2516,14 @@ export class SceneRenderer {
     this.world.scale.set(this.pxPerMeter);
     this.world.position.set(w / 2 - this.camX * this.pxPerMeter, h / 2 - this.camY * this.pxPerMeter);
 
+    // Cull static tiles outside the viewport (with a small margin).
+    const halfWm = w / 2 / this.pxPerMeter + 60;
+    const halfHm = h / 2 / this.pxPerMeter + 60;
+    for (const t of this.tileSprites) {
+      t.sprite.visible =
+        t.x1 >= this.camX - halfWm && t.x0 <= this.camX + halfWm &&
+        t.y1 >= this.camY - halfHm && t.y0 <= this.camY + halfHm;
+    }
     const invScale = 1 / Math.max(0.45, this.pxPerMeter);
     for (const entry of this.labelEntries) {
       entry.obj.visible = this.pxPerMeter >= entry.minZoom;
@@ -2007,15 +2534,38 @@ export class SceneRenderer {
   }
 
   private attachInteractions(canvas: HTMLCanvasElement): void {
-    canvas.addEventListener("pointerdown", (e) => {
+    const onPointerDown = (e: PointerEvent) => {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activePointers.size === 2) {
+        const [a, b] = [...this.activePointers.values()];
+        this.pinchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+        this.dragMoved = true; // suppress click-select after a pinch
+        this.callbacks.onStopFollow();
+      }
       this.dragging = true;
-      this.dragMoved = false;
+      if (this.activePointers.size === 1) this.dragMoved = false;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-    });
+    };
 
-    window.addEventListener("pointermove", (e) => {
-      if (!this.dragging) return;
+    const onPointerMove = (e: PointerEvent) => {
+      if (!this.dragging || !this.activePointers.has(e.pointerId)) return;
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.activePointers.size === 2) {
+        // Pinch zoom anchored at the pinch midpoint.
+        const [a, b] = [...this.activePointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (this.pinchDistance > 0 && dist > 0) {
+          const rect = canvas.getBoundingClientRect();
+          this.zoomAtPoint((a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top, dist / this.pinchDistance);
+        }
+        this.pinchDistance = dist;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        return;
+      }
+
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       if (Math.hypot(dx, dy) > 3) {
@@ -2028,12 +2578,22 @@ export class SceneRenderer {
       this.camY -= dy / this.pxPerMeter;
       this.clampCamera();
       this.updateCameraTransform();
-    });
+    };
 
-    window.addEventListener("pointerup", (e) => {
+    const endPointer = (e: PointerEvent, cancelled: boolean) => {
+      const wasPinching = this.activePointers.size >= 2;
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) this.pinchDistance = 0;
       if (!this.dragging) return;
+      if (this.activePointers.size > 0) {
+        // One finger remains: continue dragging from it without a jump.
+        const [remaining] = [...this.activePointers.values()];
+        this.lastPointerX = remaining.x;
+        this.lastPointerY = remaining.y;
+        return;
+      }
       this.dragging = false;
-      if (!this.dragMoved) {
+      if (!cancelled && !wasPinching && !this.dragMoved) {
         const rect = canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
@@ -2050,16 +2610,46 @@ export class SceneRenderer {
         }
         this.callbacks.onSelectVehicle(bestId);
       }
-    });
+    };
+    const onPointerUp = (e: PointerEvent) => endPointer(e, false);
+    const onPointerCancel = (e: PointerEvent) => endPointer(e, true);
 
-    canvas.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        this.zoomBy(e.deltaY < 0 ? 1.12 : 0.89);
-      },
-      { passive: false }
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      // Cursor-anchored zoom: the world point under the cursor stays put.
+      this.zoomAtPoint(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.12 : 0.89);
+    };
+
+    canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+
+    this.detachInteractions = () => {
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      canvas.removeEventListener("wheel", onWheel);
+    };
+  }
+
+  private zoomAtPoint(screenX: number, screenY: number, factor: number): void {
+    const w = this.host.clientWidth || 800;
+    const h = this.host.clientHeight || 600;
+    const worldX = (screenX - w / 2) / this.pxPerMeter + this.camX;
+    const worldY = (screenY - h / 2) / this.pxPerMeter + this.camY;
+    this.pxPerMeter = Math.max(
+      this.minPxPerMeter,
+      Math.min(this.maxPxPerMeter, this.pxPerMeter * factor)
     );
+    this.camX = worldX - (screenX - w / 2) / this.pxPerMeter;
+    this.camY = worldY - (screenY - h / 2) / this.pxPerMeter;
+    this.clampCamera();
+    this.updateCameraTransform();
+    this.callbacks.onCameraZoomChange(this.pxPerMeter);
   }
 
   private getConnectors(): JunctionConnector[] {
