@@ -134,9 +134,14 @@ public final class PedestrianManager {
             }
             double jaywalkProb = BASE_JAYWALK_PROBABILITY + 0.10 * (chaos.getChaosLevel() / 100.0);
             boolean jaywalk = random.nextDouble() < jaywalkProb;
+            // Zebra centre = stop line + 3.0 m downstream (painted stripes
+            // run 1.2-4.8 m past the stop bar), so people cross on the
+            // painted zebra at every junction, including Karwan Bazar
+            // whose stop-line setback is much larger than the default.
+            double zebraPos = road.getLengthMeters() - road.getStopLineBufferMeters() + 3.0;
             double pos = jaywalk
                     ? 25.0 + random.nextDouble() * Math.max(10.0, road.getLengthMeters() - 50.0)
-                    : Math.max(5.0, road.getLengthMeters() - 9.5 + (random.nextDouble() - 0.5) * 2.2);
+                    : Math.max(5.0, zebraPos + (random.nextDouble() - 0.5) * 1.6);
             double halfW = (road.getLanes() * Vehicle.LANE_WIDTH_METERS) / 2.0;
             double dir = random.nextBoolean() ? 1.0 : -1.0;
             double initLat = -dir * (halfW + 0.4);

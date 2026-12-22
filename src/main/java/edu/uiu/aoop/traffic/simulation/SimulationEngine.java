@@ -1207,7 +1207,7 @@ public class SimulationEngine {
             // queues there; when the conflict clears it discharges at once.
             double distToStopLine = (road.getLengthMeters() - road.getStopLineBufferMeters())
                     - vehicle.getPositionAlongRoad();
-            if (guardHold && !myInside && !guardYieldSameRoad && !guardActualOverlap && distToStopLine > 1.0) {
+            if (guardHold && !myInside && !guardYieldSameRoad && !guardActualOverlap && distToStopLine > 0.2) {
                 guardHold = false;
                 guardConvertedToStopLine = true;
                 phase = SignalPhase.RED;
@@ -1253,7 +1253,9 @@ public class SimulationEngine {
                     // Clear the box even if the phase turned red while stuck
                     // in it; entering traffic still guard-yields to this body.
                     phase = SignalPhase.GREEN;
-                    downstreamClear = true;
+                    // Keep downstreamClear as measured: escape must not
+                    // send the vehicle into a blocked exit to stop on
+                    // the zebra/box; it waits before the stop line.
                 }
             }
             if (downstreamClear && phase == SignalPhase.RED
