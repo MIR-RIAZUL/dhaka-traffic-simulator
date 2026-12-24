@@ -271,7 +271,9 @@ public final class PedestrianManager {
             if (pointInBody(current[0], current[1], pose, v, 0.10)) {
                 insideVehicle = v;
             }
-            if (pointInBody(candidate[0], candidate[1], pose, v, 0.20)) {
+            // 0.35 m body margin: people wait/detour clear of the body
+            // instead of stepping into its edge (rush ped-overlap 297->109).
+            if (pointInBody(candidate[0], candidate[1], pose, v, 0.35)) {
                 blocker = v;
                 break;
             }
