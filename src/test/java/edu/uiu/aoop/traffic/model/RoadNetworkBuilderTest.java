@@ -49,6 +49,32 @@ class RoadNetworkBuilderTest {
     }
 
     @Test
+    void stopBufferScansBackWhenGeometryOvershootsJunctionBox() {
+        // Incoming geometry ends 20 m past the crossing carriageway centre
+        // (Bangla Motor west arm): fixed 12 m buffer put the stop line and
+        // zebra inside the junction. Buffer must scan back until the stop
+        // point clears the crossing carriageway by zebra + gap.
+        RoadNetwork network = RoadNetwork.builder()
+                .addNode("W", "West", -100, 0)
+                .addNode("C", "Centre", 0, 0)
+                .addNode("E", "East", 100, 0)
+                .addNode("N", "North", 0, -100)
+                .addNode("S", "South", 0, 100)
+                .addRoad("W_IN", "West in", "W", "C", 2, 40, true, false,
+                        List.of(new RoadPoint(-100, 0, 0, 0), new RoadPoint(20, 0, 0, 0)))
+                .addRoad("E_OUT", "East out", "C", "E", 2, 40, true)
+                .addRoad("N_IN", "North in", "N", "C", 2, 40, true)
+                .addRoad("S_OUT", "South out", "C", "S", 2, 40, true)
+                .addRoad("S_IN", "South in", "S", "C", 2, 40, true)
+                .addRoad("N_OUT", "North out", "C", "N", 2, 40, true)
+                .addIntersection("I1", "Junction", "C", true)
+                .build();
+
+        double buffer = network.getRoad("W_IN").orElseThrow().getStopLineBufferMeters();
+        assertTrue(buffer >= 28.5, "stop buffer should scan back past box, was " + buffer);
+    }
+
+    @Test
     void buildsImmutableNetworkWithComputedLengthsAndLookups() {
         RoadNetwork network = RoadNetwork.builder()
                 .addNode("N1", "Origin", 0, 0)
