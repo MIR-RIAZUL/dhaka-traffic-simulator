@@ -139,6 +139,7 @@ public class SimulationEngine {
     private String brokenBusId = null;
     /** True while the broken-down bus is waiting for a clear spawn slot. */
     private boolean pendingBrokenBus = false;
+    private int pendingAmbulanceDispatches = 0;
     /** True once the bus has spawned for the current scenario activation (one-shot). */
     private boolean brokenBusSpawnedForActivation = false;
     private long tickCount = 0;
@@ -336,6 +337,7 @@ public class SimulationEngine {
         lastError = null;
         brokenBusId = null;
         pendingBrokenBus = false;
+        pendingAmbulanceDispatches = 0;
         brokenBusSpawnedForActivation = false;
         vehicles.clear();
         glideEntries.clear();
@@ -682,6 +684,7 @@ public class SimulationEngine {
 
     private void removeBrokenDownBus() {
         pendingBrokenBus = false;
+        pendingAmbulanceDispatches = 0;
         brokenBusSpawnedForActivation = false;
         if (brokenBusId != null) {
             vehicles.removeIf(v -> v.getId().equals(brokenBusId));
@@ -723,35 +726,61 @@ public class SimulationEngine {
         return enabled;
     }
 
+    /** Result of an ambulance dispatch request: dispatched now, or queued for auto-retry. */
+    public record AmbulanceDispatch(String status, String message, VehicleSnapshot ambulance) {}
+
     /**
-     * Dispatches an ambulance only into a lane with real entry clearance;
-     * returns null (and logs why) when every entry lane is blocked, instead
-     * of spawning overlapped into a queue.
+     * Dispatches an ambulance into the clearest entry lane (both through
+     * entries, every lane). If every entry is blocked by a queue right now,
+     * the dispatch is queued and retried every tick until a lane clears --
+     * it never fails with a conflict and never spawns overlapped into a
+     * queue. In a jam the ambulance then queues behind traffic as usual.
      */
-    public synchronized VehicleSnapshot spawnAmbulance() {
-        String entryRoadId = spawner.ambulanceEntryRoadId();
-        Road entryRoad = entryRoadId != null ? network.getRoad(entryRoadId).orElse(null) : null;
-        if (entryRoad == null) {
-            return null;
+    public synchronized AmbulanceDispatch spawnAmbulance() {
+        VehicleSnapshot ambulance = trySpawnAmbulance();
+        if (ambulance != null) {
+            return new AmbulanceDispatch("DISPATCHED", "Ambulance dispatched.", ambulance);
         }
+        if (pendingAmbulanceDispatches >= 3) {
+            return new AmbulanceDispatch("QUEUED",
+                    "Ambulances already queued: entry lanes are jammed, they will enter as soon as a lane clears.",
+                    null);
+        }
+        pendingAmbulanceDispatches++;
+        logEvent("Ambulance dispatch queued: entry lanes blocked, auto-retrying");
+        return new AmbulanceDispatch("QUEUED",
+                "Entry lanes are jammed right now; ambulance queued and will enter automatically as soon as a lane clears.",
+                null);
+    }
+
+    public synchronized int getPendingAmbulanceDispatches() {
+        return pendingAmbulanceDispatches;
+    }
+
+    private VehicleSnapshot trySpawnAmbulance() {
         spatialGrid.rebuild(vehicles);
-        int preferredLane = Math.max(0, entryRoad.getLanes() - 1);
-        for (int attempt = 0; attempt < entryRoad.getLanes(); attempt++) {
-            int lane = (preferredLane + attempt) % entryRoad.getLanes();
-            Vehicle ambulance = spawner.spawnAmbulanceOnLane(lane);
-            if (ambulance == null) {
-                return null;
+        for (List<String> route : spawner.ambulanceRoutes()) {
+            Road entryRoad = network.getRoad(route.get(0)).orElse(null);
+            if (entryRoad == null) {
+                continue;
             }
-            ambulance.ensureLateralInitialized(entryRoad);
-            if (spatialGrid.hasSpawnClearance(ambulance)) {
-                updateVehicleCoordinates(ambulance);
-                vehicles.add(ambulance);
-                spatialGrid.addOnRoad(ambulance);
-                logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
-                return toSnapshot(ambulance);
+            int preferredLane = Math.max(0, entryRoad.getLanes() - 1);
+            for (int attempt = 0; attempt < entryRoad.getLanes(); attempt++) {
+                int lane = (preferredLane + attempt) % entryRoad.getLanes();
+                Vehicle ambulance = spawner.spawnAmbulanceOnRoute(route, lane);
+                if (ambulance == null) {
+                    continue;
+                }
+                ambulance.ensureLateralInitialized(entryRoad);
+                if (spatialGrid.hasSpawnClearance(ambulance)) {
+                    updateVehicleCoordinates(ambulance);
+                    vehicles.add(ambulance);
+                    spatialGrid.addOnRoad(ambulance);
+                    logEvent("Emergency Ambulance dispatched (" + ambulance.getId() + ")");
+                    return toSnapshot(ambulance);
+                }
             }
         }
-        logEvent("Ambulance dispatch blocked: no clear entry lane on " + entryRoadId);
         return null;
     }
 
@@ -797,6 +826,11 @@ public class SimulationEngine {
             if (v.getState() == WaitingState.INSTANCE) {
                 queuesByApproach.merge(v.getCurrentRoadId(), 1, Integer::sum);
             }
+        }
+
+        // 1a. Queued ambulance dispatch retries each tick until an entry clears.
+        while (pendingAmbulanceDispatches > 0 && trySpawnAmbulance() != null) {
+            pendingAmbulanceDispatches--;
         }
 
         // 1b. Broken-down bus waiting for a clear slot retries each tick.

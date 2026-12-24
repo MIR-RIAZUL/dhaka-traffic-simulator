@@ -252,7 +252,7 @@ export function TopBar() {
           onClick={() =>
             api
               .spawnAmbulance()
-              .then(() => pushToast("info", "Ambulance dispatched."))
+              .then((r) => pushToast("info", r.message))
               .catch(fail("Ambulance dispatch"))
           }
         >
