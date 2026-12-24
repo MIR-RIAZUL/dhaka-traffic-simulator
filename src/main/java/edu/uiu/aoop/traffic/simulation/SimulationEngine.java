@@ -939,8 +939,12 @@ public class SimulationEngine {
                     ? SignalPhase.RED
                     : (signal != null ? signal.getPhaseForApproach(road.getId()) : SignalPhase.GREEN);
 
-            // Karwan Bazar roundabout entry yielding when not under police override
+            // Karwan Bazar roundabout entry yielding when not under police
+            // override. Ambulances are exempt: with a preempted green and a
+            // clear ring they must not sit at the zebra; the collision
+            // guard below still holds them on any actual body conflict.
             if (phase == SignalPhase.GREEN && kbNode != null && signal != null
+                    && vehicle.getType() != VehicleType.AMBULANCE
                     && ("I2".equals(signal.getIntersectionId()) || "I_KARWAN_BAZAR".equals(signal.getIntersectionId()))
                     && !signal.isPoliceOverrideActive()
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 30.0) {

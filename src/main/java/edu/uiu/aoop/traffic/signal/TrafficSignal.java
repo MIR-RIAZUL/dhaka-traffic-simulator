@@ -59,8 +59,6 @@ public final class TrafficSignal {
     private boolean policeReleasesMain;
     /** Approach group an ambulance asked to preempt to, served via yellow/all-red. */
     private CycleStage pendingPreemptStage;
-    /** Seconds until another preemption may interrupt the cycle again. */
-    private double preemptCooldownSeconds;
     /** Seconds the preempted green is held before normal timing resumes. */
     private double preemptHoldSeconds;
 
@@ -97,7 +95,8 @@ public final class TrafficSignal {
                     applyPoliceOverridePhases();
                     return;
                 }
-            } else if (random.nextDouble() < 0.0015 * dt) {
+            } else if (pendingPreemptStage == null && preemptHoldSeconds <= 0.0
+                    && random.nextDouble() < 0.0015 * dt) {
                 // Occasional DMP police hand-control override (8 to 15 seconds)
                 policeOverrideActive = true;
                 policeOverrideRemainingSeconds = 8.0 + random.nextDouble() * 7.0;
@@ -106,7 +105,6 @@ public final class TrafficSignal {
                 return;
             }
         }
-        preemptCooldownSeconds = Math.max(0.0, preemptCooldownSeconds - dt);
         if (preemptHoldSeconds > 0.0) {
             // Hold the preempted green briefly; the stage timer keeps
             // counting so the displayed countdown stays truthful, but the
@@ -122,12 +120,17 @@ public final class TrafficSignal {
                 advanceTimer(dt);
                 return;
             }
-            // Serve through yellow -> all-red -> ... -> target green,
-            // never flipping a conflicting approach straight to green.
+            // Serve directly: current green (min 2s) -> its yellow -> all-red
+            // -> target green, skipping intermediate approach greens. The
+            // old stage-by-stage walk gave every other direction a 3s green
+            // first, so an ambulance at Karwan Bazar east could sit at red
+            // ~20s with the roundabout empty. Conflicting traffic still
+            // gets yellow + all-red clearance, never a straight flip.
             advanceTimer(dt);
-            double limit = stage.isGreen() ? 3.0 : stage.isYellow() ? 3.0 : 1.5;
+            double limit = stage.isGreen() || stage.isYellow() ? 2.0 : 1.0;
             if (elapsedInStageSeconds >= limit) {
-                transitionTo(stage.next());
+                boolean allRed = !stage.isGreen() && !stage.isYellow();
+                transitionTo(allRed ? pendingPreemptStage : stage.next());
             }
             return;
         }
@@ -160,6 +163,13 @@ public final class TrafficSignal {
         if (target == null) {
             return;
         }
+        // An ambulance outranks DMP police hand-control: end the override
+        // so its approach can be served instead of waiting it out at red.
+        if (policeOverrideActive) {
+            policeOverrideActive = false;
+            policeOverrideRemainingSeconds = 0.0;
+            applyStagePhases();
+        }
         if (pendingPreemptStage != null || preemptHoldSeconds > 0.0) {
             return;
         }
@@ -170,11 +180,11 @@ public final class TrafficSignal {
             preemptHoldSeconds = 10.0;
             return;
         }
-        if (preemptCooldownSeconds > 0.0) {
-            return;
-        }
+        // No cooldown gate: it made a second ambulance (or the same one at
+        // the next junction approach) wait out a full red cycle even with
+        // the way clear. Idempotent pending/hold above already stops the
+        // every-tick calls from freezing or resetting the countdown.
         pendingPreemptStage = target;
-        preemptCooldownSeconds = 20.0;
     }
 
     public SignalPhase getPhaseForApproach(String roadId) {
@@ -263,7 +273,7 @@ public final class TrafficSignal {
             return Math.max(0.0, preemptHoldSeconds);
         }
         if (pendingPreemptStage != null) {
-            double stageLimit = stage.isGreen() || stage.isYellow() ? 3.0 : 1.5;
+            double stageLimit = stage.isGreen() || stage.isYellow() ? 2.0 : 1.0;
             return Math.max(0.0, stageLimit - elapsedInStageSeconds);
         }
         double duration = strategy.stageDurationSeconds(this);
