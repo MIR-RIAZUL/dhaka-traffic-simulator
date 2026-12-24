@@ -2375,9 +2375,9 @@ export class SceneRenderer {
         this.signalsLayer.poly(housing).fill(0x18181b).stroke({ width: 0.14, color: 0x52525b });
 
         const bulbs: Array<{ k: SignalPhase; dy: number; on: number; off: number }> = [
-          { k: "RED", dy: -lampGap, on: 0xef4444, off: 0x450a0a },
-          { k: "YELLOW", dy: 0, on: 0xfacc15, off: 0x422006 },
-          { k: "GREEN", dy: lampGap, on: 0x22c55e, off: 0x052e16 },
+          { k: "RED", dy: -lampGap, on: 0xef4444, off: 0x27272a },
+          { k: "YELLOW", dy: 0, on: 0xfacc15, off: 0x27272a },
+          { k: "GREEN", dy: lampGap, on: 0x22c55e, off: 0x27272a },
         ];
         for (const b of bulbs) {
           const lx2 = hx + ux * b.dy;
@@ -2452,7 +2452,6 @@ export class SceneRenderer {
         // Left-hand kerb normal in LHT Dhaka traffic (screen Y is South)
         const lx = uy;
         const ly = -ux;
-        const isRing = inter.id === "I2" || inter.id === "I_KARWAN_BAZAR";
         // Signal at the exact backend stop line (arc-length sample).
         const stopDist = road.stopLineBufferMeters ?? setbackByRoadId.get(roadId) ?? 12.0;
         let walked = 0; let sx = pEnd.x; let sy = pEnd.y;
@@ -2481,31 +2480,18 @@ export class SceneRenderer {
         this.signalsLayer.moveTo(poleX, poleY).lineTo(head1X, head1Y).stroke({ width: 0.38, color: 0x3f3f46 });
         drawSignalHead(head1X, head1Y, phase, ux, uy, turnPhase);
 
-        // Second 3-lamp head ONLY on the median of divided main-corridor roads (never inside opposite lanes)
-        const isDividedMain = road.id.includes("_MAIN_") && !isRing;
-        if (isDividedMain) {
-          const head2Off = -(rw / 2 + 0.9);
-          const head2X = sx + lx * head2Off;
-          const head2Y = sy + ly * head2Off;
-          this.signalsLayer.circle(head2X, head2Y, 0.36).fill(0x27272a);
-          drawSignalHead(head2X, head2Y, phase, ux, uy, turnPhase);
-        }
-
         // Pedestrian signal heads (red/green figure) at left kerb and median/outer edge of zebra crossing
-        const pedGreen = phase === "RED";
+        const pedGreen = phase === "RED" && Object.values(phases).some((ph) => ph === "GREEN");
         const zx = sx + ux * 3.0;
         const zy = sy + uy * 3.0;
         drawPedHead(zx + lx * (rw / 2 + 1.7), zy + ly * (rw / 2 + 1.7), pedGreen);
-        if (isDividedMain) {
-          drawPedHead(zx - lx * (rw / 2 + 0.9), zy - ly * (rw / 2 + 0.9), pedGreen);
-        }
 
         if (this.showTimers) {
           const c = phase === "GREEN" ? 0x22c55e : phase === "YELLOW" ? 0xfacc15 : 0xef4444;
           // remainingSeconds is time until the MAIN phase changes: show it
           // only on approaches currently in that main phase (or green/yellow
           // when the backend does not send the main phase). Never invent it.
-          const isMainPhase = sigInfo?.phase ? phase === sigInfo.phase : phase !== "RED";
+          const isMainPhase = phase === "GREEN" || phase === "YELLOW";
           const label =
             isMainPhase && typeof sigInfo?.remainingSeconds === "number"
               ? `${phase[0]} ${Math.max(0, Math.ceil(sigInfo.remainingSeconds))}s`

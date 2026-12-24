@@ -10,7 +10,7 @@ import java.util.Map;
  * when the plan is installed) produced by the recommendation optimiser.
  *
  * <p>Intersections missing from the plan fall back to the documented fixed
- * timings (55s main / 35s cross), so a partial plan is still safe. Yellow
+ * timings (80s main / 50s cross, split per direction), so a partial plan is still safe. Yellow
  * (3s) and all-red (2s) are never shortened: they are safety intervals, not
  * optimisation variables.
  */
@@ -62,10 +62,10 @@ public final class RecommendedSignalStrategy implements SignalStrategy {
     @Override
     public double stageDurationSeconds(TrafficSignal signal) {
         return switch (signal.getStage()) {
-            case MAIN_GREEN -> mainGreenSeconds(signal.getIntersectionId());
-            case CROSS_GREEN -> crossGreenSeconds(signal.getIntersectionId());
-            case MAIN_YELLOW, CROSS_YELLOW -> FixedTimeStrategy.YELLOW_SEC;
-            case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> FixedTimeStrategy.ALL_RED_SEC;
+            case MAIN_GREEN, MAIN2_GREEN -> mainGreenSeconds(signal.getIntersectionId()) / 2.0;
+            case CROSS_GREEN, CROSS2_GREEN -> crossGreenSeconds(signal.getIntersectionId()) / 2.0;
+            case MAIN_YELLOW, MAIN2_YELLOW, CROSS_YELLOW, CROSS2_YELLOW -> FixedTimeStrategy.YELLOW_SEC;
+            default -> FixedTimeStrategy.ALL_RED_SEC;
         };
     }
 
@@ -78,13 +78,6 @@ public final class RecommendedSignalStrategy implements SignalStrategy {
     }
 
     private static CycleStage nextStage(CycleStage stage) {
-        return switch (stage) {
-            case MAIN_GREEN -> CycleStage.MAIN_YELLOW;
-            case MAIN_YELLOW -> CycleStage.ALL_RED_TO_CROSS;
-            case ALL_RED_TO_CROSS -> CycleStage.CROSS_GREEN;
-            case CROSS_GREEN -> CycleStage.CROSS_YELLOW;
-            case CROSS_YELLOW -> CycleStage.ALL_RED_TO_MAIN;
-            case ALL_RED_TO_MAIN -> CycleStage.MAIN_GREEN;
-        };
+        return stage.next();
     }
 }

@@ -431,24 +431,23 @@ public class SimulationEngine {
     }
 
     private void applyGreenWaveOffset(TrafficSignal signal, RecommendedSignalStrategy.Timing timing) {
-        double main = timing.mainGreenSeconds();
-        double cross = timing.crossGreenSeconds();
-        double cycle = main + cross + 10.0; // + 2x(3s yellow + 2s all-red)
-        // Phase position so main green starts offsetSeconds from now.
+        double main = timing.mainGreenSeconds() / 2.0;
+        double cross = timing.crossGreenSeconds() / 2.0;
+        // 12 stages: each direction green split, 3s yellow + 2s all-red each.
+        double cycle = 2.0 * (main + cross) + 20.0;
         double position = (cycle - (timing.offsetSeconds() % cycle)) % cycle;
-        if (position < main) {
-            signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, position);
-        } else if (position < main + 3.0) {
-            signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_YELLOW, position - main);
-        } else if (position < main + 5.0) {
-            signal.setStageElapsed(TrafficSignal.CycleStage.ALL_RED_TO_CROSS, position - main - 3.0);
-        } else if (position < main + 5.0 + cross) {
-            signal.setStageElapsed(TrafficSignal.CycleStage.CROSS_GREEN, position - main - 5.0);
-        } else if (position < main + 8.0 + cross) {
-            signal.setStageElapsed(TrafficSignal.CycleStage.CROSS_YELLOW, position - main - 5.0 - cross);
-        } else {
-            signal.setStageElapsed(TrafficSignal.CycleStage.ALL_RED_TO_MAIN, position - main - 8.0 - cross);
+        TrafficSignal.CycleStage[] stages = TrafficSignal.CycleStage.values();
+        for (TrafficSignal.CycleStage stage : stages) {
+            double duration = stage.isGreen()
+                    ? (stage.name().startsWith("MAIN") ? main : cross)
+                    : stage.isYellow() ? 3.0 : 2.0;
+            if (position < duration) {
+                signal.setStageElapsed(stage, position);
+                return;
+            }
+            position -= duration;
         }
+        signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, 0.0);
     }
 
     public synchronized void setTrafficProfile(TrafficProfile profile) {

@@ -290,7 +290,12 @@ public abstract class Vehicle {
 
         if (!currentRoad.getId().equals(decidedSignalRoadId)) {
             decidedSignalRoadId = currentRoad.getId();
-            double compliance = Math.max(0.35, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance());
+            // Long vehicles never run a red: a bus/ambulance entering
+            // against a conflicting green is what stopped diagonal in
+            // the box. Others keep only a rare chaos violation.
+            double compliance = (type == VehicleType.BUS || type == VehicleType.AMBULANCE)
+                    ? 1.0
+                    : Math.max(0.97, driverStyle.getRedLightComplianceProbability() - chaos.getRedLightRunChance() * 0.1);
             decidedRunRedLight = random.nextDouble() > compliance;
         }
 
