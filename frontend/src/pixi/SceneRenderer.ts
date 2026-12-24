@@ -1186,6 +1186,55 @@ export class SceneRenderer {
         set.add(c.movement);
       }
 
+      // Divider/marking trim at a junction end: scan from the geometry
+      // end until clear of crossing carriageways by zebra + gap (5.3 m),
+      // mirroring the backend stop-line buffer. Fixed 17 m trims left
+      // divider and yellow lines running through the junction box and
+      // across the zebra where geometry overshoots into the box.
+      const junctionTrim = (road: NetworkRoad, atStart: boolean): number => {
+        const nodeId = atStart ? road.fromNodeId : road.toNodeId;
+        const pts = roadPtsMap.get(road.id) || this.getRoadMeterPoints(road, nodeById);
+        if (pts.length < 2) return 17.0;
+        const total = pts.reduce((s, p, i) => i === 0 ? 0 : s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y), 0);
+        const dirAt = (r: NetworkRoad, end: boolean) => {
+          const rp = roadPtsMap.get(r.id) || this.getRoadMeterPoints(r, nodeById);
+          if (rp.length < 2) return { ux: 1, uy: 0 };
+          const a = end ? rp[rp.length - 2] : rp[0];
+          const b = end ? rp[rp.length - 1] : rp[1];
+          const len = Math.max(1e-6, Math.hypot(b.x - a.x, b.y - a.y));
+          return { ux: (b.x - a.x) / len, uy: (b.y - a.y) / len };
+        };
+        const myDir = dirAt(road, !atStart);
+        const cross = (this.network?.roads || []).filter((o) => {
+          if (o.id === road.id) return false;
+          if (o.fromNodeId !== nodeId && o.toNodeId !== nodeId) return false;
+          const od = dirAt(o, o.toNodeId === nodeId);
+          return Math.abs(myDir.ux * od.ux + myDir.uy * od.uy) < 0.65;
+        });
+        if (cross.length === 0) return 3.0;
+        const distTo = (px: number, py: number, rp: Array<{ x: number; y: number }>) => {
+          let best = Infinity;
+          for (let i = 0; i < rp.length - 1; i++) {
+            const a = rp[i]; const b = rp[i + 1];
+            const dx = b.x - a.x; const dy = b.y - a.y;
+            const len2 = dx * dx + dy * dy;
+            const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0;
+            best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+          }
+          return best;
+        };
+        for (let d = 6.0; d <= 60.0; d += 1.0) {
+          const sp = sampleAtDist(pts, atStart ? d : total - d);
+          let clearance = Infinity;
+          for (const o of cross) {
+            const rp = roadPtsMap.get(o.id) || this.getRoadMeterPoints(o, nodeById);
+            clearance = Math.min(clearance, distTo(sp.x, sp.y, rp) - (o.lanes * laneW / 2 + shoulder));
+          }
+          if (clearance >= 5.3) return d;
+        }
+        return 60.0;
+      };
+
       if (this.showLanes) {
         ctx.lineCap = "butt";
         ctx.lineJoin = "round";
@@ -1204,7 +1253,11 @@ export class SceneRenderer {
           ctx.stroke();
 
           // Yellow double centre line (0.12 m each) on two-way roads without a median
-          const isDividedCorridor = road.id.includes("_MAIN_") || road.id.includes("_CROSS_");
+          // Cross arms (_IN/_OUT pairs) are divided too: the concrete
+          // divider below replaces a yellow centre line, which otherwise
+          // ran through the junction box and across the zebra.
+          const isDividedCorridor = road.id.includes("_MAIN_") || road.id.includes("_CROSS_")
+            || road.id.endsWith("_IN") || road.id.endsWith("_OUT");
           if (!isDividedCorridor && (road.id.endsWith("_IN") || road.id.endsWith("_OUT"))) {
             ctx.strokeStyle = "rgba(234, 179, 8, 0.88)";
             ctx.lineWidth = minMarkingW(0.12);
@@ -1223,8 +1276,10 @@ export class SceneRenderer {
             || (road.id.endsWith("_IN") && !road.id.includes("_MAIN_"));
           if (isDividerRoad) {
             const junctionNodes = new Set(this.network.intersections.map((i) => i.nodeId));
-            const startTrim = junctionNodes.has(road.fromNodeId) ? 17.0 : 3.0;
-            const endTrim = junctionNodes.has(road.toNodeId) ? 17.0 : 3.0;
+            const startTrim = junctionNodes.has(road.fromNodeId) ? junctionTrim(road, true) : 3.0;
+            const endTrim = junctionNodes.has(road.toNodeId)
+              ? Math.max(junctionTrim(road, false), (road.stopLineBufferMeters ?? 0) - 0.5)
+              : 3.0;
             const medPts = trimPolyline(offsetPolyline(pts, -innerW / 2 - 0.95), startTrim, endTrim);
             if (medPts.length >= 2) {
               ctx.setLineDash([]);
@@ -1396,7 +1451,7 @@ export class SceneRenderer {
           ctx.lineTo(sx + nx * (rw / 2 + 0.15), sy + ny * (rw / 2 + 0.15));
           ctx.stroke();
           ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
-          ctx.lineWidth = minMarkingW(0.62);
+          ctx.lineWidth = minMarkingW(0.8);
           ctx.beginPath();
           ctx.moveTo(sx - nx * (rw / 2 + 0.15), sy - ny * (rw / 2 + 0.15));
           ctx.lineTo(sx + nx * (rw / 2 + 0.15), sy + ny * (rw / 2 + 0.15));
