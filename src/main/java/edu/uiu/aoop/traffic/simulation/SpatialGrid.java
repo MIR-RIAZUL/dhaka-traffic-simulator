@@ -107,12 +107,20 @@ public final class SpatialGrid {
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
         // Require room to clear the exit zebra and join the exit queue
-        // without stopping in the box. Any-lane check: turning traffic
-        // merges across exit lanes, so a queue tail in a neighbouring
-        // exit lane still blocks the box (Farmgate/Shahbag spillback).
-        double needed = candidate.getLength() + 17.0;
+        // without stopping in the box. Lane-aware: only a slow vehicle
+        // whose body overlaps the candidate's target exit lane blocks
+        // entry. The old any-lane check froze a whole green phase when
+        // a neighbouring exit lane had a slow queue tail, even with the
+        // candidate's own lane completely clear (green but not going).
+        // Ambulance needs only room to clear the zebra, not a full
+        // queue-join gap, so it is not held on the crossing on green.
+        double needed = candidate.getLength()
+                + (candidate.getType() == edu.uiu.aoop.traffic.vehicle.VehicleType.AMBULANCE ? 6.0 : 8.0);
         for (Vehicle other : onNext) {
-            if ((other.getPositionAlongRoad() - other.getLength()) < needed
+            boolean laneOverlap = Math.abs(other.getLateralOffsetMeters() - targetLat)
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.4;
+            if (laneOverlap
+                    && (other.getPositionAlongRoad() - other.getLength()) < needed
                     && other.getSpeed() < 3.0) {
                 return false;
             }

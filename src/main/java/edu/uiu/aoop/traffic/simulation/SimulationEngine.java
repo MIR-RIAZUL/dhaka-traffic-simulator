@@ -1236,8 +1236,8 @@ public class SimulationEngine {
                 double held = guardHeldSeconds.merge(vehicle.getId(), dt, Double::sum);
                 boolean signalGreen = signal != null
                         && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
-                if (held > (greenStarved && !guardHold ? 12.0 : 8.0)
-                        && (myInside || distToStopLine < 0.0 || (signalGreen && downstreamClear))
+                if (held > (greenStarved && !guardHold ? 6.0 : 8.0)
+                        && (myInside || distToStopLine < 0.0 || signalGreen)
                         && (escapeVehicleId == null || tickCount > escapeUntilTick)) {
                     escapeVehicleId = vehicle.getId();
                     escapeUntilTick = tickCount + 150;
@@ -1256,9 +1256,12 @@ public class SimulationEngine {
                     // Clear the box even if the phase turned red while stuck
                     // in it; entering traffic still guard-yields to this body.
                     phase = SignalPhase.GREEN;
-                    // Keep downstreamClear as measured: escape must not
-                    // send the vehicle into a blocked exit to stop on
-                    // the zebra/box; it waits before the stop line.
+                    // Re-measure downstream: the guard forced it false, and
+                    // keeping that forced value froze the escaping vehicle
+                    // on green even with a clear exit. Measured clearance
+                    // still stops it entering a genuinely blocked exit.
+                    downstreamClear = nextRoadObj == null
+                            || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
                 }
             }
             if (downstreamClear && phase == SignalPhase.RED
