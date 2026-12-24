@@ -369,6 +369,16 @@ public final class PedestrianManager {
             TrafficSignal signal = signalsByRoadId == null ? null : signalsByRoadId.get(road.getId());
             boolean green = signal != null
                     && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
+            // Coordinated pedestrian signal: zebra users start crossing on
+            // their green (parallel traffic moving, this arm red). After a
+            // long wait Dhaka-style gap crossing is allowed, still subject
+            // to the vehicle-gap checks below.
+            if (!p.isJaywalking() && signal != null
+                    && signal.getPedestrianPhaseForApproach(road.getId()) != SignalPhase.GREEN
+                    && p.getWaitSeconds() < 30.0) {
+                p.addWait(dt);
+                return;
+            }
             for (Vehicle v : vehicles) {
                 // Zebra platoon discipline: on green, do not keep stepping
                 // in front of a vehicle waiting/approaching at the crossing

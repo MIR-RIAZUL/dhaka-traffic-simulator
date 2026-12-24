@@ -49,6 +49,7 @@ public final class TrafficSignal {
     private final List<String> mainApproachIds;
     private final List<String> crossApproachIds;
     private final Map<String, SignalPhase> approachPhases = new LinkedHashMap<>();
+    private final Map<String, SignalPhase> pedestrianPhases = new LinkedHashMap<>();
 
     private SignalStrategy strategy;
     private CycleStage stage;
@@ -298,6 +299,32 @@ public final class TrafficSignal {
         return Map.copyOf(approachPhases);
     }
 
+    /**
+     * Pedestrian phase per arm. Dhaka-parallel logic: people cross the arms
+     * parallel to the moving traffic (cross arms during a main green, main
+     * arms during a cross green), so a pedestrian green never faces a vehicle
+     * green across the same zebra. Yellow/all-red/police: all ped red
+     * (clearance). Turning vehicles still yield to people on the zebra.
+     */
+    public Map<String, SignalPhase> getPedestrianPhases() {
+        return Map.copyOf(pedestrianPhases);
+    }
+
+    public SignalPhase getPedestrianPhaseForApproach(String roadId) {
+        return pedestrianPhases.getOrDefault(roadId, SignalPhase.RED);
+    }
+
+    private void applyPedestrianPhases() {
+        boolean mainGreen = stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN2_GREEN;
+        boolean crossGreen = stage == CycleStage.CROSS_GREEN || stage == CycleStage.CROSS2_GREEN;
+        for (String id : mainApproachIds) {
+            pedestrianPhases.put(id, crossGreen && !policeOverrideActive ? SignalPhase.GREEN : SignalPhase.RED);
+        }
+        for (String id : crossApproachIds) {
+            pedestrianPhases.put(id, mainGreen && !policeOverrideActive ? SignalPhase.GREEN : SignalPhase.RED);
+        }
+    }
+
     private void applyStagePhases() {
         String active = activeApproachId();
         SignalPhase activePhase = stage.isYellow() ? SignalPhase.YELLOW : SignalPhase.GREEN;
@@ -307,6 +334,7 @@ public final class TrafficSignal {
         for (String id : crossApproachIds) {
             approachPhases.put(id, id.equals(active) ? activePhase : SignalPhase.RED);
         }
+        applyPedestrianPhases();
     }
 
     private void applyPoliceOverridePhases() {
@@ -318,5 +346,6 @@ public final class TrafficSignal {
         for (String id : crossApproachIds) {
             approachPhases.put(id, id.equals(active) ? SignalPhase.GREEN : SignalPhase.RED);
         }
+        applyPedestrianPhases();
     }
 }

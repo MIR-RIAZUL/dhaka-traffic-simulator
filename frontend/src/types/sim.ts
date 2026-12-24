@@ -37,6 +37,8 @@ export interface SignalSnapshot {
   nodeId: string;
   policeOverride: boolean;
   approachPhases: Record<string, SignalPhase>;
+  /** Backend pedestrian phase per arm (parallel-safe; absent on older backends). */
+  pedestrianPhases?: Record<string, SignalPhase>;
   /** Real seconds until the main phase changes (backend-provided; absent on older backends). */
   remainingSeconds?: number;
   /** Current main-road phase, when the backend provides it. */

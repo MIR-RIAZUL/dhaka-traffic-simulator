@@ -2324,11 +2324,12 @@ export class SceneRenderer {
     this.signalsLayer.clear();
     const seenTimers = new Set<string>();
 
-    const signalMap = new Map<string, { phases: Record<string, SignalPhase>; remainingSeconds?: number; phase?: SignalPhase }>();
+    const signalMap = new Map<string, { phases: Record<string, SignalPhase>; pedPhases?: Record<string, SignalPhase>; remainingSeconds?: number; phase?: SignalPhase }>();
     if (this.simState?.signals) {
       for (const s of this.simState.signals) {
         signalMap.set(s.intersectionId, {
           phases: s.approachPhases,
+          pedPhases: s.pedestrianPhases,
           remainingSeconds: s.remainingSeconds,
           phase: s.phase,
         });
@@ -2480,13 +2481,20 @@ export class SceneRenderer {
         this.signalsLayer.moveTo(poleX, poleY).lineTo(head1X, head1Y).stroke({ width: 0.38, color: 0x3f3f46 });
         drawSignalHead(head1X, head1Y, phase, ux, uy, turnPhase);
 
-        // Pedestrian signal heads (red/green figure) at left kerb and median/outer edge of zebra crossing
-        const pedGreen = phase === "RED" && Object.values(phases).some((ph) => ph === "GREEN");
+        // Pedestrian head: backend parallel-safe phase (green only on arms
+        // parallel to moving traffic, never across a vehicle green).
+        // Fallback for older backends uses the same parallel rule.
+        const activeRoad = Object.keys(phases).find((id) => phases[id] === "GREEN");
+        const pedGreen = sigInfo?.pedPhases
+          ? sigInfo.pedPhases[roadId] === "GREEN"
+          : !!activeRoad && activeRoad.startsWith("R_MAIN_") !== roadId.startsWith("R_MAIN_");
         const zx = sx + ux * 3.0;
         const zy = sy + uy * 3.0;
         drawPedHead(zx + lx * (rw / 2 + 1.7), zy + ly * (rw / 2 + 1.7), pedGreen);
 
-        if (this.showTimers) {
+        // Timer label only on the active (green/yellow) approach; red arms
+        // show just the red lamp, not a big R on every arm.
+        if (this.showTimers && phase !== "RED") {
           const c = phase === "GREEN" ? 0x22c55e : phase === "YELLOW" ? 0xfacc15 : 0xef4444;
           // remainingSeconds is time until the MAIN phase changes: show it
           // only on approaches currently in that main phase (or green/yellow

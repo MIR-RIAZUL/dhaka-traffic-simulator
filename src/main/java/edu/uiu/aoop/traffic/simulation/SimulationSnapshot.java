@@ -116,7 +116,19 @@ public record SimulationSnapshot(
             boolean policeOverride,
             Map<String, SignalPhase> approachPhases,
             SignalPhase phase,
-            double remainingSeconds) {
+            double remainingSeconds,
+            Map<String, SignalPhase> pedestrianPhases) {
+
+        /** Backward-compatible constructor without pedestrian phases. */
+        public SignalSnapshot(
+                String intersectionId,
+                String nodeId,
+                boolean policeOverride,
+                Map<String, SignalPhase> approachPhases,
+                SignalPhase phase,
+                double remainingSeconds) {
+            this(intersectionId, nodeId, policeOverride, approachPhases, phase, remainingSeconds, Map.of());
+        }
 
         /** Backward-compatible constructor without phase/countdown. */
         public SignalSnapshot(
@@ -124,7 +136,7 @@ public record SimulationSnapshot(
                 String nodeId,
                 boolean policeOverride,
                 Map<String, SignalPhase> approachPhases) {
-            this(intersectionId, nodeId, policeOverride, approachPhases, SignalPhase.GREEN, 0.0);
+            this(intersectionId, nodeId, policeOverride, approachPhases, SignalPhase.GREEN, 0.0, Map.of());
         }
     }
 

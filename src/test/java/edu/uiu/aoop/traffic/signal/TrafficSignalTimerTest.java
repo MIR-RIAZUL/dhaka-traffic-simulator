@@ -61,4 +61,37 @@ class TrafficSignalTimerTest {
         assertEquals(4, activeSeen.size(), "every direction must get its own green");
         assertEquals(SignalPhase.RED, signal.getPhaseForApproach("R_UNKNOWN"));
     }
+
+    @Test
+    void everyApproachGetsGreenQuicklyAndPedGreenNeverConflicts() {
+        TrafficSignal signal = new TrafficSignal(
+                new Intersection("I4", "Shahbag", "N_SB", true,
+                        List.of("R_MAIN_SB_3", "R_MAIN_NB_4", "R_SB_E_IN", "R_SB_W_IN")),
+                new FixedTimeStrategy(), 0.0);
+        Random random = new Random(7);
+        java.util.Map<String, Double> sinceGreen = new java.util.HashMap<>();
+        java.util.Map<String, Double> maxWait = new java.util.HashMap<>();
+        for (int i = 0; i < 30 * 300; i++) {
+            signal.update(1.0 / 30.0, Map.of(), random);
+            for (var e : signal.getApproachPhases().entrySet()) {
+                if (e.getValue() == SignalPhase.GREEN) {
+                    maxWait.merge(e.getKey(), sinceGreen.getOrDefault(e.getKey(), 0.0), Math::max);
+                    sinceGreen.put(e.getKey(), 0.0);
+                } else {
+                    sinceGreen.merge(e.getKey(), 1.0 / 30.0, Double::sum);
+                }
+            }
+            // Pedestrian green only on arms whose vehicle phase is red,
+            // and at most the two parallel arms at once.
+            long pedGreens = signal.getPedestrianPhases().entrySet().stream()
+                    .filter(e -> e.getValue() == SignalPhase.GREEN)
+                    .peek(e -> assertEquals(SignalPhase.RED, signal.getPhaseForApproach(e.getKey()),
+                            "ped green conflicts with vehicle phase on " + e.getKey()))
+                    .count();
+            assertTrue(pedGreens <= 2, "too many ped greens: " + signal.getPedestrianPhases());
+        }
+        assertEquals(4, maxWait.size(), "every approach must be served");
+        maxWait.forEach((id, wait) -> assertTrue(wait <= 90.0,
+                id + " waited " + wait + "s for green (Dhaka cycle must stay short)"));
+    }
 }
