@@ -36,8 +36,8 @@ class StopLinePedestrianSimulationTest {
 
     @Test
     void stopLineAndPedestrianDiscipline() {
-        assertDiscipline(TrafficProfile.RUSH_HOUR, 400, 650);
-        assertDiscipline(TrafficProfile.OFF_PEAK, 160, 90);
+        assertDiscipline(TrafficProfile.RUSH_HOUR, 400, 200);
+        assertDiscipline(TrafficProfile.OFF_PEAK, 160, 20);
     }
 
     private void assertDiscipline(TrafficProfile profile, long maxPastLine, long maxPedOverlap) {
