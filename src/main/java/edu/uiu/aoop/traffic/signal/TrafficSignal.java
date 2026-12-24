@@ -12,13 +12,35 @@ import java.util.Random;
 /** Per-intersection signal controller supporting multi-approach phases, Strategy switching, and hybrid DMP police overrides. */
 public final class TrafficSignal {
 
+    // One approach direction at a time: opposite approaches never share
+    // green, so a right-turning bus never crosses oncoming flow and stops
+    // diagonal in the box. Order: main[0], cross[0], main[1], cross[1].
     public enum CycleStage {
         MAIN_GREEN,
         MAIN_YELLOW,
         ALL_RED_TO_CROSS,
         CROSS_GREEN,
         CROSS_YELLOW,
-        ALL_RED_TO_MAIN
+        ALL_RED_TO_MAIN2,
+        MAIN2_GREEN,
+        MAIN2_YELLOW,
+        ALL_RED_TO_CROSS2,
+        CROSS2_GREEN,
+        CROSS2_YELLOW,
+        ALL_RED_TO_MAIN;
+
+        public CycleStage next() {
+            CycleStage[] v = values();
+            return v[(ordinal() + 1) % v.length];
+        }
+
+        public boolean isGreen() {
+            return name().endsWith("_GREEN");
+        }
+
+        public boolean isYellow() {
+            return name().endsWith("_YELLOW");
+        }
     }
 
     private final String intersectionId;
@@ -35,7 +57,7 @@ public final class TrafficSignal {
     private double policeOverrideRemainingSeconds;
     private boolean policeReleasesMain;
     /** Approach group an ambulance asked to preempt to, served via yellow/all-red. */
-    private Boolean pendingPreemptMain;
+    private CycleStage pendingPreemptStage;
     /** Seconds until another preemption may interrupt the cycle again. */
     private double preemptCooldownSeconds;
     /** Seconds the preempted green is held before normal timing resumes. */
@@ -92,39 +114,19 @@ public final class TrafficSignal {
             advanceTimer(dt);
             return;
         }
-        if (pendingPreemptMain != null) {
-            boolean wantMain = pendingPreemptMain;
-            boolean inTargetGreen = wantMain ? stage == CycleStage.MAIN_GREEN : stage == CycleStage.CROSS_GREEN;
-            if (inTargetGreen) {
-                pendingPreemptMain = null;
+        if (pendingPreemptStage != null) {
+            if (stage == pendingPreemptStage) {
+                pendingPreemptStage = null;
                 preemptHoldSeconds = 10.0;
                 advanceTimer(dt);
                 return;
             }
-            // Serve the request through the normal safety sequence
-            // (yellow -> all-red -> target green) instead of flipping
-            // phases instantly, which reset the countdown to full every
-            // tick an ambulance was nearby and froze the cycle.
+            // Serve through yellow -> all-red -> ... -> target green,
+            // never flipping a conflicting approach straight to green.
             advanceTimer(dt);
-            switch (stage) {
-                case MAIN_GREEN -> {
-                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.MAIN_YELLOW);
-                }
-                case CROSS_GREEN -> {
-                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.CROSS_YELLOW);
-                }
-                case MAIN_YELLOW -> {
-                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.ALL_RED_TO_CROSS);
-                }
-                case CROSS_YELLOW -> {
-                    if (elapsedInStageSeconds >= 3.0) transitionTo(CycleStage.ALL_RED_TO_MAIN);
-                }
-                case ALL_RED_TO_CROSS -> {
-                    if (elapsedInStageSeconds >= 1.5) transitionTo(CycleStage.CROSS_GREEN);
-                }
-                case ALL_RED_TO_MAIN -> {
-                    if (elapsedInStageSeconds >= 1.5) transitionTo(CycleStage.MAIN_GREEN);
-                }
+            double limit = stage.isGreen() ? 3.0 : stage.isYellow() ? 3.0 : 1.5;
+            if (elapsedInStageSeconds >= limit) {
+                transitionTo(stage.next());
             }
             return;
         }
@@ -153,14 +155,14 @@ public final class TrafficSignal {
      * whenever ambulances queued on both approach groups).
      */
     public void preemptForApproach(String roadId) {
-        boolean isMain = mainApproachIds.contains(roadId);
-        if (!isMain && !crossApproachIds.contains(roadId)) {
+        CycleStage target = greenStageForApproach(roadId);
+        if (target == null) {
             return;
         }
-        if (pendingPreemptMain != null || preemptHoldSeconds > 0.0) {
+        if (pendingPreemptStage != null || preemptHoldSeconds > 0.0) {
             return;
         }
-        boolean alreadyGreen = isMain ? stage == CycleStage.MAIN_GREEN : stage == CycleStage.CROSS_GREEN;
+        boolean alreadyGreen = stage == target;
         if (alreadyGreen) {
             // Hold the green the ambulance is approaching on so it does not
             // turn red just before arrival (green corridor).
@@ -170,12 +172,12 @@ public final class TrafficSignal {
         if (preemptCooldownSeconds > 0.0) {
             return;
         }
-        pendingPreemptMain = isMain;
+        pendingPreemptStage = target;
         preemptCooldownSeconds = 20.0;
     }
 
     public SignalPhase getPhaseForApproach(String roadId) {
-        return approachPhases.getOrDefault(roadId, SignalPhase.GREEN);
+        return approachPhases.getOrDefault(roadId, SignalPhase.RED);
     }
 
     public boolean isRedForApproach(String roadId) {
@@ -207,12 +209,40 @@ public final class TrafficSignal {
         return strategy;
     }
 
-    /** Phase currently shown to the main (corridor) approaches. */
+    /** Phase of the currently active approach (RED during all-red). */
     public SignalPhase getMainPhase() {
-        if (mainApproachIds.isEmpty()) {
-            return SignalPhase.GREEN;
+        String active = activeApproachId();
+        return active == null ? SignalPhase.RED : getPhaseForApproach(active);
+    }
+
+    /** The single approach currently shown green/yellow, or null in all-red. */
+    public String activeApproachId() {
+        if (policeOverrideActive) {
+            return policeReleasesMain ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
         }
-        return getPhaseForApproach(mainApproachIds.get(0));
+        return switch (stage) {
+            case MAIN_GREEN, MAIN_YELLOW -> firstOrNull(mainApproachIds);
+            case MAIN2_GREEN, MAIN2_YELLOW -> secondOrNull(mainApproachIds);
+            case CROSS_GREEN, CROSS_YELLOW -> firstOrNull(crossApproachIds);
+            case CROSS2_GREEN, CROSS2_YELLOW -> secondOrNull(crossApproachIds);
+            default -> null;
+        };
+    }
+
+    private CycleStage greenStageForApproach(String roadId) {
+        if (roadId.equals(firstOrNull(mainApproachIds))) return CycleStage.MAIN_GREEN;
+        if (roadId.equals(secondOrNull(mainApproachIds))) return CycleStage.MAIN2_GREEN;
+        if (roadId.equals(firstOrNull(crossApproachIds))) return CycleStage.CROSS_GREEN;
+        if (roadId.equals(secondOrNull(crossApproachIds))) return CycleStage.CROSS2_GREEN;
+        return null;
+    }
+
+    private static String firstOrNull(List<String> ids) {
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    private static String secondOrNull(List<String> ids) {
+        return ids.size() < 2 ? null : ids.get(1);
     }
 
     /**
@@ -231,14 +261,8 @@ public final class TrafficSignal {
             // itself, counting down every tick (never frozen at full).
             return Math.max(0.0, preemptHoldSeconds);
         }
-        if (pendingPreemptMain != null) {
-            // Seconds until the current stage ends under preemption
-            // sequencing (prompt yellow/all-red), counting down truthfully.
-            double stageLimit = switch (stage) {
-                case MAIN_GREEN, CROSS_GREEN -> 3.0;
-                case MAIN_YELLOW, CROSS_YELLOW -> 3.0;
-                case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> 1.5;
-            };
+        if (pendingPreemptStage != null) {
+            double stageLimit = stage.isGreen() || stage.isYellow() ? 3.0 : 1.5;
             return Math.max(0.0, stageLimit - elapsedInStageSeconds);
         }
         double duration = strategy.stageDurationSeconds(this);
@@ -275,32 +299,24 @@ public final class TrafficSignal {
     }
 
     private void applyStagePhases() {
-        SignalPhase mainPhase = switch (stage) {
-            case MAIN_GREEN -> SignalPhase.GREEN;
-            case MAIN_YELLOW -> SignalPhase.YELLOW;
-            default -> SignalPhase.RED;
-        };
-        SignalPhase crossPhase = switch (stage) {
-            case CROSS_GREEN -> SignalPhase.GREEN;
-            case CROSS_YELLOW -> SignalPhase.YELLOW;
-            default -> SignalPhase.RED;
-        };
+        String active = activeApproachId();
+        SignalPhase activePhase = stage.isYellow() ? SignalPhase.YELLOW : SignalPhase.GREEN;
         for (String id : mainApproachIds) {
-            approachPhases.put(id, mainPhase);
+            approachPhases.put(id, id.equals(active) ? activePhase : SignalPhase.RED);
         }
         for (String id : crossApproachIds) {
-            approachPhases.put(id, crossPhase);
+            approachPhases.put(id, id.equals(active) ? activePhase : SignalPhase.RED);
         }
     }
 
     private void applyPoliceOverridePhases() {
-        SignalPhase mainPhase = policeReleasesMain ? SignalPhase.GREEN : SignalPhase.RED;
-        SignalPhase crossPhase = policeReleasesMain ? SignalPhase.RED : SignalPhase.GREEN;
+        // Police release ONE direction only; every conflicting approach red.
+        String active = policeReleasesMain ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
         for (String id : mainApproachIds) {
-            approachPhases.put(id, mainPhase);
+            approachPhases.put(id, id.equals(active) ? SignalPhase.GREEN : SignalPhase.RED);
         }
         for (String id : crossApproachIds) {
-            approachPhases.put(id, crossPhase);
+            approachPhases.put(id, id.equals(active) ? SignalPhase.GREEN : SignalPhase.RED);
         }
     }
 }

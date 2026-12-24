@@ -42,4 +42,23 @@ class TrafficSignalTimerTest {
         assertTrue(sawMainGreenAgain, "cycle must return to main green");
         assertEquals(SignalPhase.GREEN, signal.getPhaseForApproach("R_MAIN_NB_0"));
     }
+
+    @Test
+    void onlyOneApproachDirectionIsActiveAtATime() {
+        TrafficSignal signal = new TrafficSignal(
+                new Intersection("I4", "Shahbag", "N_SB", true,
+                        List.of("R_MAIN_SB_3", "R_MAIN_NB_4", "R_SB_E_IN", "R_SB_W_IN")),
+                new FixedTimeStrategy(), 0.0);
+        Random random = new Random(7);
+        java.util.Set<String> activeSeen = new java.util.HashSet<>();
+        for (int i = 0; i < 30 * 220; i++) {
+            signal.update(1.0 / 30.0, Map.of(), random);
+            long active = signal.getApproachPhases().values().stream()
+                    .filter(ph -> ph != SignalPhase.RED).count();
+            assertTrue(active <= 1, "conflicting approaches active: " + signal.getApproachPhases());
+            if (signal.activeApproachId() != null) activeSeen.add(signal.activeApproachId());
+        }
+        assertEquals(4, activeSeen.size(), "every direction must get its own green");
+        assertEquals(SignalPhase.RED, signal.getPhaseForApproach("R_UNKNOWN"));
+    }
 }

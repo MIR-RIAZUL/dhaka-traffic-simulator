@@ -7,8 +7,8 @@ import java.util.Map;
 /** Adaptive signal strategy that extends green for the busier approach group within min/max bounds. */
 public final class AdaptiveStrategy implements SignalStrategy {
 
-    private static final double MIN_GREEN_SEC = 15.0;
-    private static final double MAX_GREEN_SEC = 60.0;
+    private static final double MIN_GREEN_SEC = 12.0;
+    private static final double MAX_GREEN_SEC = 45.0;
     private static final double YELLOW_SEC = 3.0;
     private static final double ALL_RED_SEC = 2.0;
 
@@ -25,9 +25,9 @@ public final class AdaptiveStrategy implements SignalStrategy {
     @Override
     public double stageDurationSeconds(TrafficSignal signal) {
         return switch (signal.getStage()) {
-            case MAIN_GREEN, CROSS_GREEN -> MAX_GREEN_SEC;
-            case MAIN_YELLOW, CROSS_YELLOW -> YELLOW_SEC;
-            case ALL_RED_TO_CROSS, ALL_RED_TO_MAIN -> ALL_RED_SEC;
+            case MAIN_GREEN, MAIN2_GREEN, CROSS_GREEN, CROSS2_GREEN -> MAX_GREEN_SEC;
+            case MAIN_YELLOW, MAIN2_YELLOW, CROSS_YELLOW, CROSS2_YELLOW -> YELLOW_SEC;
+            default -> ALL_RED_SEC;
         };
     }
 
@@ -38,37 +38,16 @@ public final class AdaptiveStrategy implements SignalStrategy {
         int mainQueue = sumQueues(signal.getMainApproachIds(), queueCountsByApproach);
         int crossQueue = sumQueues(signal.getCrossApproachIds(), queueCountsByApproach);
 
-        switch (signal.getStage()) {
-            case MAIN_GREEN -> {
-                if (elapsed >= MAX_GREEN_SEC || (elapsed >= MIN_GREEN_SEC && crossQueue > mainQueue + 2)) {
-                    signal.transitionTo(CycleStage.MAIN_YELLOW);
-                }
+        CycleStage stage = signal.getStage();
+        if (stage.isGreen()) {
+            boolean mainStage = stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN2_GREEN;
+            int activeQueue = mainStage ? mainQueue : crossQueue;
+            int otherQueue = mainStage ? crossQueue : mainQueue;
+            if (elapsed >= MAX_GREEN_SEC || (elapsed >= MIN_GREEN_SEC && otherQueue > activeQueue + 2)) {
+                signal.transitionTo(stage.next());
             }
-            case MAIN_YELLOW -> {
-                if (elapsed >= YELLOW_SEC) {
-                    signal.transitionTo(CycleStage.ALL_RED_TO_CROSS);
-                }
-            }
-            case ALL_RED_TO_CROSS -> {
-                if (elapsed >= ALL_RED_SEC) {
-                    signal.transitionTo(CycleStage.CROSS_GREEN);
-                }
-            }
-            case CROSS_GREEN -> {
-                if (elapsed >= MAX_GREEN_SEC || (elapsed >= MIN_GREEN_SEC && mainQueue > crossQueue + 2)) {
-                    signal.transitionTo(CycleStage.CROSS_YELLOW);
-                }
-            }
-            case CROSS_YELLOW -> {
-                if (elapsed >= YELLOW_SEC) {
-                    signal.transitionTo(CycleStage.ALL_RED_TO_MAIN);
-                }
-            }
-            case ALL_RED_TO_MAIN -> {
-                if (elapsed >= ALL_RED_SEC) {
-                    signal.transitionTo(CycleStage.MAIN_GREEN);
-                }
-            }
+        } else if (elapsed >= (stage.isYellow() ? YELLOW_SEC : ALL_RED_SEC)) {
+            signal.transitionTo(stage.next());
         }
     }
 
