@@ -10,8 +10,8 @@ import java.util.Map;
  * when the plan is installed) produced by the recommendation optimiser.
  *
  * <p>Intersections missing from the plan fall back to the documented fixed
- * timings (80s main / 50s cross, split per direction), so a partial plan is still safe. Yellow
- * (3s) and all-red (2s) are never shortened: they are safety intervals, not
+ * timings (44s main / 28s cross, split per direction), so a partial plan is still safe. Yellow
+ * (2s) and all-red (1s) are never shortened: they are safety intervals, not
  * optimisation variables.
  */
 public final class RecommendedSignalStrategy implements SignalStrategy {

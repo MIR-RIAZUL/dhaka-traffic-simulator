@@ -56,8 +56,8 @@ public class RecommendationService {
 
     /** Candidate (mainGreen, crossGreen) plans; first entry is the current fixed plan. */
     private static final double[][] CANDIDATE_GREENS = {
-        {55, 35}, {45, 30}, {65, 35}, {75, 30}, {45, 40}, {60, 45},
-        {40, 25}, {70, 40}, {50, 30}, {80, 35}, {55, 45}, {65, 25}
+        {44, 28}, {36, 24}, {52, 28}, {44, 36}, {60, 32}, {36, 32},
+        {52, 36}, {64, 28}, {40, 24}, {48, 24}, {56, 40}, {44, 20}
     };
 
     private final PredictionService predictionService;
@@ -244,7 +244,7 @@ public class RecommendationService {
             double mainGreen,
             double crossGreen,
             double predictedSpeedMps) {
-        double cycle = mainGreen + crossGreen + 10.0;
+        double cycle = mainGreen + crossGreen + 12.0; // 4 directions x (2s yellow + 1s all-red)
         Map<String, RecommendedSignalStrategy.Timing> plan = new LinkedHashMap<>();
         for (Intersection intersection : intersections) {
             double travelSeconds = cumulativeDistanceMeters.getOrDefault(intersection.getId(), 0.0)

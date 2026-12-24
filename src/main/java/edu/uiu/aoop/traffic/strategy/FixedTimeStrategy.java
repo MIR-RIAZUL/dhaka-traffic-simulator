@@ -4,13 +4,19 @@ import edu.uiu.aoop.traffic.signal.TrafficSignal;
 import edu.uiu.aoop.traffic.signal.TrafficSignal.CycleStage;
 import java.util.Map;
 
-/** Fixed-time signal strategy using the documented Dhaka assumption (80s main green split 40s per direction, 50s cross green split 25s per direction, 3s yellow, 2s all-red). */
+/**
+ * Dhaka-realistic fixed-time plan, one approach direction at a time (safe
+ * against right-turning buses crossing oncoming flow): main 22s per
+ * direction, cross 14s per direction, 2s yellow, 1s all-red.
+ * Full cycle 84s (was 142s), so every approach gets vehicle green at
+ * least every ~62-70s instead of waiting 110-125s.
+ */
 public final class FixedTimeStrategy implements SignalStrategy {
 
-    public static final double MAIN_GREEN_SEC = 80.0; // total, split 40s per direction
-    public static final double CROSS_GREEN_SEC = 50.0; // total, split 25s per direction
-    public static final double YELLOW_SEC = 3.0;
-    public static final double ALL_RED_SEC = 2.0;
+    public static final double MAIN_GREEN_SEC = 44.0; // total, split 22s per direction
+    public static final double CROSS_GREEN_SEC = 28.0; // total, split 14s per direction
+    public static final double YELLOW_SEC = 2.0;
+    public static final double ALL_RED_SEC = 1.0;
 
     @Override
     public String getName() {
@@ -19,8 +25,6 @@ public final class FixedTimeStrategy implements SignalStrategy {
 
     @Override
     public double stageDurationSeconds(TrafficSignal signal) {
-        // Main/cross totals are split between the two opposite approaches,
-        // which now run one direction at a time.
         return switch (signal.getStage()) {
             case MAIN_GREEN, MAIN2_GREEN -> MAIN_GREEN_SEC / 2.0;
             case CROSS_GREEN, CROSS2_GREEN -> CROSS_GREEN_SEC / 2.0;
@@ -44,9 +48,7 @@ public final class FixedTimeStrategy implements SignalStrategy {
         signal.advanceTimer(dt);
         double elapsed = signal.getElapsedInStageSeconds();
         CycleStage stage = signal.getStage();
-
-        double duration = stageDurationSeconds(signal);
-        if (elapsed >= duration) {
+        if (elapsed >= stageDurationSeconds(signal)) {
             signal.transitionTo(stage.next());
         }
     }

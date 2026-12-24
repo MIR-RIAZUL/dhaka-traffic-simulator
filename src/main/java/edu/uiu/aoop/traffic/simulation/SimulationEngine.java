@@ -433,14 +433,14 @@ public class SimulationEngine {
     private void applyGreenWaveOffset(TrafficSignal signal, RecommendedSignalStrategy.Timing timing) {
         double main = timing.mainGreenSeconds() / 2.0;
         double cross = timing.crossGreenSeconds() / 2.0;
-        // 12 stages: each direction green split, 3s yellow + 2s all-red each.
-        double cycle = 2.0 * (main + cross) + 20.0;
+        // 12 stages: each direction green split, 2s yellow + 1s all-red each.
+        double cycle = 2.0 * (main + cross) + 12.0;
         double position = (cycle - (timing.offsetSeconds() % cycle)) % cycle;
         TrafficSignal.CycleStage[] stages = TrafficSignal.CycleStage.values();
         for (TrafficSignal.CycleStage stage : stages) {
             double duration = stage.isGreen()
                     ? (stage.name().startsWith("MAIN") ? main : cross)
-                    : stage.isYellow() ? 3.0 : 2.0;
+                    : stage.isYellow() ? 2.0 : 1.0;
             if (position < duration) {
                 signal.setStageElapsed(stage, position);
                 return;
@@ -1888,7 +1888,8 @@ public class SimulationEngine {
                     s.isPoliceOverrideActive(),
                     new LinkedHashMap<>(s.getApproachPhases()),
                     s.getMainPhase(),
-                    Math.round(s.getRemainingSeconds() * 10.0) / 10.0));
+                    Math.round(s.getRemainingSeconds() * 10.0) / 10.0,
+                    new LinkedHashMap<>(s.getPedestrianPhases())));
         }
 
         List<PedestrianSnapshot> pedSnapshots = new ArrayList<>(pedestrianManager.getPedestrians().size());
