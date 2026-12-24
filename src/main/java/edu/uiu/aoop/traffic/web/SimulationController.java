@@ -14,6 +14,7 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -114,13 +115,16 @@ public class SimulationController {
     }
 
     @PostMapping("/ambulance")
-    public VehicleSnapshot spawnAmbulance() {
-        VehicleSnapshot ambulance = engine.spawnAmbulance();
-        if (ambulance == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "No clear entry lane for an ambulance right now; try again in a few seconds");
-        }
-        return ambulance;
+    public ResponseEntity<Map<String, Object>> spawnAmbulance() {
+        var dispatch = engine.spawnAmbulance();
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("status", dispatch.status());
+        body.put("message", dispatch.message());
+        body.put("ambulance", dispatch.ambulance());
+        // Queued is a success (202): the engine auto-retries until an entry
+        // lane clears, so the user never sees a raw 409 conflict.
+        return ResponseEntity.status("DISPATCHED".equals(dispatch.status())
+                ? HttpStatus.OK : HttpStatus.ACCEPTED).body(body);
     }
 
     @PostMapping("/start-empty")

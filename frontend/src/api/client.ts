@@ -80,7 +80,8 @@ export const api = {
     jsonFetch<SimulationSnapshot>(`/api/sim/chaos?level=${level}`, { method: "POST" }),
   toggleScenario: (type: ScenarioType) =>
     jsonFetch<SimulationSnapshot>(`/api/sim/scenarios/toggle?type=${type}`, { method: "POST" }),
-  spawnAmbulance: () => jsonFetch<unknown>("/api/sim/ambulance", { method: "POST" }),
+  spawnAmbulance: () =>
+    jsonFetch<{ status: string; message: string }>("/api/sim/ambulance", { method: "POST" }),
 
   compare: (strategyA = "FIXED", strategyB = "ADAPTIVE", durationSeconds = 120, seed = 42) =>
     jsonFetch<ComparisonResult>("/api/sim/compare", {

@@ -171,6 +171,20 @@ public final class VehicleSpawner {
         return factory.create(id, VehicleType.AMBULANCE, new AggressiveDriverStrategy(), route, Math.max(0, lane));
     }
 
+    /** Through routes a dispatched ambulance can enter on (clearest entry first is engine's choice). */
+    public List<List<String>> ambulanceRoutes() {
+        return throughRoutes;
+    }
+
+    /** Creates an ambulance on a specific route/lane (engine checks clearance). */
+    public Vehicle spawnAmbulanceOnRoute(List<String> route, int lane) {
+        if (route == null || route.isEmpty()) {
+            return null;
+        }
+        String id = "AMB-" + sequence.getAndIncrement();
+        return factory.create(id, VehicleType.AMBULANCE, new AggressiveDriverStrategy(), route, Math.max(0, lane));
+    }
+
     /** Entry road id used by dispatched ambulances, or null if no through route exists. */
     public String ambulanceEntryRoadId() {
         return throughRoutes.isEmpty() || throughRoutes.get(0).isEmpty() ? null : throughRoutes.get(0).get(0);
