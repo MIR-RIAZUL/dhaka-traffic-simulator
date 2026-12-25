@@ -13,9 +13,12 @@ import java.util.Random;
 /** Per-intersection signal controller supporting multi-approach phases, Strategy switching, and hybrid DMP police overrides. */
 public final class TrafficSignal {
 
-    // One approach direction at a time: opposite approaches never share
-    // green, so a right-turning bus never crosses oncoming flow and stops
-    // diagonal in the box. Order: main[0], cross[0], main[1], cross[1].
+    // Dhaka paired greens: both main approaches together, then both cross
+    // approaches together. One-direction-at-a-time halved capacity, so
+    // queues spilled back, blocked exits, and froze whole green phases
+    // across the map. Right-turners yield to oncoming flow (engine) and
+    // the collision guard holds actual conflicts. MAIN2/CROSS2 stages are
+    // retained only for snapshot/back-compat and are never entered.
     public enum CycleStage {
         MAIN_GREEN,
         MAIN_YELLOW,
@@ -31,8 +34,14 @@ public final class TrafficSignal {
         ALL_RED_TO_MAIN;
 
         public CycleStage next() {
-            CycleStage[] v = values();
-            return v[(ordinal() + 1) % v.length];
+            return switch (this) {
+                case MAIN_GREEN -> MAIN_YELLOW;
+                case MAIN_YELLOW -> ALL_RED_TO_CROSS;
+                case ALL_RED_TO_CROSS -> CROSS_GREEN;
+                case CROSS_GREEN -> CROSS_YELLOW;
+                case CROSS_YELLOW -> ALL_RED_TO_MAIN;
+                default -> MAIN_GREEN;
+            };
         }
 
         public boolean isGreen() {
@@ -212,7 +221,7 @@ public final class TrafficSignal {
             // Same approach already got its ambulance green: rotate through
             // every other direction first. Its normal green comes round in
             // the rotation anyway, so a queued ambulance is not abandoned.
-            if (greenStagesServedSincePreempt.size() >= 4) {
+            if (greenStagesServedSincePreempt.size() >= 2) {
                 lastPreemptServedStage = null;
                 greenStagesServedSincePreempt.clear();
             } else {
@@ -291,10 +300,8 @@ public final class TrafficSignal {
     }
 
     private CycleStage greenStageForApproach(String roadId) {
-        if (roadId.equals(firstOrNull(mainApproachIds))) return CycleStage.MAIN_GREEN;
-        if (roadId.equals(secondOrNull(mainApproachIds))) return CycleStage.MAIN2_GREEN;
-        if (roadId.equals(firstOrNull(crossApproachIds))) return CycleStage.CROSS_GREEN;
-        if (roadId.equals(secondOrNull(crossApproachIds))) return CycleStage.CROSS2_GREEN;
+        if (mainApproachIds.contains(roadId)) return CycleStage.MAIN_GREEN;
+        if (crossApproachIds.contains(roadId)) return CycleStage.CROSS_GREEN;
         return null;
     }
 
@@ -391,25 +398,27 @@ public final class TrafficSignal {
     }
 
     private void applyStagePhases() {
-        String active = activeApproachId();
+        boolean mainActive = stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN_YELLOW
+                || stage == CycleStage.MAIN2_GREEN || stage == CycleStage.MAIN2_YELLOW;
+        boolean crossActive = stage == CycleStage.CROSS_GREEN || stage == CycleStage.CROSS_YELLOW
+                || stage == CycleStage.CROSS2_GREEN || stage == CycleStage.CROSS2_YELLOW;
         SignalPhase activePhase = stage.isYellow() ? SignalPhase.YELLOW : SignalPhase.GREEN;
         for (String id : mainApproachIds) {
-            approachPhases.put(id, id.equals(active) ? activePhase : SignalPhase.RED);
+            approachPhases.put(id, mainActive ? activePhase : SignalPhase.RED);
         }
         for (String id : crossApproachIds) {
-            approachPhases.put(id, id.equals(active) ? activePhase : SignalPhase.RED);
+            approachPhases.put(id, crossActive ? activePhase : SignalPhase.RED);
         }
         applyPedestrianPhases();
     }
 
     private void applyPoliceOverridePhases() {
-        // Police release ONE direction only; every conflicting approach red.
-        String active = policeReleasesMain ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
+        // Police release one axis (both directions); conflicting axis red.
         for (String id : mainApproachIds) {
-            approachPhases.put(id, id.equals(active) ? SignalPhase.GREEN : SignalPhase.RED);
+            approachPhases.put(id, policeReleasesMain ? SignalPhase.GREEN : SignalPhase.RED);
         }
         for (String id : crossApproachIds) {
-            approachPhases.put(id, id.equals(active) ? SignalPhase.GREEN : SignalPhase.RED);
+            approachPhases.put(id, policeReleasesMain ? SignalPhase.RED : SignalPhase.GREEN);
         }
         applyPedestrianPhases();
     }

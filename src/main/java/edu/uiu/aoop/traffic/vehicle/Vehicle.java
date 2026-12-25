@@ -354,7 +354,12 @@ public abstract class Vehicle {
             // the stop line, stop AT the stop line instead of creeping
             // onto the zebra to just behind them.
             double pedGap = pedestrianDistAhead - 0.6;
-            if (distToStop >= 0.0 && pedestrianDistAhead > distToStop) {
+            // Person on the entry zebra (just past the stop line): stop at
+            // the line. Person farther ahead on the exit zebra: enter and
+            // stop before them there -- capping at the stop line froze the
+            // whole green queue for a person already clear of its zebra.
+            if (distToStop >= 0.0 && pedestrianDistAhead > distToStop
+                    && pedestrianDistAhead <= distToStop + 9.0) {
                 pedGap = Math.min(pedGap, distToStop + idm.minGapMeters() * 0.55);
             }
             effectiveGap = Math.max(0.05, pedGap);
