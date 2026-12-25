@@ -2324,7 +2324,7 @@ export class SceneRenderer {
     this.signalsLayer.clear();
     const seenTimers = new Set<string>();
 
-    const signalMap = new Map<string, { phases: Record<string, SignalPhase>; pedPhases?: Record<string, SignalPhase>; remainingSeconds?: number; phase?: SignalPhase }>();
+    const signalMap = new Map<string, { phases: Record<string, SignalPhase>; pedPhases?: Record<string, SignalPhase>; remainingSeconds?: number; phase?: SignalPhase; policeOverride?: boolean; ambulancePreempt?: boolean }>();
     if (this.simState?.signals) {
       for (const s of this.simState.signals) {
         signalMap.set(s.intersectionId, {
@@ -2332,6 +2332,8 @@ export class SceneRenderer {
           pedPhases: s.pedestrianPhases,
           remainingSeconds: s.remainingSeconds,
           phase: s.phase,
+          policeOverride: s.policeOverride,
+          ambulancePreempt: s.ambulancePreempt,
         });
       }
     }
@@ -2500,10 +2502,13 @@ export class SceneRenderer {
           // only on approaches currently in that main phase (or green/yellow
           // when the backend does not send the main phase). Never invent it.
           const isMainPhase = phase === "GREEN" || phase === "YELLOW";
+          // Prefix makes a justified timer change clear: P = police
+          // override countdown, A = ambulance preemption hold.
+          const prefix = sigInfo?.policeOverride ? "P" : sigInfo?.ambulancePreempt ? "A" : phase[0];
           const label =
             isMainPhase && typeof sigInfo?.remainingSeconds === "number"
-              ? `${phase[0]} ${Math.max(0, Math.ceil(sigInfo.remainingSeconds))}s`
-              : phase[0];
+              ? `${prefix} ${Math.max(0, Math.ceil(sigInfo.remainingSeconds))}s`
+              : prefix;
           const key = `${inter.id}:${roadId}`;
           seenTimers.add(key);
           let t = this.timerTexts.get(key);

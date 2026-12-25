@@ -44,6 +44,41 @@ class TrafficSignalTimerTest {
     }
 
     @Test
+    void stuckAmbulanceDoesNotRepeatGreenTimerOrStarveOtherDirections() {
+        // Video regression: ambulance queued within range preempts every
+        // tick; the hold used to renew forever, so the same approach got
+        // green again and again, the timer repeated 10..0, and no other
+        // direction was ever served.
+        TrafficSignal signal = new TrafficSignal(
+                new Intersection("I2", "Karwan Bazar", "N_KB", true,
+                        List.of("R_MAIN_SB_1", "R_MAIN_NB_2", "R_KB_E_IN", "R_KB_W_IN")),
+                new FixedTimeStrategy(), 0.0);
+        Random random = new Random(7);
+        java.util.Set<String> greenServed = new java.util.HashSet<>();
+        String prevStage = null;
+        double prevRemaining = -1.0;
+        int timerRepeats = 0;
+        for (int i = 0; i < 30 * 300; i++) {
+            signal.preemptForApproach("R_KB_E_IN");
+            signal.update(1.0 / 30.0, Map.of(), random);
+            String stage = signal.getStage().name();
+            double remaining = signal.getRemainingSeconds();
+            if (stage.equals(prevStage) && prevRemaining >= 0.0
+                    && remaining > prevRemaining + 0.05) {
+                timerRepeats++;
+            }
+            if (signal.getStage().isGreen() && signal.activeApproachId() != null) {
+                greenServed.add(signal.activeApproachId());
+            }
+            prevStage = stage;
+            prevRemaining = remaining;
+        }
+        assertEquals(0, timerRepeats, "green countdown must not repeat within a stage");
+        assertEquals(4, greenServed.size(),
+                "every direction must be served despite stuck ambulance: " + greenServed);
+    }
+
+    @Test
     void onlyOneApproachDirectionIsActiveAtATime() {
         TrafficSignal signal = new TrafficSignal(
                 new Intersection("I4", "Shahbag", "N_SB", true,

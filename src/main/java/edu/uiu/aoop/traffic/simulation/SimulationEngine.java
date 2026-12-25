@@ -1930,7 +1930,8 @@ public class SimulationEngine {
                     new LinkedHashMap<>(s.getApproachPhases()),
                     s.getMainPhase(),
                     Math.round(s.getRemainingSeconds() * 10.0) / 10.0,
-                    new LinkedHashMap<>(s.getPedestrianPhases())));
+                    new LinkedHashMap<>(s.getPedestrianPhases()),
+                    s.isAmbulancePreemptActive()));
         }
 
         List<PedestrianSnapshot> pedSnapshots = new ArrayList<>(pedestrianManager.getPedestrians().size());

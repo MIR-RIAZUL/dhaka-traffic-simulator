@@ -36,6 +36,8 @@ export interface SignalSnapshot {
   intersectionId: string;
   nodeId: string;
   policeOverride: boolean;
+  /** Ambulance preemption pending/holding green (absent on older backends). */
+  ambulancePreempt?: boolean;
   approachPhases: Record<string, SignalPhase>;
   /** Backend pedestrian phase per arm (parallel-safe; absent on older backends). */
   pedestrianPhases?: Record<string, SignalPhase>;
