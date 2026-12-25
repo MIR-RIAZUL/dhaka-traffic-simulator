@@ -8,8 +8,8 @@ import java.util.Map;
 public final class AdaptiveStrategy implements SignalStrategy {
 
     private static final double MIN_GREEN_SEC = 8.0;
-    private static final double MAX_MAIN_GREEN_SEC = 28.0;
-    private static final double MAX_CROSS_GREEN_SEC = 20.0;
+    private static final double MAX_MAIN_GREEN_SEC = 40.0;
+    private static final double MAX_CROSS_GREEN_SEC = 32.0;
     private static final double YELLOW_SEC = 2.0;
     private static final double ALL_RED_SEC = 1.0;
 
@@ -43,9 +43,8 @@ public final class AdaptiveStrategy implements SignalStrategy {
         CycleStage stage = signal.getStage();
         if (stage.isGreen()) {
             boolean mainStage = stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN2_GREEN;
-            String active = signal.activeApproachId();
-            int activeQueue = active == null ? 0 : queueCountsByApproach.getOrDefault(active, 0);
-            int otherQueue = (mainQueue + crossQueue) - activeQueue;
+            int activeQueue = mainStage ? mainQueue : crossQueue;
+            int otherQueue = mainStage ? crossQueue : mainQueue;
             double maxGreen = mainStage ? MAX_MAIN_GREEN_SEC : MAX_CROSS_GREEN_SEC;
             if (elapsed >= maxGreen
                     || (elapsed >= MIN_GREEN_SEC && activeQueue == 0 && otherQueue > 0)
