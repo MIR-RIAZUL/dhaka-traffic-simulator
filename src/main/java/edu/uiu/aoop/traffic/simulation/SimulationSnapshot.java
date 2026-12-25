@@ -117,7 +117,21 @@ public record SimulationSnapshot(
             Map<String, SignalPhase> approachPhases,
             SignalPhase phase,
             double remainingSeconds,
-            Map<String, SignalPhase> pedestrianPhases) {
+            Map<String, SignalPhase> pedestrianPhases,
+            boolean ambulancePreempt) {
+
+        /** Backward-compatible constructor without ambulance preempt flag. */
+        public SignalSnapshot(
+                String intersectionId,
+                String nodeId,
+                boolean policeOverride,
+                Map<String, SignalPhase> approachPhases,
+                SignalPhase phase,
+                double remainingSeconds,
+                Map<String, SignalPhase> pedestrianPhases) {
+            this(intersectionId, nodeId, policeOverride, approachPhases, phase, remainingSeconds,
+                    pedestrianPhases, false);
+        }
 
         /** Backward-compatible constructor without pedestrian phases. */
         public SignalSnapshot(

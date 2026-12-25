@@ -4,6 +4,7 @@ import edu.uiu.aoop.traffic.model.ControlType;
 import edu.uiu.aoop.traffic.model.Intersection;
 import edu.uiu.aoop.traffic.strategy.SignalStrategy;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,17 @@ public final class TrafficSignal {
     private CycleStage pendingPreemptStage;
     /** Seconds the preempted green is held before normal timing resumes. */
     private double preemptHoldSeconds;
+    /**
+     * Approach whose ambulance hold was last served. The same approach may
+     * not preempt again until every other direction has had its green:
+     * an ambulance stuck in a queue within range calls preempt every tick,
+     * and without this the hold renewed forever — same approach green
+     * again and again, countdown repeating 10..0, other directions never
+     * served. A different approach (another ambulance) may still preempt.
+     */
+    private CycleStage lastPreemptServedStage;
+    private final EnumSet<CycleStage> greenStagesServedSincePreempt =
+            EnumSet.noneOf(CycleStage.class);
 
     public TrafficSignal(Intersection intersection, SignalStrategy initialStrategy, double initialOffsetSeconds) {
         this.intersectionId = intersection.getId();
@@ -111,7 +123,17 @@ public final class TrafficSignal {
             // strategy may not cut the ambulance green short.
             preemptHoldSeconds -= dt;
             advanceTimer(dt);
-            return;
+            if (preemptHoldSeconds > 0.0) {
+                return;
+            }
+            // Hold finished: mark this approach served so repeat preempt
+            // calls from a still-queued ambulance cannot renew the hold
+            // (that repeated the green timer 10..0 forever and starved
+            // every other direction). Fall through to the strategy so
+            // the green ends / countdown continues in the same tick.
+            lastPreemptServedStage = stage;
+            greenStagesServedSincePreempt.clear();
+            greenStagesServedSincePreempt.add(stage);
         }
         if (pendingPreemptStage != null) {
             if (stage == pendingPreemptStage) {
@@ -130,7 +152,17 @@ public final class TrafficSignal {
             double limit = stage.isGreen() || stage.isYellow() ? 2.0 : 1.0;
             if (elapsedInStageSeconds >= limit) {
                 boolean allRed = !stage.isGreen() && !stage.isYellow();
-                transitionTo(allRed ? pendingPreemptStage : stage.next());
+                if (allRed) {
+                    // Start the hold at the transition moment: leaving
+                    // pending set for one tick showed remaining=2s on the
+                    // new green, then jumped to the planned countdown.
+                    CycleStage target = pendingPreemptStage;
+                    pendingPreemptStage = null;
+                    preemptHoldSeconds = 10.0;
+                    transitionTo(target);
+                } else {
+                    transitionTo(stage.next());
+                }
             }
             return;
         }
@@ -144,6 +176,9 @@ public final class TrafficSignal {
     public void transitionTo(CycleStage nextStage) {
         this.stage = nextStage;
         this.elapsedInStageSeconds = 0.0;
+        if (nextStage.isGreen()) {
+            greenStagesServedSincePreempt.add(nextStage);
+        }
         applyStagePhases();
     }
 
@@ -173,6 +208,17 @@ public final class TrafficSignal {
         if (pendingPreemptStage != null || preemptHoldSeconds > 0.0) {
             return;
         }
+        if (target == lastPreemptServedStage) {
+            // Same approach already got its ambulance green: rotate through
+            // every other direction first. Its normal green comes round in
+            // the rotation anyway, so a queued ambulance is not abandoned.
+            if (greenStagesServedSincePreempt.size() >= 4) {
+                lastPreemptServedStage = null;
+                greenStagesServedSincePreempt.clear();
+            } else {
+                return;
+            }
+        }
         boolean alreadyGreen = stage == target;
         if (alreadyGreen) {
             // Hold the green the ambulance is approaching on so it does not
@@ -180,10 +226,9 @@ public final class TrafficSignal {
             preemptHoldSeconds = 10.0;
             return;
         }
-        // No cooldown gate: it made a second ambulance (or the same one at
-        // the next junction approach) wait out a full red cycle even with
-        // the way clear. Idempotent pending/hold above already stops the
-        // every-tick calls from freezing or resetting the countdown.
+        // No blanket cooldown gate: it made a second ambulance wait out a
+        // full red cycle even with the way clear. Only the same approach
+        // is blocked from repeating until rotation serves the others.
         pendingPreemptStage = target;
     }
 
@@ -214,6 +259,11 @@ public final class TrafficSignal {
 
     public boolean isPoliceOverrideActive() {
         return policeOverrideActive;
+    }
+
+    /** True while an ambulance preemption is pending or holding green. */
+    public boolean isAmbulancePreemptActive() {
+        return pendingPreemptStage != null || preemptHoldSeconds > 0.0;
     }
 
     public SignalStrategy getStrategy() {
@@ -268,9 +318,14 @@ public final class TrafficSignal {
             return Math.max(0.0, policeOverrideRemainingSeconds);
         }
         if (preemptHoldSeconds > 0.0) {
-            // Truthful countdown during an ambulance green hold: the hold
-            // itself, counting down every tick (never frozen at full).
-            return Math.max(0.0, preemptHoldSeconds);
+            // Truthful monotonic countdown during an ambulance hold: the
+            // later of hold end and planned stage end. Returning the hold
+            // alone made the timer jump back up when the hold expired
+            // before the planned green ended (10..0, then 10 again).
+            double duration = strategy.stageDurationSeconds(this);
+            double planned = duration < 0.0 ? 0.0
+                    : Math.max(0.0, duration - elapsedInStageSeconds);
+            return Math.max(planned, preemptHoldSeconds);
         }
         if (pendingPreemptStage != null) {
             double stageLimit = stage.isGreen() || stage.isYellow() ? 2.0 : 1.0;
