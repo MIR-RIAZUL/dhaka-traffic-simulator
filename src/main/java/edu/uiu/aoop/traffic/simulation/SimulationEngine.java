@@ -122,6 +122,8 @@ public class SimulationEngine {
     private long escapeUntilTick = -1;
     /** Seconds each vehicle has been guard-held while its signal is green / inside. */
     private final Map<String, Double> guardHeldSeconds = new HashMap<>();
+    /** Vehicles currently in a counted blocked-junction event (once per event, not per tick). */
+    private final java.util.Set<String> blockedJunctionVehicleIds = new java.util.HashSet<>();
     /** Per-tick cache of projected glide poses (guard was recomputing per pair). */
     private final Map<String, JunctionCollisionGuard.Pose> projectedPoseCache = new HashMap<>();
     /** Last-tick blocker trace per ambulance id, for proving why it held/moved. */
@@ -364,6 +366,7 @@ public class SimulationEngine {
         glideEntries.clear();
         lastGlidePoses.clear();
         guardHeldSeconds.clear();
+        blockedJunctionVehicleIds.clear();
         escapeVehicleId = null;
         escapeUntilTick = -1;
         pedestrianManager.reset();
@@ -1057,7 +1060,7 @@ public class SimulationEngine {
             // guard below still holds them on any actual body conflict.
             if (phase == SignalPhase.GREEN && kbNode != null && signal != null
                     && vehicle.getType() != VehicleType.AMBULANCE
-                    && ("I2".equals(signal.getIntersectionId()) || "I_KARWAN_BAZAR".equals(signal.getIntersectionId()))
+                    && "I2".equals(signal.getIntersectionId())
                     && !signal.isPoliceOverrideActive()
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 30.0) {
                 List<Vehicle> nearKb = spatialGrid.queryNearby(kbNode.getX(), kbNode.getY(), 42.0);
@@ -1099,7 +1102,7 @@ public class SimulationEngine {
             // Right-turn oncoming-flow yield in LHT at signalized junctions (I1, I3, I4)
             if (phase == SignalPhase.GREEN && nextRoadObj != null && signal != null
                     && !"I2".equals(signal.getIntersectionId())
-                    && !"I_KARWAN_BAZAR".equals(signal.getIntersectionId())
+                    && !"I2".equals(signal.getIntersectionId())
                     && !signal.isPoliceOverrideActive()
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
                 Node fromN = network.getNode(road.getFromNodeId()).orElse(null);
@@ -1363,6 +1366,12 @@ public class SimulationEngine {
             boolean heldStopped = (guardHold || guardConvertedToStopLine || greenStarved)
                     && vehicle.getSpeed() < 0.15;
             if (heldStopped) {
+                // One blocked-junction count per blocking event: record on
+                // entry into the held state, re-arm only after it clears.
+                if ((myInside || distToStopLine < 0.0)
+                        && blockedJunctionVehicleIds.add(vehicle.getId())) {
+                    metricsCollector.recordBlockedJunction();
+                }
                 double held = guardHeldSeconds.merge(vehicle.getId(), dt, Double::sum);
                 boolean signalGreen = signal != null
                         && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
@@ -1375,6 +1384,7 @@ public class SimulationEngine {
                 }
             } else if (!guardHold && !guardConvertedToStopLine && !greenStarved) {
                 guardHeldSeconds.remove(vehicle.getId());
+                blockedJunctionVehicleIds.remove(vehicle.getId());
             }
             if (vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick
                     && !guardActualOverlap) {
