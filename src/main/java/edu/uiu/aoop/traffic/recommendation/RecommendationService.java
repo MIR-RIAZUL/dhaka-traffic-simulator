@@ -10,7 +10,7 @@ import edu.uiu.aoop.traffic.prediction.TrafficException;
 import edu.uiu.aoop.traffic.scenario.HartalScenario;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator;
-import edu.uiu.aoop.traffic.simulation.SimulationEngine;
+import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
 import edu.uiu.aoop.traffic.strategy.RecommendedSignalStrategy;
 import jakarta.annotation.PreDestroy;
 import java.time.LocalDate;
@@ -63,7 +63,6 @@ public class RecommendationService {
 
     private final PredictionService predictionService;
     private final SimulationComparator comparator;
-    private final SimulationEngine liveEngine;
     private final RoadNetwork network;
     private final ExecutorService optimiserPool;
     private final double warmupSeconds;
@@ -72,14 +71,12 @@ public class RecommendationService {
     public RecommendationService(
             PredictionService predictionService,
             SimulationComparator comparator,
-            SimulationEngine liveEngine,
             RoadNetwork network,
             @Value("${app.recommendation.worker-threads:4}") int workerThreads,
             @Value("${app.recommendation.warmup-seconds:60}") double warmupSeconds,
             @Value("${app.recommendation.measure-seconds:90}") double measureSeconds) {
         this.predictionService = predictionService;
         this.comparator = comparator;
-        this.liveEngine = liveEngine;
         this.network = network;
         this.warmupSeconds = warmupSeconds;
         this.measureSeconds = measureSeconds;
@@ -192,8 +189,11 @@ public class RecommendationService {
         List<IntersectionPlan> plans = new ArrayList<>();
         for (Intersection intersection : intersections) {
             RecommendedSignalStrategy.Timing timing = recommended.plan().get(intersection.getId());
-            double currentMain = liveEngine.getSignalStrategy().mainGreenSeconds(intersection.getId());
-            double currentCross = liveEngine.getSignalStrategy().crossGreenSeconds(intersection.getId());
+            // "Current" is the fixed plan the candidates were compared
+            // against (44s main / 28s cross total), not whatever strategy
+            // happens to be live (adaptive defaults would mislabel it).
+            double currentMain = FixedTimeStrategy.MAIN_GREEN_SEC;
+            double currentCross = FixedTimeStrategy.CROSS_GREEN_SEC;
             plans.add(new IntersectionPlan(
                     intersection.getId(),
                     intersection.getName(),

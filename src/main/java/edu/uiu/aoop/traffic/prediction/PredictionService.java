@@ -307,9 +307,10 @@ public class PredictionService {
         double weatherSpeedFactor = 1.0;
         if (weather.available()) {
             dataSources.add("Weather: " + weather.source());
-            double precipitation = weather.precipitationMm() != null ? weather.precipitationMm() : 0.0;
-            int probability = weather.precipitationProbabilityPercent() != null
-                    ? weather.precipitationProbabilityPercent() : 0;
+            Double precipitationValue = weather.precipitationMm();
+            double precipitation = precipitationValue != null ? precipitationValue : 0.0;
+            Integer probabilityValue = weather.precipitationProbabilityPercent();
+            int probability = probabilityValue != null ? probabilityValue : 0;
             // ASSUMPTION bands for rain impact on Dhaka mixed traffic.
             if (precipitation >= 10.0) {
                 weatherSpeedFactor = 0.78;
@@ -324,8 +325,10 @@ public class PredictionService {
             }
             reasons.add("Weather: " + weather.description()
                     + (weather.temperatureC() != null ? ", " + round1(weather.temperatureC()) + "°C" : "")
-                    + ", precipitation " + round1(precipitation) + " mm"
-                    + " (" + probability + "% probability)"
+                    + ", precipitation " + (precipitationValue != null
+                            ? round1(precipitation) + " mm" : "not reported")
+                    + " (" + (probabilityValue != null
+                            ? probability + "% probability" : "probability not reported") + ")"
                     + (weatherSpeedFactor < 1.0 ? "; rain slowing applied (assumption bands)" : ""));
         } else {
             reasons.add("Weather unavailable: " + weather.description()

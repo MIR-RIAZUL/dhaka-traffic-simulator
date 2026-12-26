@@ -79,7 +79,7 @@ Assumed values are labelled ASSUMPTION in the data and docs.
 
 **How do you know behaviour is realistic?**
 Calibration against published Dhaka peak and off-peak speed ranges,
-validation checks (queue discharge, shockwave, determinism, no-overlap),
+validation checks (queue discharge, shockwave, determinism, overlap measurement),
 and prediction-versus-actual tracking. This shows plausibility, not proof;
 demand per entry arm is still partly assumed.
 
@@ -120,7 +120,20 @@ promised percentage.
 **What are the limitations?**
 One corridor, partly assumed demand and signal timings, manual police
 control in real Dhaka, and a small real dataset at the start. Prediction
-confidence grows as collected data grows.
+confidence grows as collected data grows. In saturated rush hour, vehicle
+overlap and stop-line spillback are reduced and measured, not zero; we do
+not claim a bug-free or zero-overlap simulation.
+
+**What is the signal cycle?**
+84 seconds: main road 22s green per direction, cross road 14s per
+direction, 2s yellow and 1s all-red between directions. Pedestrian green
+runs parallel to moving traffic, never against it. Police override and
+applying a recommended plan also pass through yellow and all-red.
+
+**Does compare use my live settings?**
+Yes. The Fixed versus Adaptive comparison uses your live chaos level,
+traffic-mix override and active scenarios, so both sides are tested under
+the conditions you see on screen.
 
 **What if the internet or weather API fails?**
 Cached or no weather is used, confidence is reduced, and the UI states
