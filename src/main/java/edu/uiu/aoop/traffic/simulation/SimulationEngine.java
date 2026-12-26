@@ -341,6 +341,11 @@ public class SimulationEngine {
         brokenBusSpawnedForActivation = false;
         vehicles.clear();
         glideEntries.clear();
+        lastGlidePoses.clear();
+        guardHeldSeconds.clear();
+        stuckInsideSeconds.clear();
+        escapeVehicleId = null;
+        escapeUntilTick = -1;
         pedestrianManager.reset();
         spatialGrid.rebuild(vehicles);
         spawner.reset();
