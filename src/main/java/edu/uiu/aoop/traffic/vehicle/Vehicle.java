@@ -60,6 +60,8 @@ public abstract class Vehicle {
     private int preferredSqueezeDir = 0;
     private double blockCooldown = 0.0;
     private double emergencySpeedCapMps = Double.POSITIVE_INFINITY;
+    /** Lane centre an ambulance is moving toward to pass a slow leader. */
+    private double ambulanceTargetLat = Double.NaN;
 
     protected Vehicle(
             String id,
@@ -233,12 +235,21 @@ public abstract class Vehicle {
         // 2. Continuous lateral filtering / passing for narrow vehicles (or encroachment avoidance)
         // Never filter sideways while the junction guard holds us: that is
         // how vehicles slid into crossing traffic / across the median.
-        if (guardHold) {
+        // One exception: an ambulance still before its stop line may move
+        // sideways within its own approach into a clear side-lane gap
+        // (attemptLateralShift refuses any same-road body overlap, and the
+        // guard still brakes it longitudinally). Without this, a guard
+        // hold near the junction froze it behind a bus forever.
+        double distToStopEarly = (currentRoad.getLengthMeters()
+                - currentRoad.getStopLineBufferMeters()) - positionAlongRoad;
+        boolean ambulanceLaneSeek = type == VehicleType.AMBULANCE && distToStopEarly > 2.0;
+        if (guardHold && !ambulanceLaneSeek) {
             // hold lane and brake below
-        } else if (lateralOffsetMeters > maxLat - 0.05) {
+        } else if (lateralOffsetMeters > maxLat - 0.05 && type != VehicleType.AMBULANCE) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
-        } else if (leader != null && leaderGap < (type == VehicleType.AMBULANCE ? 35.0 : 12.0)
-                && leaderSpeed < idm.desiredSpeedMps() * 0.65
+        } else if (leader != null && leaderGap < (type == VehicleType.AMBULANCE ? 50.0 : 12.0)
+                && leaderSpeed < idm.desiredSpeedMps()
+                        * (type == VehicleType.AMBULANCE ? 0.80 : 0.65)
                 && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
                     || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 26.0)
                 && (type == VehicleType.AMBULANCE || canFilterThroughGaps()
@@ -256,14 +267,28 @@ public abstract class Vehicle {
                         : (currentRoad.getLanes() > 1 && random.nextDouble() < (0.35 * chaosFactor) * driverStyle.getOvertakeProbability())));
             if (shouldTry) {
                 if (type == VehicleType.AMBULANCE) {
-                    // Highest priority, still no ghosting: search for a
-                    // genuinely clear side lane to the stop line and move
-                    // toward it; attemptLateralShift refuses body overlap.
-                    double clearLat = clearLaneLateralToStopLine(sameRoadVehicles, currentRoad);
-                    if (!Double.isNaN(clearLat) && Math.abs(clearLat - lateralOffsetMeters) > 0.05) {
-                        double step = Math.signum(clearLat - lateralOffsetMeters)
-                                * Math.min(Math.abs(clearLat - lateralOffsetMeters), maxLatSpeed * dt);
+                    // Highest priority, still no ghosting: seek a side lane
+                    // EARLY, while the leader is still ahead -- either a
+                    // lane clear to the stop line, or a lane whose gap
+                    // beside/ahead is meaningfully better than queueing
+                    // behind this leader (the old rule required the whole
+                    // lane clear to the stop line, so in a real queue no
+                    // lane ever qualified and the ambulance never moved
+                    // sideways). attemptLateralShift refuses body overlap;
+                    // with no better gap it queues in the jam as before.
+                    double clearLat = bestAmbulanceLane(
+                            sameRoadVehicles, currentRoad, leaderGap, leaderSpeed, minLat, maxLat);
+                    if (!Double.isNaN(clearLat)) {
+                        ambulanceTargetLat = clearLat;
+                    }
+                    if (!Double.isNaN(ambulanceTargetLat)
+                            && Math.abs(ambulanceTargetLat - lateralOffsetMeters) > 0.05) {
+                        double step = Math.signum(ambulanceTargetLat - lateralOffsetMeters)
+                                * Math.min(Math.abs(ambulanceTargetLat - lateralOffsetMeters),
+                                        maxLatSpeed * dt);
                         attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+                    } else if (!Double.isNaN(ambulanceTargetLat)) {
+                        ambulanceTargetLat = Double.NaN; // arrived in the side lane
                     }
                     leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
                     leaderGap = leader != null
@@ -291,7 +316,15 @@ public abstract class Vehicle {
                 leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
                 }
             }
-        } else if (!canFilterThroughGaps()) {
+        } else if (type == VehicleType.AMBULANCE && !Double.isNaN(ambulanceTargetLat)
+                && Math.abs(ambulanceTargetLat - lateralOffsetMeters) > 0.05) {
+            // Finish an ambulance lane change already started, even if the
+            // leader briefly cleared: re-centering mid-change pulled it
+            // back behind the bus it was passing.
+            double step = Math.signum(ambulanceTargetLat - lateralOffsetMeters)
+                    * Math.min(Math.abs(ambulanceTargetLat - lateralOffsetMeters), 0.90 * dt);
+            attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+        } else if (!canFilterThroughGaps() && !guardHold) {
             // Cars and buses gently re-center toward their lane center when clear (ASSUMPTION)
             double laneCenter = (lane - (currentRoad.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
             double clampedCenter = Math.max(minLat, Math.min(maxLat, laneCenter));
@@ -382,6 +415,26 @@ public abstract class Vehicle {
 
         // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
         double targetDesiredSpeed = Math.min(idm.desiredSpeedMps(), emergencySpeedCapMps);
+        if (type == VehicleType.AMBULANCE && !Double.isNaN(ambulanceTargetLat)
+                && Math.abs(ambulanceTargetLat - lateralOffsetMeters) > 0.05) {
+            // Pass slowly while between lanes, beside the queue.
+            targetDesiredSpeed = Math.min(targetDesiredSpeed, 6.0);
+        }
+        if (type == VehicleType.AMBULANCE) {
+            // Also pass slowly alongside a slow/stopped vehicle in the
+            // next lane, not only while changing lanes.
+            for (Vehicle other : sameRoadVehicles) {
+                if (other != this
+                        && Math.abs(other.lateralOffsetMeters - lateralOffsetMeters) < 4.5
+                        && other.positionAlongRoad > positionAlongRoad - length
+                        && other.positionAlongRoad - other.length < positionAlongRoad + 6.0
+                        && other.speed < targetDesiredSpeed * 0.6) {
+                    targetDesiredSpeed = Math.min(targetDesiredSpeed,
+                            Math.max(6.0, other.speed + 5.0));
+                    break;
+                }
+            }
+        }
         if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
             targetDesiredSpeed = Math.min(targetDesiredSpeed, 7.0); // ASSUMPTION: 25 km/h turning speed
         }
@@ -512,6 +565,81 @@ public abstract class Vehicle {
             }
             if (!blocked && Math.abs(candidateLat - lateralOffsetMeters) < bestDist) {
                 bestDist = Math.abs(candidateLat - lateralOffsetMeters);
+                best = candidateLat;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Best side lane for an ambulance blocked by a slow/stopped leader:
+     * a lane clear to the stop line if one exists, otherwise a lane with
+     * no body beside the ambulance, a safe gap behind, and a gap ahead
+     * meaningfully larger than queueing behind the current leader (or a
+     * clearly faster leader). Returns NaN in a full jam -- no space, the
+     * ambulance queues and never ghosts through a body.
+     */
+    private double bestAmbulanceLane(List<Vehicle> sameRoadVehicles, Road currentRoad,
+            double leaderGap, double leaderSpeed, double minLat, double maxLat) {
+        double clear = clearLaneLateralToStopLine(sameRoadVehicles, currentRoad);
+        if (!Double.isNaN(clear)) {
+            return Math.abs(clear - lateralOffsetMeters) > 0.05 ? clear : Double.NaN;
+        }
+        // Start a better-gap lane change early, not beside the junction
+        // box where turning glide paths converge and bodies overlap
+        // diagonally. Near the stop line only a genuinely clear lane
+        // (above) is used.
+        double distToStop = (currentRoad.getLengthMeters()
+                - currentRoad.getStopLineBufferMeters()) - positionAlongRoad;
+        if (distToStop <= 20.0) {
+            return Double.NaN;
+        }
+        double best = Double.NaN;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int l = 0; l < currentRoad.getLanes(); l++) {
+            double candidateLat = (l - (currentRoad.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
+            if (Math.abs(candidateLat - lateralOffsetMeters) < 0.4
+                    || candidateLat < minLat - 0.01 || candidateLat > maxLat + 0.01) {
+                continue;
+            }
+            double aheadGap = Double.POSITIVE_INFINITY;
+            double aheadSpeed = Double.POSITIVE_INFINITY;
+            double behindGap = Double.POSITIVE_INFINITY;
+            boolean bodyBeside = false;
+            for (Vehicle other : sameRoadVehicles) {
+                if (other == this
+                        || Math.abs(other.lateralOffsetMeters - candidateLat)
+                                >= (width + other.width) * 0.5 + LATERAL_CLEARANCE_METERS) {
+                    continue;
+                }
+                double rear = other.positionAlongRoad - other.length;
+                if (other.positionAlongRoad > positionAlongRoad - length - 1.0
+                        && rear < positionAlongRoad + 1.0) {
+                    bodyBeside = true;
+                    break;
+                }
+                if (rear >= positionAlongRoad && rear - positionAlongRoad < aheadGap) {
+                    aheadGap = rear - positionAlongRoad;
+                    aheadSpeed = other.speed;
+                }
+                if (other.positionAlongRoad <= positionAlongRoad - length) {
+                    behindGap = Math.min(behindGap,
+                            (positionAlongRoad - length) - other.positionAlongRoad);
+                }
+            }
+            if (bodyBeside || behindGap < 1.5) {
+                continue; // no room beside, or would cut in on the vehicle behind
+            }
+            boolean betterGap = aheadGap >= Math.max(9.0, leaderGap + 6.0);
+            boolean fasterLane = aheadGap >= 7.0 && aheadGap > leaderGap + 4.0
+                    && aheadSpeed > leaderSpeed + 2.5;
+            if (!betterGap && !fasterLane) {
+                continue;
+            }
+            double score = Math.min(aheadGap, 80.0)
+                    - Math.abs(candidateLat - lateralOffsetMeters) * 2.0;
+            if (score > bestScore) {
+                bestScore = score;
                 best = candidateLat;
             }
         }
@@ -701,6 +829,7 @@ public abstract class Vehicle {
         routeIndex++;
         currentRoadId = route.get(routeIndex);
         positionAlongRoad = 0.0;
+        ambulanceTargetLat = Double.NaN;
         double nextHalfW = (nextRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;
         double maxLat = Math.max(0.0, nextHalfW - width / 2.0 - 0.1);
         lateralOffsetMeters = Math.max(-maxLat, Math.min(maxLat, lateralOffsetMeters));

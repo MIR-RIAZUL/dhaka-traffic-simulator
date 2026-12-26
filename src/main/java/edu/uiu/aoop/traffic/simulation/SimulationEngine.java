@@ -1228,9 +1228,19 @@ public class SimulationEngine {
                         // Ambulance priority, conditional: cross traffic
                         // yields before entering its path; the ambulance
                         // itself is held only by an actual body in the way
-                        // (jam), never ghosting through it.
-                        boolean conflict = (escaping || iAmAmbulance)
+                        // (jam), never ghosting through it. That includes a
+                        // body in its PROJECTED turning path (diagonal /
+                        // cross traffic): checking only the current pose
+                        // let it drive diagonally into a red car and brake
+                        // only on contact, bodies already overlapping.
+                        // Same-road queues stay IDM's job (clearance 0).
+                        boolean conflict = escaping
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                : iAmAmbulance
+                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                        || (guardClearance > 0.0
+                                                && JunctionCollisionGuard.bodiesOverlap(
+                                                        sweepPose, otherPose, 0.2))
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, sweepPose, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, otherProj, otherSpeed, otherInside, oid,
                                         guardClearance)
@@ -1270,8 +1280,13 @@ public class SimulationEngine {
                                 other.getLength(), other.getWidth());
                         boolean iAmAmbulance = vehicle.getType() == VehicleType.AMBULANCE;
                         boolean otherAmbulance = other.getType() == VehicleType.AMBULANCE;
-                        if ((escaping || iAmAmbulance)
+                        if (escaping
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                : iAmAmbulance
+                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                                        || (guardClearance > 0.0
+                                                && JunctionCollisionGuard.bodiesOverlap(
+                                                        myProj, otherPose, 0.2))
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, myProj, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false,
                                         other.getId(), guardClearance)
