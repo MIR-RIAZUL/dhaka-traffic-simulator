@@ -7,7 +7,6 @@ import edu.uiu.aoop.traffic.simulation.SimulationComparator;
 import edu.uiu.aoop.traffic.simulation.SimulationEngine;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.web.SimulationController.CompareRequest;
-import java.util.EnumSet;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
@@ -50,9 +49,9 @@ public class JobController {
         validateStrategy(strategyA);
         validateStrategy(strategyB);
         Set<ScenarioType> scenariosA = (request != null && request.scenariosA() != null)
-                ? request.scenariosA() : EnumSet.of(ScenarioType.RUSH_HOUR);
+                ? request.scenariosA() : engine.getActiveScenarios();
         Set<ScenarioType> scenariosB = (request != null && request.scenariosB() != null)
-                ? request.scenariosB() : EnumSet.of(ScenarioType.RUSH_HOUR);
+                ? request.scenariosB() : engine.getActiveScenarios();
         double duration = 120.0;
         if (request != null && request.durationSeconds() != 0.0) {
             if (!Double.isFinite(request.durationSeconds())
@@ -68,7 +67,9 @@ public class JobController {
             var result = comparator.compare(
                     strategyA + " Signals", strategyA, scenariosA,
                     strategyB + " Signals", strategyB, scenariosB,
-                    effectiveDuration, seed);
+                    effectiveDuration, seed,
+                    new SimulationComparator.LiveSettings(engine.getChaosLevel(),
+                            engine.hasTrafficMixOverride() ? engine.getTrafficMix() : null));
             ctx.setProgress(100);
             return result;
         });

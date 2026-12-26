@@ -5,12 +5,14 @@ import edu.uiu.aoop.traffic.factory.TrafficProfile;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
 import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
+import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.RecommendedSignalStrategy;
 import edu.uiu.aoop.traffic.strategy.TimeOfDayProfile;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +33,11 @@ public class SimulationComparator {
         this.timeOfDayProfile = timeOfDayProfile;
     }
 
+    /** Live settings a comparison must honour instead of headless defaults.
+     *  trafficMix is the user's override, or null for the per-arm demand mix. */
+    public record LiveSettings(int chaosLevel, Map<VehicleType, Double> trafficMix) {
+    }
+
     public ComparisonResult compare(
             String labelA,
             String strategyA,
@@ -40,8 +47,22 @@ public class SimulationComparator {
             Set<ScenarioType> scenariosB,
             double durationSeconds,
             long seed) {
-        MetricsSnapshot metricsA = runHeadless(strategyA, scenariosA, durationSeconds, seed);
-        MetricsSnapshot metricsB = runHeadless(strategyB, scenariosB, durationSeconds, seed);
+        return compare(labelA, strategyA, scenariosA, labelB, strategyB, scenariosB,
+                durationSeconds, seed, null);
+    }
+
+    public ComparisonResult compare(
+            String labelA,
+            String strategyA,
+            Set<ScenarioType> scenariosA,
+            String labelB,
+            String strategyB,
+            Set<ScenarioType> scenariosB,
+            double durationSeconds,
+            long seed,
+            LiveSettings live) {
+        MetricsSnapshot metricsA = runHeadless(strategyA, scenariosA, durationSeconds, seed, live);
+        MetricsSnapshot metricsB = runHeadless(strategyB, scenariosB, durationSeconds, seed, live);
 
         double scoreA = compositeScore(metricsA, metricsB);
         double scoreB = compositeScore(metricsB, metricsA);
@@ -141,9 +162,17 @@ public class SimulationComparator {
     }
 
     private MetricsSnapshot runHeadless(
-            String strategy, Set<ScenarioType> scenarios, double durationSeconds, long seed) {
+            String strategy, Set<ScenarioType> scenarios, double durationSeconds, long seed,
+            LiveSettings live) {
         SimulationEngine engine = SimulationEngine.createHeadless(
                 network, coordinateConverter, timeOfDayProfile, seed, strategy, scenarios, TrafficProfile.RUSH_HOUR);
+        if (live != null) {
+            // Same chaos and traffic mix the user sees live, both sides.
+            engine.setChaosLevel(live.chaosLevel());
+            if (live.trafficMix() != null) {
+                engine.setTrafficMix(live.trafficMix());
+            }
+        }
         // Warmup (excluded from measurement) so the corridor reaches a
         // representative density instead of scoring the empty-road start.
         double warmupSeconds = Math.min(60.0, Math.max(0.0, durationSeconds * 0.5));
