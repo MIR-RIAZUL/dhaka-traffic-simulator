@@ -1108,6 +1108,13 @@ public class SimulationEngine {
             }
             boolean downstreamClear = nextRoadObj == null
                     || spatialGrid.hasDownstreamEntryClearance(nextRoadObj, vehicle);
+            // Measured exit clearance before the collision guard overwrites
+            // downstreamClear with its own yield verdict. The ambulance
+            // red-pass gate must judge the exit by this measured value:
+            // using the guard-polluted flag meant a guard yield converted
+            // to a stop-line hold blocked the red pass forever, even with
+            // the roundabout and exit completely clear (Karwan Bazar pic).
+            boolean measuredDownstreamClear = downstreamClear;
             // Cross-road oriented-body collision guard inside junctions and
             // the roundabout. Unlike the old forward-only check it tests the
             // full body (length x width, so buses block properly) against
@@ -1437,9 +1444,13 @@ public class SimulationEngine {
             boolean ambulanceRedPass = vehicle.getType() == VehicleType.AMBULANCE
                     && phase == SignalPhase.RED && !roadClosed && !guardHold
                     && ambulanceRedPassClear(vehicle, road, nextRoadObj, sameRoad,
-                            downstreamClear, pedDist);
+                            measuredDownstreamClear, pedDist);
             if (ambulanceRedPass) {
                 phase = SignalPhase.GREEN;
+                // Restore the measured exit clearance for IDM: keeping the
+                // guard-forced false made moveWithIdm stop at the line on
+                // the very green the red pass had just granted.
+                downstreamClear = true;
                 vehicle.setEmergencySpeedCapMps(4.0); // slow, careful crossing
             } else {
                 vehicle.setEmergencySpeedCapMps(Double.POSITIVE_INFINITY);
@@ -1532,21 +1543,41 @@ public class SimulationEngine {
         }
         boolean turning = road.getId().startsWith("R_MAIN_") != nextRoad.getId().startsWith("R_MAIN_");
         boolean mainAxis = road.getId().startsWith("R_MAIN_");
+        // Ambulance swept path through the junction/roundabout arc, sampled
+        // along its actual glide route. A body blocks the pass only when it
+        // is really in that path. The old blanket rule (any vehicle flagged
+        // inside on any arm entering this node) let a stopped queue head
+        // just past another arm's stop line block the ambulance forever,
+        // even with the ring completely clear in front of it.
+        java.util.List<JunctionCollisionGuard.Pose> sweptPath = new java.util.ArrayList<>();
+        double distToRoadEnd = Math.max(0.0, road.getLengthMeters() - ambulance.getPositionAlongRoad());
+        for (double d = 0.0; d <= distToRoadEnd + 20.0; d += 4.0) {
+            double[] gp = computeGlidedRenderPoseAt(ambulance, d);
+            if (gp != null) {
+                sweptPath.add(new JunctionCollisionGuard.Pose(
+                        gp[0], gp[1], gp[2], ambulance.getLength(), ambulance.getWidth()));
+            }
+        }
         for (Vehicle other : vehicles) {
-            if (other == ambulance || other.getCurrentRoadId().equals(road.getId())
-                    || other.getCurrentRoadId().equals(nextRoad.getId())) {
+            if (other == ambulance || other.getCurrentRoadId().equals(road.getId())) {
                 continue;
             }
             double[] glide = lastGlidePoses.get(other.getId());
-            boolean otherInside = glide != null && glide.length > 5 && glide[5] > 0.5;
+            if (glide != null && !sweptPath.isEmpty()) {
+                JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
+                        glide[0], glide[1], glide[2], glide[3], glide[4]);
+                if (bodyInSweptPath(sweptPath, otherPose)) {
+                    return false; // a body is really in the ambulance path; queue, never ghost
+                }
+            }
+            if (other.getCurrentRoadId().equals(nextRoad.getId())) {
+                continue; // exit queue: measured downstream clearance already judged it
+            }
             Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
             if (otherRoad == null) {
                 continue;
             }
             boolean enteringSameNode = otherRoad.getToNodeId().equals(road.getToNodeId());
-            if (otherInside && enteringSameNode) {
-                return false; // a body is in the box on a conflicting path
-            }
             if (!enteringSameNode || other.getSpeed() <= 1.0) {
                 continue;
             }
@@ -1559,6 +1590,17 @@ public class SimulationEngine {
             }
         }
         return true;
+    }
+
+    /** True when another body overlaps any sampled pose of the ambulance path. */
+    static boolean bodyInSweptPath(java.util.List<JunctionCollisionGuard.Pose> sweptPath,
+            JunctionCollisionGuard.Pose otherPose) {
+        for (JunctionCollisionGuard.Pose pose : sweptPath) {
+            if (JunctionCollisionGuard.bodiesOverlap(pose, otherPose, 0.2)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {

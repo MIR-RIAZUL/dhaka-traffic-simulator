@@ -171,4 +171,24 @@ class AmbulanceRedPassTest {
         assertTrue(ambulance.getPositionAlongRoad() > 170.0,
                 "ambulance should keep moving through the clear gap");
     }
+
+    @Test
+    void stoppedQueueOnOtherArmDoesNotBlockClearRoundabout() {
+        // Karwan Bazar pic: ambulance at the west stop line, ring clear
+        // ahead, but a stopped queue head sat just past the north arm's
+        // stop line. The old blanket inside-flag rule blocked the red
+        // pass forever. Only a body really in the swept path may block.
+        List<JunctionCollisionGuard.Pose> sweptPath = List.of(
+                new JunctionCollisionGuard.Pose(0.0, 0.0, 0.0, 5.2, 1.95),
+                new JunctionCollisionGuard.Pose(12.0, 2.0, 0.3, 5.2, 1.95),
+                new JunctionCollisionGuard.Pose(22.0, 8.0, 0.8, 5.2, 1.95));
+        JunctionCollisionGuard.Pose northQueueHead =
+                new JunctionCollisionGuard.Pose(18.0, -28.0, Math.PI / 2, 4.4, 1.8);
+        assertFalse(SimulationEngine.bodyInSweptPath(sweptPath, northQueueHead),
+                "stopped queue on another arm must not block a clear ring");
+        JunctionCollisionGuard.Pose bodyInRing =
+                new JunctionCollisionGuard.Pose(13.0, 2.5, 0.3, 4.4, 1.8);
+        assertTrue(SimulationEngine.bodyInSweptPath(sweptPath, bodyInRing),
+                "a body really in the ambulance path must still block (jam: queue)");
+    }
 }
