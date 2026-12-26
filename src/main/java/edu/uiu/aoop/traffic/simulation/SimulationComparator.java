@@ -154,11 +154,11 @@ public class SimulationComparator {
                 network, coordinateConverter, timeOfDayProfile, seed, strategyName, scenarios, TrafficProfile.REAL_MATCHED);
         engine.setSpawnRate(spawnRate);
         engine.setBaseSpeedMultiplierOverride(speedMultiplier);
-        int totalTicks = Math.max(1, (int) Math.round(durationSeconds / SimulationEngine.FIXED_DT_SECONDS));
-        for (int i = 0; i < totalTicks; i++) {
-            engine.step(SimulationEngine.FIXED_DT_SECONDS);
-        }
-        return engine.getMetricsCollector().getLatest();
+        // Calibration must warm up before measuring (45 s excluded, then
+        // the 120 s measurement window): scoring from an empty corridor
+        // made every candidate look faster than steady state and skewed
+        // the auto-match toward too much demand.
+        return runMeasured(engine, 45.0, durationSeconds);
     }
 
     private MetricsSnapshot runHeadless(

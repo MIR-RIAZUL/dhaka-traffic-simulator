@@ -54,13 +54,11 @@ public final class PedestrianManager {
         this.network = network;
         double sumW = 0.0;
         for (Intersection inter : network.getIntersections()) {
-            double interRate = switch (inter.getId()) {
-                case "N_KARWAN_BAZAR" -> KARWAN_BAZAR_PEAK_PED_PER_HOUR;
-                case "N_SHAHBAG" -> SHAHBAG_PEAK_PED_PER_HOUR;
-                case "N_FARMGATE" -> FARMGATE_PEAK_PED_PER_HOUR;
-                case "N_BANGLA_MOTOR" -> BANGLA_MOTOR_PEAK_PED_PER_HOUR;
-                default -> 3500.0;
-            };
+            // Real intersection ids are I1-I4 (corridor.json); the old
+            // N_* node-style ids never matched, so every junction fell
+            // back to the 3500 default and Karwan/Shahbag published
+            // volumes were never used.
+            double interRate = peakPedPerHour(inter.getId());
             int arms = Math.max(1, inter.getIncomingRoadIds().size());
             double perArmWeight = interRate / arms;
             for (String roadId : inter.getIncomingRoadIds()) {
@@ -69,6 +67,17 @@ public final class PedestrianManager {
             }
         }
         this.totalApproachWeight = sumW;
+    }
+
+    /** Peak ped/h for a real intersection id (I1 Farmgate, I2 Karwan Bazar, I3 Bangla Motor, I4 Shahbag). */
+    public static double peakPedPerHour(String intersectionId) {
+        return switch (intersectionId == null ? "" : intersectionId) {
+            case "I2" -> KARWAN_BAZAR_PEAK_PED_PER_HOUR;
+            case "I4" -> SHAHBAG_PEAK_PED_PER_HOUR;
+            case "I1" -> FARMGATE_PEAK_PED_PER_HOUR;
+            case "I3" -> BANGLA_MOTOR_PEAK_PED_PER_HOUR;
+            default -> 3500.0;
+        };
     }
 
     public void setEnabled(boolean enabled) {

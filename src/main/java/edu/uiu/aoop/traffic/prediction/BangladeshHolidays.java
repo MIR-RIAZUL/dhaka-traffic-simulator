@@ -30,16 +30,22 @@ public final class BangladeshHolidays {
             MonthDay.of(12, 25), "Christmas Day");
 
     /** Year-specific approximate holidays (moon/festival dependent). Verify before relying on them. */
-    private static final Map<LocalDate, String> APPROXIMATE = Map.of(
-            LocalDate.of(2026, 3, 20), "Eid al-Fitr (approximate, moon-dependent)",
-            LocalDate.of(2026, 3, 21), "Eid al-Fitr holiday (approximate, moon-dependent)",
-            LocalDate.of(2026, 5, 27), "Eid al-Adha (approximate, moon-dependent)",
-            LocalDate.of(2026, 5, 28), "Eid al-Adha holiday (approximate, moon-dependent)",
-            LocalDate.of(2026, 10, 20), "Durga Puja (Dashami) (approximate)",
-            LocalDate.of(2027, 3, 20), "Eid al-Fitr (approximate, moon-dependent)",
-            LocalDate.of(2027, 3, 21), "Eid al-Fitr holiday (approximate, moon-dependent)",
-            LocalDate.of(2027, 5, 17), "Eid al-Adha (approximate, moon-dependent)",
-            LocalDate.of(2027, 5, 18), "Eid al-Adha holiday (approximate, moon-dependent)");
+    private static final Map<LocalDate, String> APPROXIMATE = Map.ofEntries(
+            Map.entry(LocalDate.of(2026, 3, 20), "Eid al-Fitr (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2026, 3, 21), "Eid al-Fitr holiday (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2026, 5, 27), "Eid al-Adha (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2026, 5, 28), "Eid al-Adha holiday (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2026, 10, 20), "Durga Puja (Dashami) (approximate)"),
+            // 2027 gazette (Ministry of Public Administration, 5 Nov 2026):
+            // Eid al-Fitr expected 10 Mar (holidays 8-12 Mar), Eid al-Adha
+            // expected 17 May (holidays 15-20 May), Durga Puja Nabami
+            // 9 Oct / Bijoya Dashami 10 Oct. Eid days still moon-dependent.
+            Map.entry(LocalDate.of(2027, 3, 10), "Eid al-Fitr (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2027, 3, 11), "Eid al-Fitr holiday (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2027, 5, 17), "Eid al-Adha (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2027, 5, 18), "Eid al-Adha holiday (approximate, moon-dependent)"),
+            Map.entry(LocalDate.of(2027, 10, 9), "Durga Puja (Maha Nabami)"),
+            Map.entry(LocalDate.of(2027, 10, 10), "Durga Puja (Bijoya Dashami)"));
 
     private BangladeshHolidays() {
     }
