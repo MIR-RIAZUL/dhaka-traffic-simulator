@@ -21,7 +21,6 @@ public final class MetricsCollector implements SimulationListener {
 
     private final Map<String, String> roadToIntersectionName = new HashMap<>();
     private final Map<String, String> intersectionNames = new LinkedHashMap<>();
-    private final Map<String, Double> vehicleWaitSeconds = new HashMap<>();
     private final Map<String, double[]> vehicleDimsByType = new HashMap<>();
     private final double totalRoadAreaSqMeters;
     private final AtomicInteger completedCount = new AtomicInteger(0);
@@ -83,7 +82,6 @@ public final class MetricsCollector implements SimulationListener {
         lateralSqueezeCount.set(0);
         redLightViolationCount.set(0);
         blockedJunctionCount.set(0);
-        vehicleWaitSeconds.clear();
         lastAmbulanceTravelSeconds = 0.0;
         latest = new MetricsSnapshot(0.0, 0, Map.of(), 0, 0.0, Map.of(), 0, 0.0);
     }
@@ -164,15 +162,15 @@ public final class MetricsCollector implements SimulationListener {
             footprintArea += v.length() * v.width();
             if (v.state() == VehicleStateType.WAITING) {
                 waitingCount++;
-                vehicleWaitSeconds.merge(v.id(), 1.0 / 30.0, Double::sum);
                 String intName = roadToIntersectionName.get(v.roadId());
                 if (intName != null) {
                     queues.merge(intName, 1, Integer::sum);
                 }
-            } else {
-                vehicleWaitSeconds.putIfAbsent(v.id(), 0.0);
             }
-            totalWait += vehicleWaitSeconds.getOrDefault(v.id(), 0.0);
+            // Single source of truth: the vehicle's own accumulated wait
+            // (snapshot waitSeconds). Recounting here at an assumed 30 Hz
+            // disagreed with Vehicle and leaked an entry per finished id.
+            totalWait += v.waitSeconds();
         }
 
         double avgSpeed = count == 0 ? 0.0 : speedSum / count;
@@ -180,7 +178,7 @@ public final class MetricsCollector implements SimulationListener {
         double waitSqDiff = 0.0;
         if (count > 0) {
             for (VehicleSnapshot v : snapshot.vehicles()) {
-                double diff = vehicleWaitSeconds.getOrDefault(v.id(), 0.0) - avgWait;
+                double diff = v.waitSeconds() - avgWait;
                 waitSqDiff += diff * diff;
             }
         }
