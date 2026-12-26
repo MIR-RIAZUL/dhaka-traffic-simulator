@@ -518,6 +518,14 @@ public abstract class Vehicle {
         this.positionAlongRoad = Math.max(0.0, positionAlongRoad);
     }
 
+    /** Held at a blocked road end: clamp to the road length and stop, so
+     *  retained speed cannot creep the vehicle past the end next tick. */
+    public void holdAtRoadEnd(double roadLengthMeters) {
+        this.positionAlongRoad = Math.min(this.positionAlongRoad, Math.max(0.0, roadLengthMeters));
+        this.speed = 0.0;
+        this.acceleration = 0.0;
+    }
+
     public boolean hasStoppedAtBusZone(String roadId) {
         return roadId.equals(lastBusStopRoadId);
     }

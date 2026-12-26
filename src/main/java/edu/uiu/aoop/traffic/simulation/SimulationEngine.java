@@ -116,7 +116,6 @@ public class SimulationEngine {
     private final Map<String, double[]> glideAnchorCache = new HashMap<>();
     private final Map<String, double[]> lastGlidePoses = new HashMap<>(); // [rx, ry, rh, len, wid]
     /** Seconds each vehicle has been stopped inside a junction (deadlock escape). */
-    private final Map<String, Double> stuckInsideSeconds = new HashMap<>();
     private final Map<String, Vehicle> vehicleById = new HashMap<>();
     /** Vehicle currently granted a one-at-a-time escape from a junction deadlock. */
     private String escapeVehicleId = null;
@@ -356,7 +355,6 @@ public class SimulationEngine {
         glideEntries.clear();
         lastGlidePoses.clear();
         guardHeldSeconds.clear();
-        stuckInsideSeconds.clear();
         escapeVehicleId = null;
         escapeUntilTick = -1;
         pedestrianManager.reset();
@@ -1143,17 +1141,14 @@ public class SimulationEngine {
             // a time, longest-stuck first) so it can clear the box instead
             // of blocking it sideways forever. IDM leader following still
             // applies, so it cannot drive through a same-road queue.
-            if (myInside && vehicle.getSpeed() < 0.15) {
-                double stuck = stuckInsideSeconds.merge(vehicle.getId(), dt, Double::sum);
-                // No drive-through escape: guard priority is antisymmetric
-                // (exactly one of a conflicting pair yields), so a stopped
-                // vehicle in the box is waiting on a queue/signal, and
-                // forcing it forward only creates overlap.
-            } else {
-                stuckInsideSeconds.remove(vehicle.getId());
-                if (vehicle.getId().equals(escapeVehicleId) && vehicle.getSpeed() > 1.0) {
-                    escapeVehicleId = null;
-                }
+            // No drive-through escape for a stopped vehicle in the box:
+            // guard priority is antisymmetric (exactly one of a conflicting
+            // pair yields), so it is waiting on a queue/signal and forcing
+            // it forward only creates overlap. Escape is decided below by
+            // guardHeldSeconds (held stopped >8s), not a separate counter.
+            if (!(myInside && vehicle.getSpeed() < 0.15)
+                    && vehicle.getId().equals(escapeVehicleId) && vehicle.getSpeed() > 1.0) {
+                escapeVehicleId = null;
             }
             boolean escaping = vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick;
             if (nearJunction) {
@@ -1452,10 +1447,11 @@ public class SimulationEngine {
                     continue;
                 }
                 if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, vehicle)) {
-                    // Hold at exit until entry space clears (prevents cross-road overlap)
-                    vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
-                            rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
-                            modifiers.getBrakingFactor(), chaosProfile, random);
+                    // Hold at exit until entry space clears (prevents cross-road
+                    // overlap). Clamp position and zero speed: a dt=0 IDM call
+                    // kept the old speed, so the vehicle crept past the road
+                    // length on the next tick.
+                    vehicle.holdAtRoadEnd(road.getLengthMeters());
                 } else if (!vehicle.advanceToNextRoad(nextRoad)) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
@@ -1640,33 +1636,6 @@ public class SimulationEngine {
         if (from != null && to != null) {
             vehicle.updateSpatialPosition(from, to, road);
         }
-    }
-
-    private static Vehicle findVehicleAhead(Vehicle self, List<Vehicle> sortedLaneVehicles) {
-        for (int i = 0; i < sortedLaneVehicles.size(); i++) {
-            if (sortedLaneVehicles.get(i) == self) {
-                return (i + 1 < sortedLaneVehicles.size()) ? sortedLaneVehicles.get(i + 1) : null;
-            }
-        }
-        return null;
-    }
-
-    private static boolean isLaneClear(
-            Map<String, List<Vehicle>> byRoadLane, String roadId, int targetLane, Vehicle self) {
-        if (targetLane < 0) {
-            return false;
-        }
-        List<Vehicle> targetVehicles = byRoadLane.get(roadId + "#" + targetLane);
-        if (targetVehicles == null) {
-            return true;
-        }
-        double clearance = self.getLength() + 3.0;
-        for (Vehicle other : targetVehicles) {
-            if (Math.abs(other.getPositionAlongRoad() - self.getPositionAlongRoad()) < clearance) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private VehicleSnapshot toSnapshot(Vehicle v) {

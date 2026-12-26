@@ -10,7 +10,6 @@ import edu.uiu.aoop.traffic.simulation.SimulationEngine;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot;
 import edu.uiu.aoop.traffic.simulation.SimulationSnapshot.VehicleSnapshot;
 import edu.uiu.aoop.traffic.strategy.DayType;
-import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -147,10 +146,10 @@ public class SimulationController {
         String strategyB = (request != null && request.strategyB() != null) ? request.strategyB() : "ADAPTIVE";
         Set<ScenarioType> scenariosA = (request != null && request.scenariosA() != null)
                 ? request.scenariosA()
-                : EnumSet.of(ScenarioType.RUSH_HOUR);
+                : engine.getActiveScenarios();
         Set<ScenarioType> scenariosB = (request != null && request.scenariosB() != null)
                 ? request.scenariosB()
-                : EnumSet.of(ScenarioType.RUSH_HOUR);
+                : engine.getActiveScenarios();
         validateComparableStrategy(strategyA);
         validateComparableStrategy(strategyB);
         double duration = 120.0;
@@ -167,7 +166,9 @@ public class SimulationController {
                 ctx -> comparator.compare(
                         strategyA + " Signals", strategyA, scenariosA,
                         strategyB + " Signals", strategyB, scenariosB,
-                        effectiveDuration, seed),
+                        effectiveDuration, seed,
+                        new SimulationComparator.LiveSettings(engine.getChaosLevel(),
+                                engine.hasTrafficMixOverride() ? engine.getTrafficMix() : null)),
                 600);
     }
 
