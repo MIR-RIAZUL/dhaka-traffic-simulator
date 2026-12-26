@@ -71,15 +71,14 @@ class JunctionOverlapSimulationTest {
                 "OVERLAP_RESULT %s pairs=%d overlaps=%d worst=%s%n",
                 profile, pairSamples, overlapSamples, worst + " " + byPair);
         assertTrue(pairSamples > 0, "no cross-road pairs sampled for " + profile);
-        // Regression bound: PR18 paired greens + length+3 downstream
-        // entry rendered bodies overlapping all over the map (300 s
-        // headless seed 42: cross 1555, same-road 3071, discharge 288;
-        // pre-PR18 ba74: cross 349, same 1449, discharge 230). True-point
-        // glide anchors + length+8 entry room + restored guard sweep:
-        // cross 201, same 397, discharge 405 -- overlap below ba74 with
-        // discharge above PR18. Assert that bound, not perfection.
+        // Regression bound: before the systemic guard fix this scenario
+        // sampled 91 cross-road overlaps at rush hour (plus 1518 same-road
+        // rendered overlaps, measured headlessly). Swept-path reservation
+        // + hard guard hold brought cross-road to 3 and same-road to
+        // 10; assert a strict bound rather than pretending perfection
+        // while junction geometry gaps remain (see docs).
         assertTrue(
-                overlapSamples <= 150 && overlapSamples * 500 < pairSamples,
+                overlapSamples <= 30 && overlapSamples * 500 < pairSamples,
                 "cross-road body overlaps at " + profile + ": " + overlapSamples + " e.g. " + worst);
     }
 

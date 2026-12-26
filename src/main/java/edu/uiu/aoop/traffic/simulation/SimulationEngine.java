@@ -78,10 +78,7 @@ public class SimulationEngine {
     private static final Logger log = LoggerFactory.getLogger(SimulationEngine.class);
 
     public static final double FIXED_DT_SECONDS = 1.0 / 30.0;
-    // Corridor storage metering: at 550 the map gridlocked -- queues filled
-    // segments, exits blocked, and green leaders froze whole phases.
-    // 450 keeps Dhaka rush density while leaving discharge space.
-    private static final int MAX_VEHICLES = 450;
+    private static final int MAX_VEHICLES = 550;
     private static final int MAX_EVENT_LOG = 15;
 
     private final RoadNetwork network;
@@ -121,20 +118,11 @@ public class SimulationEngine {
     /** Seconds each vehicle has been stopped inside a junction (deadlock escape). */
     private final Map<String, Double> stuckInsideSeconds = new HashMap<>();
     private final Map<String, Vehicle> vehicleById = new HashMap<>();
-    /**
-     * Vehicles granted a deadlock escape, one per junction (vehicleId ->
-     * expiry tick). The old single global escape meant one stuck vehicle
-     * at Farmgate blocked escape for every other junction on the map.
-     */
-    private final Map<String, Long> escapeUntilByVehicle = new HashMap<>();
+    /** Vehicle currently granted a one-at-a-time escape from a junction deadlock. */
+    private String escapeVehicleId = null;
+    private long escapeUntilTick = -1;
     /** Seconds each vehicle has been guard-held while its signal is green / inside. */
     private final Map<String, Double> guardHeldSeconds = new HashMap<>();
-    /** Sampled reasons a vehicle at the stop line is stopped on green (diagnostics). */
-    private final Map<String, Long> greenFrozenReasons = new HashMap<>();
-
-    public Map<String, Long> getGreenFrozenReasons() {
-        return Map.copyOf(greenFrozenReasons);
-    }
     /** Per-tick cache of projected glide poses (guard was recomputing per pair). */
     private final Map<String, JunctionCollisionGuard.Pose> projectedPoseCache = new HashMap<>();
 
@@ -1035,7 +1023,7 @@ public class SimulationEngine {
                     && !"I2".equals(signal.getIntersectionId())
                     && !"I_KARWAN_BAZAR".equals(signal.getIntersectionId())
                     && !signal.isPoliceOverrideActive()
-                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 26.0) {
+                    && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
                 Node fromN = network.getNode(road.getFromNodeId()).orElse(null);
                 Node toN = network.getNode(road.getToNodeId()).orElse(null);
                 Node nextToN = network.getNode(nextRoadObj.getToNodeId()).orElse(null);
@@ -1052,10 +1040,10 @@ public class SimulationEngine {
                             if (other != vehicle
                                     && !other.getCurrentRoadId().equals(road.getId())
                                     && !other.getCurrentRoadId().equals(nextRoadId)
-                                    && other.getSpeed() > 1.0) {
+                                    && other.getSpeed() > 2.5) {
                                 Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
                                 if (otherRoad != null && otherRoad.getToNodeId().equals(road.getToNodeId())
-                                        && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 34.0) {
+                                        && otherRoad.getLengthMeters() - other.getPositionAlongRoad() <= 18.0) {
                                     phase = SignalPhase.RED;
                                     break;
                                 }
@@ -1107,11 +1095,11 @@ public class SimulationEngine {
                 // forcing it forward only creates overlap.
             } else {
                 stuckInsideSeconds.remove(vehicle.getId());
-                if (vehicle.getSpeed() > 1.0) {
-                    escapeUntilByVehicle.remove(vehicle.getId());
+                if (vehicle.getId().equals(escapeVehicleId) && vehicle.getSpeed() > 1.0) {
+                    escapeVehicleId = null;
                 }
             }
-            boolean escaping = tickCount <= escapeUntilByVehicle.getOrDefault(vehicle.getId(), -1L);
+            boolean escaping = vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick;
             if (nearJunction) {
                 JunctionCollisionGuard.Pose myPose = new JunctionCollisionGuard.Pose(
                         myGlide != null ? myGlide[0] : vehicle.getX(),
@@ -1284,14 +1272,15 @@ public class SimulationEngine {
                         && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN;
                 if (held > (greenStarved && !guardHold ? 6.0 : 8.0)
                         && (myInside || distToStopLine < 0.0 || signalGreen)
-                        && !escapeActiveAtJunction(road.getToNodeId(), vehicle.getId())) {
-                    escapeUntilByVehicle.put(vehicle.getId(), tickCount + 150);
+                        && (escapeVehicleId == null || tickCount > escapeUntilTick)) {
+                    escapeVehicleId = vehicle.getId();
+                    escapeUntilTick = tickCount + 150;
                     guardHeldSeconds.remove(vehicle.getId());
                 }
             } else if (!guardHold && !guardConvertedToStopLine && !greenStarved) {
                 guardHeldSeconds.remove(vehicle.getId());
             }
-            if (tickCount <= escapeUntilByVehicle.getOrDefault(vehicle.getId(), -1L)
+            if (vehicle.getId().equals(escapeVehicleId) && tickCount <= escapeUntilTick
                     && !guardActualOverlap) {
                 guardHold = false;
                 guardConvertedToStopLine = false;
@@ -1373,17 +1362,6 @@ public class SimulationEngine {
                         vehicle, nextRoadObj, road.getLengthMeters() - vehicle.getPositionAlongRoad());
                 pedDist = Math.min(pedDist, pedNext);
             }
-            if (tickCount % 30 == 0 && signal != null
-                    && signal.getPhaseForApproach(road.getId()) == SignalPhase.GREEN
-                    && vehicle.getSpeed() < 0.15
-                    && distToStopLine >= -3.0 && distToStopLine <= 6.0) {
-                String reason = guardHold ? "guard"
-                        : phase != SignalPhase.GREEN ? "forcedRed"
-                        : !downstreamClear ? "downstream"
-                        : pedDist < 12.0 ? "pedestrian"
-                        : "leaderOrOther";
-                greenFrozenReasons.merge(road.getId() + ":" + reason, 1L, Long::sum);
-            }
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             vehicle.moveWithIdm(
@@ -1417,13 +1395,12 @@ public class SimulationEngine {
                     iterator.remove();
                     continue;
                 }
-                double clearLat = spatialGrid.clearDownstreamLateral(nextRoad, vehicle);
-                if (Double.isNaN(clearLat)) {
+                if (!spatialGrid.hasDownstreamEntryClearance(nextRoad, vehicle)) {
                     // Hold at exit until entry space clears (prevents cross-road overlap)
                     vehicle.moveWithIdm(0.0, road, sameRoad, SignalPhase.RED, false, pedDist,
                             rightCurbReduction, effectiveSpeedMult, effectiveHeadwayMult,
                             modifiers.getBrakingFactor(), chaosProfile, random);
-                } else if (!advanceChoosingClearLane(vehicle, nextRoad, clearLat)) {
+                } else if (!vehicle.advanceToNextRoad(nextRoad)) {
                     metricsCollector.recordVehicleCompleted(
                             vehicle.getTotalWaitSeconds(), vehicle.getType(), vehicle.getTotalTravelSeconds());
                     iterator.remove();
@@ -1446,30 +1423,6 @@ public class SimulationEngine {
         } else {
             notifyListeners(buildSnapshot());
         }
-    }
-
-    /** True if another vehicle already holds the escape at this junction. */
-    private boolean escapeActiveAtJunction(String nodeId, String selfId) {
-        escapeUntilByVehicle.entrySet().removeIf(e -> tickCount > e.getValue());
-        for (String id : escapeUntilByVehicle.keySet()) {
-            if (id.equals(selfId)) continue;
-            Vehicle other = vehicleById.get(id);
-            if (other == null) continue;
-            Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
-            if (otherRoad != null && otherRoad.getToNodeId().equals(nodeId)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Enter the exit road in a lane that can clear the box (see SpatialGrid). */
-    private static boolean advanceChoosingClearLane(Vehicle vehicle, Road nextRoad, double clearLat) {
-        boolean ok = vehicle.advanceToNextRoad(nextRoad);
-        if (ok && !Double.isNaN(clearLat)) {
-            vehicle.setLateralOffsetMeters(clearLat);
-        }
-        return ok;
     }
 
     private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {
@@ -1872,46 +1825,25 @@ public class SimulationEngine {
     private double anchoredGlideArc(JunctionPath jp, Road inRoad, double dInWindow) {
         double w = jp.windowHalfMeters() + jp.exitWindowMeters();
         double d = Math.max(0.0, Math.min(w, dInWindow));
-        // Anchors every 2 m at the TRUE road point for that window
-        // distance (entry road before the node, exit road after it).
-        // The old 4-anchor map compressed the whole exit window into
-        // the last few metres of path arc when the bezier detour made
-        // arcNode close to jp.length(): a bus at exit pos 24 m and a
-        // car at 13.5 m (0.9 m backend gap) rendered at the SAME point,
-        // bodies overlapping all over the map while physics was clean.
         double[] a = glideAnchorCache.computeIfAbsent(jp.id(), id -> {
-            Road outRoad = network.getRoad(jp.toRoadId()).orElse(inRoad);
-            java.util.TreeSet<Double> ds = new java.util.TreeSet<>();
-            ds.add(0.0);
-            ds.add(Math.max(0.0, jp.windowHalfMeters() - inRoad.getStopLineBufferMeters()));
-            ds.add(jp.windowHalfMeters());
-            ds.add(w);
-            for (double x = 2.0; x < w; x += 2.0) {
-                ds.add(x);
-            }
-            double[] flat = new double[ds.size() * 2];
-            int k = 0;
-            double prevArc = 0.0;
-            for (double dd : ds) {
-                double[] pt = dd <= jp.windowHalfMeters()
-                        ? roadPointAt(inRoad,
-                                inRoad.getLengthMeters() - jp.windowHalfMeters() + dd)
-                        : roadPointAt(outRoad, dd - jp.windowHalfMeters());
-                double arc = dd == 0.0 ? 0.0
-                        : dd >= w ? jp.length()
-                        : Math.max(prevArc, Math.min(jp.length(), nearestArc(jp.points(), pt)));
-                flat[k++] = dd;
-                flat[k++] = arc;
-                prevArc = arc;
-            }
-            return flat;
+            double dStop = Math.max(0.0, jp.windowHalfMeters() - inRoad.getStopLineBufferMeters());
+            double arcStop = nearestArc(jp.points(),
+                    roadPointAt(inRoad, inRoad.getLengthMeters() - inRoad.getStopLineBufferMeters()));
+            Node node = network.getNode(inRoad.getToNodeId()).orElse(null);
+            double arcNode = node != null
+                    ? nearestArc(jp.points(), new double[] {node.getX(), node.getY()})
+                    : jp.length() * 0.5;
+            arcStop = Math.max(0.0, Math.min(jp.length(), arcStop));
+            arcNode = Math.max(arcStop, Math.min(jp.length(), arcNode));
+            return new double[] {dStop, arcStop, jp.windowHalfMeters(), arcNode};
         });
-        for (int i = 2; i < a.length; i += 2) {
-            if (d <= a[i] || i == a.length - 2) {
-                double d0 = a[i - 2];
-                double d1 = a[i];
+        double[][] anchors = {{0.0, 0.0}, {a[0], a[1]}, {a[2], a[3]}, {w, jp.length()}};
+        for (int i = 1; i < anchors.length; i++) {
+            if (d <= anchors[i][0] || i == anchors.length - 1) {
+                double d0 = anchors[i - 1][0];
+                double d1 = anchors[i][0];
                 double t = d1 - d0 > 1e-6 ? Math.max(0.0, Math.min(1.0, (d - d0) / (d1 - d0))) : 1.0;
-                return a[i - 1] + t * (a[i + 1] - a[i - 1]);
+                return anchors[i - 1][1] + t * (anchors[i][1] - anchors[i - 1][1]);
             }
         }
         return jp.length();

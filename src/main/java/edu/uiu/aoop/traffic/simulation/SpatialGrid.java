@@ -96,72 +96,36 @@ public final class SpatialGrid {
     }
 
     private boolean hasDownstreamEntryClearance(String nextRoadId, int nextLanes, Vehicle candidate) {
-        return !Double.isNaN(clearDownstreamLateral(nextRoadId, nextLanes, candidate));
-    }
-
-    /**
-     * Lateral offset of an exit lane with room to clear the box, or NaN if
-     * every exit lane is blocked. Lane choice matters: a bus dwelling at a
-     * Farmgate/Karwan exit bay froze the whole green approach behind it
-     * even with neighbouring exit lanes completely clear, because entry
-     * was only ever tested in the candidate's current lateral line.
-     * Prefers the candidate's own line, then the nearest clear lane centre.
-     */
-    public double clearDownstreamLateral(Road nextRoad, Vehicle candidate) {
-        return clearDownstreamLateral(nextRoad.getId(), nextRoad.getLanes(), candidate);
-    }
-
-    private double clearDownstreamLateral(String nextRoadId, int nextLanes, Vehicle candidate) {
         List<Vehicle> onNext = byRoad.get(nextRoadId);
+        if (onNext == null || onNext.isEmpty()) {
+            return true;
+        }
         double targetLat = candidate.getLateralOffsetMeters();
         if (nextLanes > 0) {
             double nextHalfW = (nextLanes * Vehicle.LANE_WIDTH_METERS) / 2.0;
             double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
             targetLat = Math.max(-maxLat, Math.min(maxLat, targetLat));
         }
-        if (onNext == null || onNext.isEmpty()) {
-            return targetLat;
-        }
-        // Room to clear the node/zebra and join the exit queue with a
-        // real body gap behind the tail. length+3 (PR18) let vehicles
-        // enter on top of the exit queue: rendered bodies overlapped
-        // all over the map (cross 349->1555, same 1449->3071 sampled).
-        // Lane choice below keeps discharge: a blocked lane no longer
-        // freezes the approach when a neighbouring lane has this room.
+        // Require room to clear the exit zebra and join the exit queue
+        // without stopping in the box. Lane-aware: only a slow vehicle
+        // whose body overlaps the candidate's target exit lane blocks
+        // entry. The old any-lane check froze a whole green phase when
+        // a neighbouring exit lane had a slow queue tail, even with the
+        // candidate's own lane completely clear (green but not going).
+        // Ambulance needs only room to clear the zebra, not a full
+        // queue-join gap, so it is not held on the crossing on green.
         double needed = candidate.getLength()
                 + (candidate.getType() == edu.uiu.aoop.traffic.vehicle.VehicleType.AMBULANCE ? 6.0 : 8.0);
-        java.util.List<Double> options = new java.util.ArrayList<>();
-        options.add(targetLat);
-        if (nextLanes > 1) {
-            for (int lane = 0; lane < nextLanes; lane++) {
-                double centre = (lane - (nextLanes - 1) / 2.0) * Vehicle.LANE_WIDTH_METERS;
-                double nextHalfW = (nextLanes * Vehicle.LANE_WIDTH_METERS) / 2.0;
-                double maxLat = Math.max(0.0, nextHalfW - candidate.getWidth() / 2.0 - 0.1);
-                centre = Math.max(-maxLat, Math.min(maxLat, centre));
-                if (Math.abs(centre - targetLat) > 0.4) {
-                    options.add(centre);
-                }
-            }
-            double preferredLat = targetLat;
-            options.sort(java.util.Comparator.comparingDouble(o -> Math.abs(o - preferredLat)));
-        }
-        for (double lat : options) {
-            boolean blocked = false;
-            for (Vehicle other : onNext) {
-                boolean laneOverlap = Math.abs(other.getLateralOffsetMeters() - lat)
-                        < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.4;
-                if (laneOverlap
-                        && (other.getPositionAlongRoad() - other.getLength()) < needed
-                        && other.getSpeed() < 3.0) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if (!blocked) {
-                return lat;
+        for (Vehicle other : onNext) {
+            boolean laneOverlap = Math.abs(other.getLateralOffsetMeters() - targetLat)
+                    < (candidate.getWidth() + other.getWidth()) * 0.5 + 0.4;
+            if (laneOverlap
+                    && (other.getPositionAlongRoad() - other.getLength()) < needed
+                    && other.getSpeed() < 3.0) {
+                return false;
             }
         }
-        return Double.NaN;
+        return true;
     }
 
     public boolean hasNoOverlapAtPosition(Vehicle candidate) {

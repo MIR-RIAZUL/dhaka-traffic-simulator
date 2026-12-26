@@ -62,8 +62,8 @@ public final class RecommendedSignalStrategy implements SignalStrategy {
     @Override
     public double stageDurationSeconds(TrafficSignal signal) {
         return switch (signal.getStage()) {
-            case MAIN_GREEN, MAIN2_GREEN -> mainGreenSeconds(signal.getIntersectionId());
-            case CROSS_GREEN, CROSS2_GREEN -> crossGreenSeconds(signal.getIntersectionId());
+            case MAIN_GREEN, MAIN2_GREEN -> mainGreenSeconds(signal.getIntersectionId()) / 2.0;
+            case CROSS_GREEN, CROSS2_GREEN -> crossGreenSeconds(signal.getIntersectionId()) / 2.0;
             case MAIN_YELLOW, MAIN2_YELLOW, CROSS_YELLOW, CROSS2_YELLOW -> FixedTimeStrategy.YELLOW_SEC;
             default -> FixedTimeStrategy.ALL_RED_SEC;
         };
