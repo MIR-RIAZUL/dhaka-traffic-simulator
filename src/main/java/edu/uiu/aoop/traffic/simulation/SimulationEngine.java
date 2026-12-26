@@ -1350,6 +1350,7 @@ public class SimulationEngine {
                 }
             }
             if (downstreamClear && phase == SignalPhase.RED
+                    && vehicle.getType() != VehicleType.AMBULANCE
                     && road.getLengthMeters() - vehicle.getPositionAlongRoad() <= 20.0) {
                 Node toNode = network.getNode(road.getToNodeId()).orElse(null);
                 if (toNode != null) {
@@ -1413,6 +1414,21 @@ public class SimulationEngine {
                         vehicle, nextRoadObj, road.getLengthMeters() - vehicle.getPositionAlongRoad());
                 pedDist = Math.min(pedDist, pedNext);
             }
+            // Ambulance priority is highest -- above signal, police and
+            // normal vehicles -- but never through a body: on red it
+            // searches for a clear side lane and passes slowly only when
+            // that lane, the exit, the zebra and the conflicting flow are
+            // all genuinely clear. No space: it queues like everyone else.
+            boolean ambulanceRedPass = vehicle.getType() == VehicleType.AMBULANCE
+                    && phase == SignalPhase.RED && !roadClosed && !guardHold
+                    && ambulanceRedPassClear(vehicle, road, nextRoadObj, sameRoad,
+                            downstreamClear, pedDist);
+            if (ambulanceRedPass) {
+                phase = SignalPhase.GREEN;
+                vehicle.setEmergencySpeedCapMps(4.0); // slow, careful crossing
+            } else {
+                vehicle.setEmergencySpeedCapMps(Double.POSITIVE_INFINITY);
+            }
             double roadSpecificMult = modifiers.getRoadSpeedOverrides().getOrDefault(road.getId(), 1.0);
             double effectiveSpeedMult = baseSpeedMult * modifiers.getSpeedMultiplier() * roadSpecificMult;
             vehicle.moveWithIdm(
@@ -1475,6 +1491,59 @@ public class SimulationEngine {
         } else {
             notifyListeners(buildSnapshot());
         }
+    }
+
+    /**
+     * Safe red-signal ambulance pass: clear lane to the stop line, clear
+     * exit, nobody on/near the zebra ahead, and no conflicting traffic
+     * body in or entering the junction. Stopped cross queues at their own
+     * stop line do not block (they yield); moving conflicting flow does.
+     */
+    private boolean ambulanceRedPassClear(Vehicle ambulance, Road road, Road nextRoad,
+            List<Vehicle> sameRoad, boolean downstreamClear, double pedDist) {
+        if (!downstreamClear || nextRoad == null) {
+            return false;
+        }
+        double stopLinePos = road.getLengthMeters() - road.getStopLineBufferMeters();
+        double distToStop = stopLinePos - ambulance.getPositionAlongRoad();
+        if (distToStop > 70.0) {
+            return false; // approach normally; preemption works meanwhile
+        }
+        if (pedDist >= 0.0 && pedDist <= Math.max(0.0, distToStop) + 14.0) {
+            return false;
+        }
+        if (!ambulance.hasClearLaneToStopLine(sameRoad, road)) {
+            return false;
+        }
+        boolean turning = road.getId().startsWith("R_MAIN_") != nextRoad.getId().startsWith("R_MAIN_");
+        boolean mainAxis = road.getId().startsWith("R_MAIN_");
+        for (Vehicle other : vehicles) {
+            if (other == ambulance || other.getCurrentRoadId().equals(road.getId())
+                    || other.getCurrentRoadId().equals(nextRoad.getId())) {
+                continue;
+            }
+            double[] glide = lastGlidePoses.get(other.getId());
+            boolean otherInside = glide != null && glide.length > 5 && glide[5] > 0.5;
+            Road otherRoad = network.getRoad(other.getCurrentRoadId()).orElse(null);
+            if (otherRoad == null) {
+                continue;
+            }
+            boolean enteringSameNode = otherRoad.getToNodeId().equals(road.getToNodeId());
+            if (otherInside && enteringSameNode) {
+                return false; // a body is in the box on a conflicting path
+            }
+            if (!enteringSameNode || other.getSpeed() <= 1.0) {
+                continue;
+            }
+            boolean conflictingAxis = turning
+                    || otherRoad.getId().startsWith("R_MAIN_") != mainAxis;
+            double otherDistToStop = (otherRoad.getLengthMeters()
+                    - otherRoad.getStopLineBufferMeters()) - other.getPositionAlongRoad();
+            if (conflictingAxis && otherDistToStop <= 30.0) {
+                return false; // moving conflicting flow is entering; wait for a gap
+            }
+        }
+        return true;
     }
 
     private static boolean hasSpawnClearance(Map<String, List<Vehicle>> byRoadLane, Vehicle candidate) {
