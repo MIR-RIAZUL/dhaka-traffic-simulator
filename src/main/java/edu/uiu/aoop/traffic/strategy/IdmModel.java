@@ -94,7 +94,7 @@ public final class IdmModel {
         double tHeadway = Math.max(0.45, base.timeHeadwaySeconds() * style.getTimeHeadwayFactor() * chaosHeadwayFactor * headwayMult);
         double s0 = Math.max(0.40, base.minGapMeters() * style.getGapFactor() * chaosGapFactor);
         double a = Math.max(0.35, base.maxAccelMps2() * style.getAccelerationFactor());
-        double b = Math.max(0.80, base.comfortDecelMps2() * style.getComfortableDecelFactor() / Math.max(0.5, brakingFactor));
+        double b = Math.max(0.80, base.comfortDecelMps2() * style.getComfortableDecelFactor() * Math.max(0.5, brakingFactor));
 
         return new IdmParams(v0, tHeadway, s0, a, b);
     }

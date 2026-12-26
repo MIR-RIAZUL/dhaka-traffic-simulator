@@ -73,10 +73,10 @@ public final class EncroachmentZone {
      */
     public static final List<EncroachmentZone> ENCROACHMENT_ZONES = List.of(
             new EncroachmentZone("R_MAIN_SB_1", 10.0, 90.0, 2.0, ZoneKind.FOOTPATH_ENCROACHMENT),   // Farmgate market
-            new EncroachmentZone("R_CROSS_FG_W", 20.0, 85.0, 1.8, ZoneKind.RICKSHAW_STAND),         // Khamarbari/Green Rd
+            new EncroachmentZone("R_FG_W_IN", 20.0, 85.0, 1.8, ZoneKind.RICKSHAW_STAND),         // Khamarbari/Green Rd
             new EncroachmentZone("R_MAIN_SB_1", 890.0, 980.0, 2.2, ZoneKind.ON_STREET_PARKING),     // Karwan Bazar N
-            new EncroachmentZone("R_CROSS_KB_E", 25.0, 90.0, 2.0, ZoneKind.RICKSHAW_STAND),         // Karwan Bazar FDC
+            new EncroachmentZone("R_KB_E_IN", 25.0, 90.0, 2.0, ZoneKind.RICKSHAW_STAND),         // Karwan Bazar FDC
             new EncroachmentZone("R_MAIN_SB_3", 720.0, 825.0, 1.8, ZoneKind.FOOTPATH_ENCROACHMENT), // Shahbag approach
-            new EncroachmentZone("R_CROSS_SH_W", 30.0, 95.0, 1.6, ZoneKind.ON_STREET_PARKING)       // Shahbag Rd
+            new EncroachmentZone("R_SB_W_IN", 30.0, 95.0, 1.6, ZoneKind.ON_STREET_PARKING)       // Shahbag Rd
     );
 }

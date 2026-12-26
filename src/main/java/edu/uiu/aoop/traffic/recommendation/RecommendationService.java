@@ -7,6 +7,7 @@ import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
 import edu.uiu.aoop.traffic.prediction.PredictionService;
 import edu.uiu.aoop.traffic.prediction.PredictionService.DemandEstimate;
 import edu.uiu.aoop.traffic.prediction.TrafficException;
+import edu.uiu.aoop.traffic.scenario.HartalScenario;
 import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.simulation.SimulationComparator;
 import edu.uiu.aoop.traffic.simulation.SimulationEngine;
@@ -147,7 +148,13 @@ public class RecommendationService {
         double rawDemandFactor = estimate.profileDemandMultiplier() > 0.01
                 ? estimate.demandMultiplier() / estimate.profileDemandMultiplier()
                 : 1.0;
-        final double demandFactor = Math.max(0.1, Math.min(2.0, rawDemandFactor));
+        // Hartal demand is already reduced once in the prediction estimate
+        // (TrafficException.HARTAL demandFactor); the headless scenario would
+        // apply its spawn multiplier again, so compensate to count it once.
+        double adjustedDemandFactor = active.contains(TrafficException.HARTAL)
+                ? rawDemandFactor / HartalScenario.SPAWN_MULTIPLIER
+                : rawDemandFactor;
+        final double demandFactor = Math.max(0.1, Math.min(2.0, adjustedDemandFactor));
 
         List<Intersection> intersections = network.getIntersections();
         Map<String, Double> cumulativeDistanceMeters = cumulativeDistances(intersections);

@@ -22,7 +22,9 @@ public final class WaterloggingScenario implements Scenario {
         modifiers.slowRoad("R_MAIN_NB_1", WATERLOGGING_SPEED_FACTOR);
         modifiers.slowRoad("R_MAIN_SB_2", WATERLOGGING_SPEED_FACTOR);
         modifiers.slowRoad("R_MAIN_NB_2", WATERLOGGING_SPEED_FACTOR);
-        modifiers.slowRoad("R_CROSS_KB_E", WATERLOGGING_SPEED_FACTOR);
-        modifiers.slowRoad("R_CROSS_KB_W", WATERLOGGING_SPEED_FACTOR);
+        modifiers.slowRoad("R_KB_E_IN", WATERLOGGING_SPEED_FACTOR);
+        modifiers.slowRoad("R_KB_E_OUT", WATERLOGGING_SPEED_FACTOR);
+        modifiers.slowRoad("R_KB_W_IN", WATERLOGGING_SPEED_FACTOR);
+        modifiers.slowRoad("R_KB_W_OUT", WATERLOGGING_SPEED_FACTOR);
     }
 }

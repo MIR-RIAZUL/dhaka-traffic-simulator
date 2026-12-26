@@ -688,6 +688,9 @@ public abstract class Vehicle {
     }
 
     protected void startTimedStop(VehicleState stopState, double durationSeconds) {
+        if (durationSeconds <= 0.0) {
+            return; // skipped stop: do not freeze speed/state for a zero dwell
+        }
         this.state = stopState;
         this.stateTimerSeconds = durationSeconds;
         this.speed = 0.0;

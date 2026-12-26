@@ -7,7 +7,7 @@ public final class HartalScenario implements Scenario {
     private static final double CAR_WEIGHT_FACTOR = 0.35;
     private static final double BUS_WEIGHT_FACTOR = 0.25;
     private static final double RICKSHAW_WEIGHT_FACTOR = 1.50;
-    private static final double SPAWN_MULTIPLIER = 0.55;
+    public static final double SPAWN_MULTIPLIER = 0.55;
 
     @Override
     public ScenarioType getType() {
