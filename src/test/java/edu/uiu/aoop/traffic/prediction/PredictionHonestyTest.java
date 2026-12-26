@@ -44,7 +44,13 @@ class PredictionHonestyTest {
         // 2026-12-26 Saturday, 2026-12-27 Sunday (weekday in Bangladesh).
         assertEquals("WEEKEND", PredictionService.classifyDay(LocalDate.of(2026, 12, 26), null));
         assertEquals("WEEKDAY", PredictionService.classifyDay(LocalDate.of(2026, 12, 27), null));
-        assertTrue(BangladeshHolidays.isApproximate(LocalDate.of(2027, 3, 20)));
+        // 2027 gazette: Eid al-Fitr expected 10 Mar (not 20 Mar), Eid
+        // al-Adha 17 May, Durga Puja Dashami 10 Oct.
+        assertTrue(BangladeshHolidays.isApproximate(LocalDate.of(2027, 3, 10)));
+        assertTrue(BangladeshHolidays.holidayName(LocalDate.of(2027, 3, 20)).isEmpty());
+        assertTrue(BangladeshHolidays.holidayName(LocalDate.of(2027, 5, 17)).isPresent());
+        assertTrue(BangladeshHolidays.holidayName(LocalDate.of(2027, 10, 10))
+                .orElse("").contains("Durga Puja"));
     }
 
     @Test

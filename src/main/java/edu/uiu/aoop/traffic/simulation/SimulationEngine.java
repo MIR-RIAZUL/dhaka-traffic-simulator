@@ -124,6 +124,13 @@ public class SimulationEngine {
     private final Map<String, Double> guardHeldSeconds = new HashMap<>();
     /** Per-tick cache of projected glide poses (guard was recomputing per pair). */
     private final Map<String, JunctionCollisionGuard.Pose> projectedPoseCache = new HashMap<>();
+    /** Last-tick blocker trace per ambulance id, for proving why it held/moved. */
+    private final Map<String, String> ambulanceBlockerReasons = new HashMap<>();
+
+    /** Diagnostic: every flag that held or released each ambulance last tick. */
+    public synchronized Map<String, String> getAmbulanceBlockerReasons() {
+        return Map.copyOf(ambulanceBlockerReasons);
+    }
 
     private record GlideEntry(String pathId, double entryLatOffset) {}
     private volatile boolean warmingUp = false;
@@ -131,6 +138,8 @@ public class SimulationEngine {
     private volatile int warmStartProgress = 0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
+    /** Last Green Light plan applied, so RECOMMENDED can be restored (demo). */
+    private Map<String, RecommendedSignalStrategy.Timing> lastRecommendedPlan = null;
     private volatile boolean running = false;
     private volatile int speedMultiplier = 1;
     /** Last engine-loop failure, surfaced in snapshots instead of freezing silently. */
@@ -402,13 +411,27 @@ public class SimulationEngine {
         switch (strategyName.trim().toUpperCase()) {
             case "ADAPTIVE" -> this.signalStrategy = new AdaptiveStrategy();
             case "FIXED" -> this.signalStrategy = new FixedTimeStrategy();
-            case "RECOMMENDED" -> throw new IllegalArgumentException(
-                    "RECOMMENDED needs a timing plan; use POST /api/simulation/apply-recommendation");
+            case "RECOMMENDED" -> {
+                // Restore the last applied Green Light plan (demo stop must
+                // put RECOMMENDED back, not silently fall back to FIXED).
+                if (lastRecommendedPlan == null || lastRecommendedPlan.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "RECOMMENDED needs a timing plan; use POST /api/simulation/apply-recommendation");
+                }
+                this.signalStrategy = new RecommendedSignalStrategy(lastRecommendedPlan);
+            }
             default -> throw new IllegalArgumentException(
                     "Unknown signal strategy '" + strategyName + "' (expected FIXED or ADAPTIVE)");
         }
         for (TrafficSignal signal : signals) {
             signal.setStrategy(this.signalStrategy);
+            if (this.signalStrategy instanceof RecommendedSignalStrategy recommended) {
+                RecommendedSignalStrategy.Timing timing =
+                        recommended.getTimings().get(signal.getIntersectionId());
+                if (timing != null) {
+                    applyGreenWaveOffset(signal, timing, tickCount > 0);
+                }
+            }
         }
         logEvent("Signal strategy set to " + this.signalStrategy.getName());
     }
@@ -437,6 +460,7 @@ public class SimulationEngine {
             }
         }
         this.signalStrategy = strategy;
+        this.lastRecommendedPlan = Map.copyOf(plan);
         for (TrafficSignal signal : signals) {
             signal.setStrategy(strategy);
             RecommendedSignalStrategy.Timing timing = plan.get(signal.getIntersectionId());
@@ -1143,6 +1167,7 @@ public class SimulationEngine {
             boolean guardYieldSameRoad = false;
             boolean guardActualOverlap = false;
             boolean guardConvertedToStopLine = false;
+            String guardBlockerId = null;
             // Deadlock escape bookkeeping: a vehicle stopped inside a
             // junction for >10s is granted priority over the guard (one at
             // a time, longest-stuck first) so it can clear the box instead
@@ -1241,13 +1266,11 @@ public class SimulationEngine {
                         // let it drive diagonally into a red car and brake
                         // only on contact, bodies already overlapping.
                         // Same-road queues stay IDM's job (clearance 0).
-                        boolean conflict = escaping
+                        boolean conflict = iAmAmbulance
+                                ? ambulanceGuardConflict(vehicle, road, otherVeh,
+                                        myPose, sweepPose, otherPose, guardClearance)
+                                : escaping
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
-                                : iAmAmbulance
-                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
-                                        || (guardClearance > 0.0
-                                                && JunctionCollisionGuard.bodiesOverlap(
-                                                        sweepPose, otherPose, 0.2))
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, sweepPose, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, otherProj, otherSpeed, otherInside, oid,
                                         guardClearance)
@@ -1262,6 +1285,7 @@ public class SimulationEngine {
                     }
                     if (yield) {
                         guardHold = true;
+                        guardBlockerId = oid + "@" + (otherVeh != null ? otherVeh.getCurrentRoadId() : "?");
                         guardYieldSameRoad = guardClearance <= 0.0;
                         guardActualOverlap = escaping;
                         downstreamClear = false;
@@ -1287,13 +1311,11 @@ public class SimulationEngine {
                                 other.getLength(), other.getWidth());
                         boolean iAmAmbulance = vehicle.getType() == VehicleType.AMBULANCE;
                         boolean otherAmbulance = other.getType() == VehicleType.AMBULANCE;
-                        if (escaping
+                        if (iAmAmbulance
+                                ? ambulanceGuardConflict(vehicle, road, other,
+                                        myPose, myProj, otherPose, guardClearance)
+                                : escaping
                                 ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
-                                : iAmAmbulance
-                                ? JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
-                                        || (guardClearance > 0.0
-                                                && JunctionCollisionGuard.bodiesOverlap(
-                                                        myProj, otherPose, 0.2))
                                 : JunctionCollisionGuard.shouldYieldProjected(myPose, myProj, vehicle.getSpeed(),
                                         myInside, vehicle.getId(), otherPose, null, other.getSpeed(), false,
                                         other.getId(), guardClearance)
@@ -1301,6 +1323,7 @@ public class SimulationEngine {
                                                 && JunctionCollisionGuard.bodiesOverlap(myProj, otherPose,
                                                         JunctionCollisionGuard.CLEARANCE_METERS))) {
                             guardHold = true;
+                            guardBlockerId = other.getId() + "@" + other.getCurrentRoadId();
                             guardYieldSameRoad = guardClearance <= 0.0;
                             guardActualOverlap = escaping;
                             downstreamClear = false;
@@ -1441,10 +1464,31 @@ public class SimulationEngine {
             // searches for a clear side lane and passes slowly only when
             // that lane, the exit, the zebra and the conflicting flow are
             // all genuinely clear. No space: it queues like everyone else.
+            String redPassBlocker = vehicle.getType() == VehicleType.AMBULANCE
+                    ? ambulanceRedPassBlocker(vehicle, road, nextRoadObj, sameRoad,
+                            measuredDownstreamClear, pedDist)
+                    : null;
             boolean ambulanceRedPass = vehicle.getType() == VehicleType.AMBULANCE
                     && phase == SignalPhase.RED && !roadClosed && !guardHold
-                    && ambulanceRedPassClear(vehicle, road, nextRoadObj, sameRoad,
-                            measuredDownstreamClear, pedDist);
+                    && redPassBlocker == null;
+            if (vehicle.getType() == VehicleType.AMBULANCE) {
+                ambulanceBlockerReasons.put(vehicle.getId(),
+                        "road=" + road.getId()
+                        + " pos=" + Math.round(vehicle.getPositionAlongRoad() * 10.0) / 10.0
+                        + " speed=" + Math.round(vehicle.getSpeed() * 100.0) / 100.0
+                        + " phase=" + phase
+                        + " guardHold=" + guardHold
+                        + " guardConverted=" + guardConvertedToStopLine
+                        + " guardBlocker=" + guardBlockerId
+                        + " downstreamMeasured=" + measuredDownstreamClear
+                        + " downstream=" + downstreamClear
+                        + " pedDist=" + (Double.isInfinite(pedDist) ? "inf"
+                                : String.valueOf(Math.round(pedDist * 10.0) / 10.0))
+                        + " distToStop=" + Math.round(distToStopLine * 10.0) / 10.0
+                        + " redPass=" + ambulanceRedPass
+                        + " redPassBlocker=" + redPassBlocker
+                        + " escaping=" + escaping);
+            }
             if (ambulanceRedPass) {
                 phase = SignalPhase.GREEN;
                 // Restore the measured exit clearance for IDM: keeping the
@@ -1525,21 +1569,24 @@ public class SimulationEngine {
      * body in or entering the junction. Stopped cross queues at their own
      * stop line do not block (they yield); moving conflicting flow does.
      */
-    private boolean ambulanceRedPassClear(Vehicle ambulance, Road road, Road nextRoad,
+    private String ambulanceRedPassBlocker(Vehicle ambulance, Road road, Road nextRoad,
             List<Vehicle> sameRoad, boolean downstreamClear, double pedDist) {
-        if (!downstreamClear || nextRoad == null) {
-            return false;
+        if (nextRoad == null) {
+            return "no-next-road";
+        }
+        if (!downstreamClear) {
+            return "exit-blocked:" + nextRoad.getId();
         }
         double stopLinePos = road.getLengthMeters() - road.getStopLineBufferMeters();
         double distToStop = stopLinePos - ambulance.getPositionAlongRoad();
         if (distToStop > 70.0) {
-            return false; // approach normally; preemption works meanwhile
+            return "far-from-stop-line"; // approach normally; preemption works meanwhile
         }
         if (pedDist >= 0.0 && pedDist <= Math.max(0.0, distToStop) + 14.0) {
-            return false;
+            return "pedestrian-ahead:" + Math.round(pedDist * 10.0) / 10.0;
         }
         if (!ambulance.hasClearLaneToStopLine(sameRoad, road)) {
-            return false;
+            return "no-clear-lane-to-stop-line";
         }
         boolean turning = road.getId().startsWith("R_MAIN_") != nextRoad.getId().startsWith("R_MAIN_");
         boolean mainAxis = road.getId().startsWith("R_MAIN_");
@@ -1567,7 +1614,8 @@ public class SimulationEngine {
                 JunctionCollisionGuard.Pose otherPose = new JunctionCollisionGuard.Pose(
                         glide[0], glide[1], glide[2], glide[3], glide[4]);
                 if (bodyInSweptPath(sweptPath, otherPose)) {
-                    return false; // a body is really in the ambulance path; queue, never ghost
+                    // a body is really in the ambulance path; queue, never ghost
+                    return "body-in-path:" + other.getId() + "@" + other.getCurrentRoadId();
                 }
             }
             if (other.getCurrentRoadId().equals(nextRoad.getId())) {
@@ -1585,11 +1633,45 @@ public class SimulationEngine {
                     || otherRoad.getId().startsWith("R_MAIN_") != mainAxis;
             double otherDistToStop = (otherRoad.getLengthMeters()
                     - otherRoad.getStopLineBufferMeters()) - other.getPositionAlongRoad();
-            if (conflictingAxis && otherDistToStop <= 30.0) {
-                return false; // moving conflicting flow is entering; wait for a gap
+            TrafficSignal otherSignal = signalsByRoadId.get(otherRoad.getId());
+            SignalPhase otherPhase = otherSignal != null
+                    ? otherSignal.getPhaseForApproach(otherRoad.getId()) : SignalPhase.GREEN;
+            // Moving conflicting flow blocks only when it may legally enter
+            // (green/yellow) or is already past its stop line. A vehicle
+            // still approaching its own red must stop and yield to the
+            // ambulance; counting it froze the red pass in rush hour, where
+            // some vehicle is always moving within 30 m of a stop line.
+            if (conflictingAxis && otherDistToStop <= 30.0
+                    && (otherPhase != SignalPhase.RED || otherDistToStop < 0.0)) {
+                return "conflicting-flow:" + other.getId() + "@" + other.getCurrentRoadId();
             }
         }
-        return true;
+        return null; // clear
+    }
+
+    /**
+     * Ambulance guard conflict: held only by a body really in its way.
+     * A same-road vehicle beside/behind it (filtering neighbour whose body
+     * already overlaps sideways) must NOT hard-hold it: at Karwan Bazar the
+     * ambulance lane-changed past the queue, ended beside V180 with bodies
+     * touching, and guardHold froze it at the clear roundabout forever
+     * (escape could not help, red pass requires !guardHold). Moving
+     * forward separates them; IDM leader following + the no-overlap
+     * invariant still stop it driving into a same-road leader ahead.
+     * Cross-road bodies in the current/projected path still hold it.
+     */
+    static boolean ambulanceGuardConflict(Vehicle ambulance, Road road, Vehicle other,
+            JunctionCollisionGuard.Pose myPose, JunctionCollisionGuard.Pose sweepPose,
+            JunctionCollisionGuard.Pose otherPose, double guardClearance) {
+        boolean sameRoad = other != null && other.getCurrentRoadId().equals(road.getId())
+                && guardClearance <= 0.0;
+        if (sameRoad) {
+            boolean otherAhead = other.getPositionAlongRoad() - other.getLength()
+                    > ambulance.getPositionAlongRoad() - 0.5;
+            return otherAhead && JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0);
+        }
+        return JunctionCollisionGuard.bodiesOverlap(myPose, otherPose, 0.0)
+                || JunctionCollisionGuard.bodiesOverlap(sweepPose, otherPose, 0.2);
     }
 
     /** True when another body overlaps any sampled pose of the ambulance path. */

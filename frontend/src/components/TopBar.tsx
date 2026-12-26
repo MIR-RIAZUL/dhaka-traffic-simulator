@@ -81,20 +81,27 @@ export function TopBar() {
     const prior = priorRef.current;
     priorRef.current = null;
     if (!prior) return;
+    // Restore runs under its own generation: a newer demo/stop invalidates
+    // it mid-restore instead of fighting the new state.
+    const gen = demoGenRef.current;
+    const alive = () => demoGenRef.current === gen;
     try {
       let snap = await api.getSimState();
+      if (!alive()) return;
       snap = await setScenariosExact(snap, prior.activeScenarios);
+      if (!alive()) return;
       if (snap.strategyName !== prior.strategyName) {
-        // RECOMMENDED timings can't be re-applied from here; fall back to FIXED
-        // only if the prior strategy is one the strategy endpoint accepts.
-        if (prior.strategyName === "FIXED" || prior.strategyName === "ADAPTIVE") {
-          snap = await api.setStrategy(prior.strategyName);
-        }
+        // Backend remembers the last Green Light plan, so RECOMMENDED
+        // restores for real instead of silently staying on FIXED.
+        snap = await api.setStrategy(prior.strategyName);
+        if (!alive()) return;
       }
       if (snap.speedMultiplier !== prior.speedMultiplier) {
         snap = await api.setSpeed(prior.speedMultiplier);
+        if (!alive()) return;
       }
       snap = prior.running ? await api.start() : await api.pause();
+      if (!alive()) return;
       setSimState(snap);
     } catch (err) {
       pushToast("error", `Restoring pre-demo state failed: ${apiErrorMessage(err)}`);
@@ -114,6 +121,16 @@ export function TopBar() {
     },
     []
   );
+
+  /** Poll warm-start until done (demo must not narrate over warmup). */
+  const waitWarmup = async (alive: () => boolean) => {
+    for (let i = 0; i < 240 && alive(); i++) {
+      const status = await api.getWarmStartStatus();
+      setWarmStatus({ warmingUp: status.warmingUp, progress: status.progress });
+      if (!status.warmingUp) return;
+      await sleep(250);
+    }
+  };
 
   const runDemo = async () => {
     const gen = ++demoGenRef.current;
@@ -136,38 +153,51 @@ export function TopBar() {
       snap = await setScenariosExact(snap, []);
       if (!alive()) return;
       snap = await api.setStrategy("FIXED");
+      if (!alive()) return;
       snap = await api.setSpeed(2);
+      if (!alive()) return;
       snap = await api.start();
+      if (!alive()) return;
       setSimState(snap);
+      // Reset+start warms up asynchronously; wait for steady state
+      // before the step-1 narration clock starts.
+      await waitWarmup(alive);
+      if (!alive()) return;
+      setSimState(await api.getSimState());
+      if (!alive()) return;
       await sleep(30000);
       if (!alive()) return;
 
       setDemoCaption("Demo (2/5): Peak Rush Hour surge — queues building at Farmgate & Karwan Bazar.");
       snap = await setScenariosExact(await api.getSimState(), ["RUSH_HOUR"]);
+      if (!alive()) return;
       setSimState(snap);
       await sleep(35000);
       if (!alive()) return;
 
       setDemoCaption("Demo (3/5): Switched to Adaptive queue-responsive signal control.");
       snap = await api.setStrategy("ADAPTIVE");
+      if (!alive()) return;
       setSimState(snap);
       await sleep(35000);
       if (!alive()) return;
 
       setDemoCaption("Demo (4/5): Emergency Ambulance dispatched — priority signal preemption.");
       await api.spawnAmbulance();
+      if (!alive()) return;
       await sleep(40000);
       if (!alive()) return;
 
       setDemoCaption("Demo (5/5): Broken-Down Bus near Karwan Bazar — lane blockage & upstream jam.");
       snap = await setScenariosExact(await api.getSimState(), ["RUSH_HOUR", "BROKEN_DOWN_BUS"]);
+      if (!alive()) return;
       setSimState(snap);
       await sleep(35000);
       if (!alive()) return;
 
       setDemoCaption(null);
       setDemoRunning(false);
-      await restorePrior();
+      if (alive()) await restorePrior();
     } catch (err) {
       if (alive()) {
         pushToast("error", `Demo stopped: ${apiErrorMessage(err)}`);
