@@ -117,10 +117,16 @@ public final class VehicleSpawner {
             int currentVehicleCount,
             int maxVehicles,
             ScenarioModifiers modifiers) {
-        if (currentVehicleCount >= maxVehicles || spawnRatePerSecond <= 0.0) {
+        if (spawnRatePerSecond <= 0.0) {
             return List.of();
         }
-        accumulator += spawnRatePerSecond * modifiers.getSpawnRateMultiplier() * dt;
+        // Demand is not discarded at the vehicle cap: it accumulates
+        // (bounded, so a long jam cannot create an unbounded burst).
+        accumulator = Math.min(100.0,
+                accumulator + spawnRatePerSecond * modifiers.getSpawnRateMultiplier() * dt);
+        if (currentVehicleCount >= maxVehicles) {
+            return List.of();
+        }
         List<Vehicle> spawned = new ArrayList<>();
         while (accumulator >= 1.0 && currentVehicleCount + spawned.size() < maxVehicles) {
             accumulator -= 1.0;
@@ -325,18 +331,20 @@ public final class VehicleSpawner {
     }
 
     private VehicleType pickVehicleType(EntryArmDemand arm, Random random, ScenarioModifiers modifiers) {
-        // Config override replaces the per-arm mix (scenario factors still apply).
+        // Config override replaces the per-arm mix (scenario factors still
+        // apply). A type missing from an explicit mix means weight 0, not
+        // the default: CAR:100 must spawn only cars.
         Map<VehicleType, Double> mix = trafficMixOverride != null
                 ? trafficMixOverride
                 : (arm != null ? arm.mixWeights() : null);
-        double wMoto = (mix != null ? mix.getOrDefault(VehicleType.MOTORBIKE, 27.0) : 27.0) * modifiers.getMotorbikeWeightFactor();
-        double wRick = (mix != null ? mix.getOrDefault(VehicleType.RICKSHAW, 22.0) : 22.0)
+        double wMoto = (mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.MOTORBIKE, 0.0)) : 27.0) * modifiers.getMotorbikeWeightFactor();
+        double wRick = (mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.RICKSHAW, 0.0)) : 22.0)
                 * modifiers.getRickshawWeightFactor()
                 * (nightPreDawnMode ? 0.15 : 1.0);
-        double wCar = (mix != null ? mix.getOrDefault(VehicleType.CAR, 20.0) : 20.0) * modifiers.getCarWeightFactor();
-        double wCng = mix != null ? mix.getOrDefault(VehicleType.CNG, 13.0) : 13.0;
-        double wBus = (mix != null ? mix.getOrDefault(VehicleType.BUS, 3.0) : 3.0) * modifiers.getBusWeightFactor();
-        double wAmb = mix != null ? mix.getOrDefault(VehicleType.AMBULANCE, 1.0) : 1.0;
+        double wCar = (mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.CAR, 0.0)) : 20.0) * modifiers.getCarWeightFactor();
+        double wCng = mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.CNG, 0.0)) : 13.0;
+        double wBus = (mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.BUS, 0.0)) : 3.0) * modifiers.getBusWeightFactor();
+        double wAmb = mix != null ? Math.max(0.0, mix.getOrDefault(VehicleType.AMBULANCE, 0.0)) : 1.0;
         double total = wMoto + wRick + wCar + wCng + wBus + wAmb;
         if (total <= 0) {
             return VehicleType.CAR;

@@ -128,6 +128,7 @@ public class SimulationEngine {
 
     private record GlideEntry(String pathId, double entryLatOffset) {}
     private volatile boolean warmingUp = false;
+    private volatile int warmupGeneration = 0;
     private volatile int warmStartProgress = 0;
     private ChaosProfile chaosProfile = new ChaosProfile(60);
     private SignalStrategy signalStrategy = new FixedTimeStrategy();
@@ -140,6 +141,9 @@ public class SimulationEngine {
     /** True while the broken-down bus is waiting for a clear spawn slot. */
     private boolean pendingBrokenBus = false;
     private int pendingAmbulanceDispatches = 0;
+    /** Demand whose entry was blocked; retried each tick, never discarded. */
+    private final Deque<Vehicle> pendingSpawns = new ArrayDeque<>();
+    private static final int MAX_PENDING_SPAWNS = 300;
     /** True once the bus has spawned for the current scenario activation (one-shot). */
     private boolean brokenBusSpawnedForActivation = false;
     private long tickCount = 0;
@@ -262,7 +266,10 @@ public class SimulationEngine {
     }
 
     public synchronized void start() {
-        if (!headless && !startEmpty && tickCount == 0 && !warmingUp) {
+        if (warmingUp) {
+            return; // second Start during warm-up must not run live ticks
+        }
+        if (!headless && !startEmpty && tickCount == 0) {
             startWarmupThenPlayAsync();
             return;
         }
@@ -271,15 +278,16 @@ public class SimulationEngine {
 
     private void startWarmupThenPlayAsync() {
         warmingUp = true;
+        int generation = ++warmupGeneration;
         warmStartProgress = 0;
         Thread t = new Thread(() -> {
             final int totalTicks = 15 * 60 * 30; // 15 simulated minutes to steady state
             final int batch = 450;
             try {
-                for (int done = 0; done < totalTicks && warmingUp; done += batch) {
+                for (int done = 0; done < totalTicks && warmingUp && generation == warmupGeneration; done += batch) {
                     int steps = Math.min(batch, totalTicks - done);
                     synchronized (SimulationEngine.this) {
-                        if (!warmingUp) {
+                        if (!warmingUp || generation != warmupGeneration) {
                             return;
                         }
                         boolean prevFast = headlessFastMode;
@@ -292,7 +300,7 @@ public class SimulationEngine {
                     warmStartProgress = (int) Math.min(99, Math.round(((done + steps) * 100.0) / totalTicks));
                 }
                 synchronized (SimulationEngine.this) {
-                    if (warmingUp) {
+                    if (warmingUp && generation == warmupGeneration) {
                         warmingUp = false;
                         warmStartProgress = 100;
                         running = true;
@@ -301,7 +309,9 @@ public class SimulationEngine {
                     }
                 }
             } catch (Exception e) {
-                warmingUp = false;
+                if (generation == warmupGeneration) {
+                    warmingUp = false;
+                }
                 recordError("Warm start failed", e);
             }
         }, "dhaka-warm-start");
@@ -326,11 +336,13 @@ public class SimulationEngine {
     }
 
     public synchronized void pause() {
+        warmupGeneration++;
         warmingUp = false;
         running = false;
     }
 
     public synchronized void reset() {
+        warmupGeneration++;
         warmingUp = false;
         warmStartProgress = 0;
         running = false;
@@ -338,6 +350,7 @@ public class SimulationEngine {
         brokenBusId = null;
         pendingBrokenBus = false;
         pendingAmbulanceDispatches = 0;
+        pendingSpawns.clear();
         brokenBusSpawnedForActivation = false;
         vehicles.clear();
         glideEntries.clear();
@@ -430,7 +443,7 @@ public class SimulationEngine {
             signal.setStrategy(strategy);
             RecommendedSignalStrategy.Timing timing = plan.get(signal.getIntersectionId());
             if (timing != null) {
-                applyGreenWaveOffset(signal, timing);
+                applyGreenWaveOffset(signal, timing, tickCount > 0);
             }
         }
         logEvent("Recommended signal plan applied to " + plan.size() + " intersection(s)");
@@ -438,6 +451,11 @@ public class SimulationEngine {
     }
 
     private void applyGreenWaveOffset(TrafficSignal signal, RecommendedSignalStrategy.Timing timing) {
+        applyGreenWaveOffset(signal, timing, false);
+    }
+
+    private void applyGreenWaveOffset(
+            TrafficSignal signal, RecommendedSignalStrategy.Timing timing, boolean live) {
         double main = timing.mainGreenSeconds() / 2.0;
         double cross = timing.crossGreenSeconds() / 2.0;
         // 12 stages: each direction green split, 2s yellow + 1s all-red each.
@@ -449,12 +467,20 @@ public class SimulationEngine {
                     ? (stage.name().startsWith("MAIN") ? main : cross)
                     : stage.isYellow() ? 2.0 : 1.0;
             if (position < duration) {
-                signal.setStageElapsed(stage, position);
+                if (live) {
+                    signal.requestStageElapsed(stage, position);
+                } else {
+                    signal.setStageElapsed(stage, position);
+                }
                 return;
             }
             position -= duration;
         }
-        signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, 0.0);
+        if (live) {
+            signal.requestStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, 0.0);
+        } else {
+            signal.setStageElapsed(TrafficSignal.CycleStage.MAIN_GREEN, 0.0);
+        }
     }
 
     public synchronized void setTrafficProfile(TrafficProfile profile) {
@@ -762,6 +788,11 @@ public class SimulationEngine {
         return pendingAmbulanceDispatches;
     }
 
+    /** Vehicles whose spawn entry is blocked and waiting for clearance. */
+    public synchronized int getPendingSpawnCount() {
+        return pendingSpawns.size();
+    }
+
     private VehicleSnapshot trySpawnAmbulance() {
         spatialGrid.rebuild(vehicles);
         for (List<String> route : spawner.ambulanceRoutes()) {
@@ -843,18 +874,31 @@ public class SimulationEngine {
             triggerBrokenDownBus();
         }
 
-        // 2. Spawn new vehicles if entry envelope has physical space (no overlap)
-        List<Vehicle> candidates = spawner.trySpawn(dt, random, vehicles.size(), MAX_VEHICLES, modifiers);
+        // 2. Spawn new vehicles if entry envelope has physical space (no
+        // overlap). Blocked demand waits in a queue and retries next tick
+        // instead of being discarded, which skewed congested comparisons.
+        List<Vehicle> candidates = spawner.trySpawn(
+                dt, random, vehicles.size() + pendingSpawns.size(), MAX_VEHICLES, modifiers);
         for (Vehicle v : candidates) {
+            if (pendingSpawns.size() < MAX_PENDING_SPAWNS) {
+                pendingSpawns.addLast(v);
+            }
+        }
+        boolean spawnedAny = false;
+        Iterator<Vehicle> pendingIt = pendingSpawns.iterator();
+        while (pendingIt.hasNext() && vehicles.size() < MAX_VEHICLES) {
+            Vehicle v = pendingIt.next();
             Road spawnRoad = network.getRoad(v.getCurrentRoadId()).orElse(null);
             v.ensureLateralInitialized(spawnRoad);
             if (spatialGrid.hasSpawnClearance(v)) {
                 updateVehicleCoordinates(v);
                 vehicles.add(v);
                 spatialGrid.addOnRoad(v);
+                pendingIt.remove();
+                spawnedAny = true;
             }
         }
-        if (!candidates.isEmpty()) {
+        if (spawnedAny) {
             spatialGrid.rebuild(vehicles);
         }
 

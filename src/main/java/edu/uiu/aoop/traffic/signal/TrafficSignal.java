@@ -58,6 +58,17 @@ public final class TrafficSignal {
     private boolean policeOverrideActive;
     private double policeOverrideRemainingSeconds;
     private boolean policeReleasesMain;
+    // Yellow -> all-red clearance before police override starts/ends or a
+    // recommended plan re-phases the junction: phases must never flip
+    // straight from one green to a conflicting green.
+    private enum TransitionTarget { NONE, POLICE_ON, POLICE_OFF, STAGE }
+    private TransitionTarget transitionTarget = TransitionTarget.NONE;
+    private String transitionYellowApproachId;
+    private boolean transitionInAllRed;
+    private double transitionElapsedSeconds;
+    private double pendingPoliceSeconds;
+    private CycleStage pendingStage;
+    private double pendingStageElapsedSeconds;
     /** Approach group an ambulance asked to preempt to, served via yellow/all-red. */
     private CycleStage pendingPreemptStage;
     /** Seconds the preempted green is held before normal timing resumes. */
@@ -97,12 +108,15 @@ public final class TrafficSignal {
     }
 
     public void update(double dt, Map<String, Integer> queueCountsByApproach, Random random) {
+        if (transitionTarget != TransitionTarget.NONE) {
+            advanceTransition(dt);
+            return;
+        }
         if (controlType == ControlType.HYBRID) {
             if (policeOverrideActive) {
                 policeOverrideRemainingSeconds -= dt;
                 if (policeOverrideRemainingSeconds <= 0) {
-                    policeOverrideActive = false;
-                    applyStagePhases();
+                    beginTransition(TransitionTarget.POLICE_OFF);
                 } else {
                     applyPoliceOverridePhases();
                     return;
@@ -110,10 +124,8 @@ public final class TrafficSignal {
             } else if (pendingPreemptStage == null && preemptHoldSeconds <= 0.0
                     && random.nextDouble() < 0.0015 * dt) {
                 // Occasional DMP police hand-control override (8 to 15 seconds)
-                policeOverrideActive = true;
-                policeOverrideRemainingSeconds = 8.0 + random.nextDouble() * 7.0;
-                policeReleasesMain = random.nextDouble() < 0.75;
-                applyPoliceOverridePhases();
+                requestPoliceOverride(random.nextDouble() < 0.75,
+                        8.0 + random.nextDouble() * 7.0);
                 return;
             }
         }
@@ -200,10 +212,13 @@ public final class TrafficSignal {
         }
         // An ambulance outranks DMP police hand-control: end the override
         // so its approach can be served instead of waiting it out at red.
-        if (policeOverrideActive) {
-            policeOverrideActive = false;
-            policeOverrideRemainingSeconds = 0.0;
-            applyStagePhases();
+        if (policeOverrideActive || transitionTarget == TransitionTarget.POLICE_ON) {
+            String policeApproach = policeReleasesMain
+                    ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
+            if (policeOverrideActive && roadId.equals(policeApproach)) {
+                return; // already released by police; nothing to preempt
+            }
+            beginTransition(TransitionTarget.POLICE_OFF);
         }
         if (pendingPreemptStage != null || preemptHoldSeconds > 0.0) {
             return;
@@ -278,6 +293,9 @@ public final class TrafficSignal {
 
     /** The single approach currently shown green/yellow, or null in all-red. */
     public String activeApproachId() {
+        if (transitionTarget != TransitionTarget.NONE) {
+            return transitionInAllRed ? null : transitionYellowApproachId;
+        }
         if (policeOverrideActive) {
             return policeReleasesMain ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
         }
@@ -314,6 +332,9 @@ public final class TrafficSignal {
      * is the upper bound until forced transition (see SignalStrategy).
      */
     public double getRemainingSeconds() {
+        if (transitionTarget != TransitionTarget.NONE) {
+            return Math.max(0.0, (transitionInAllRed ? 1.0 : 3.0) - transitionElapsedSeconds);
+        }
         if (policeOverrideActive) {
             return Math.max(0.0, policeOverrideRemainingSeconds);
         }
@@ -352,6 +373,116 @@ public final class TrafficSignal {
         applyStagePhases();
     }
 
+    /** Starts DMP police hand-control through yellow/all-red clearance. */
+    public void requestPoliceOverride(boolean releasesMain, double seconds) {
+        if (policeOverrideActive || transitionTarget != TransitionTarget.NONE) {
+            return;
+        }
+        policeReleasesMain = releasesMain;
+        pendingPoliceSeconds = Math.max(0.0, seconds);
+        String target = releasesMain ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
+        if (target != null && target.equals(activeApproachId()) && stage.isGreen()) {
+            policeOverrideActive = true;
+            policeOverrideRemainingSeconds = pendingPoliceSeconds;
+            applyPoliceOverridePhases();
+            return;
+        }
+        beginTransition(TransitionTarget.POLICE_ON);
+    }
+
+    /**
+     * Re-phases to a stage (recommended plan applied live) through
+     * yellow/all-red clearance instead of flipping greens instantly.
+     */
+    public void requestStageElapsed(CycleStage targetStage, double elapsedSeconds) {
+        if (targetStage.isGreen() && stage.isGreen()
+                && transitionTarget == TransitionTarget.NONE && !policeOverrideActive) {
+            String current = activeApproachId();
+            // Same approach staying green: only the timer changes.
+            CycleStage saved = stage;
+            stage = targetStage;
+            String next = activeApproachId();
+            stage = saved;
+            if (current != null && current.equals(next)) {
+                setStageElapsed(targetStage, elapsedSeconds);
+                return;
+            }
+        }
+        pendingStage = targetStage;
+        pendingStageElapsedSeconds = Math.max(0.0, elapsedSeconds);
+        beginTransition(TransitionTarget.STAGE);
+    }
+
+    private void beginTransition(TransitionTarget target) {
+        // Resolve the currently-green approach BEFORE marking the
+        // transition, or activeApproachId() would already report the
+        // (not yet set) transition approach and yellow would be skipped.
+        String greenApproach = null;
+        if (policeOverrideActive) {
+            greenApproach = policeReleasesMain
+                    ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
+        } else if (stage.isGreen() || stage.isYellow()) {
+            greenApproach = activeApproachId();
+        }
+        transitionTarget = target;
+        transitionElapsedSeconds = 0.0;
+        transitionYellowApproachId = greenApproach;
+        transitionInAllRed = greenApproach == null;
+        applyTransitionPhases();
+    }
+
+    private void advanceTransition(double dt) {
+        transitionElapsedSeconds += dt;
+        if (!transitionInAllRed && transitionElapsedSeconds >= 2.0) {
+            transitionInAllRed = true;
+            transitionElapsedSeconds = 0.0;
+            applyTransitionPhases();
+        } else if (transitionInAllRed && transitionElapsedSeconds >= 1.0) {
+            finishTransition();
+        }
+    }
+
+    private void finishTransition() {
+        TransitionTarget target = transitionTarget;
+        transitionTarget = TransitionTarget.NONE;
+        transitionYellowApproachId = null;
+        transitionInAllRed = false;
+        transitionElapsedSeconds = 0.0;
+        switch (target) {
+            case POLICE_ON -> {
+                policeOverrideActive = true;
+                policeOverrideRemainingSeconds = pendingPoliceSeconds;
+                applyPoliceOverridePhases();
+            }
+            case POLICE_OFF -> {
+                policeOverrideActive = false;
+                policeOverrideRemainingSeconds = 0.0;
+                applyStagePhases();
+            }
+            case STAGE -> {
+                stage = pendingStage;
+                elapsedInStageSeconds = pendingStageElapsedSeconds;
+                if (stage.isGreen()) {
+                    greenStagesServedSincePreempt.add(stage);
+                }
+                applyStagePhases();
+            }
+            case NONE -> { }
+        }
+    }
+
+    private void applyTransitionPhases() {
+        for (String id : mainApproachIds) {
+            approachPhases.put(id, !transitionInAllRed && id.equals(transitionYellowApproachId)
+                    ? SignalPhase.YELLOW : SignalPhase.RED);
+        }
+        for (String id : crossApproachIds) {
+            approachPhases.put(id, !transitionInAllRed && id.equals(transitionYellowApproachId)
+                    ? SignalPhase.YELLOW : SignalPhase.RED);
+        }
+        applyPedestrianPhases();
+    }
+
     public List<String> getMainApproachIds() {
         return mainApproachIds;
     }
@@ -380,8 +511,11 @@ public final class TrafficSignal {
     }
 
     private void applyPedestrianPhases() {
-        boolean mainGreen = stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN2_GREEN;
-        boolean crossGreen = stage == CycleStage.CROSS_GREEN || stage == CycleStage.CROSS2_GREEN;
+        boolean transitioning = transitionTarget != TransitionTarget.NONE;
+        boolean mainGreen = !transitioning
+                && (stage == CycleStage.MAIN_GREEN || stage == CycleStage.MAIN2_GREEN);
+        boolean crossGreen = !transitioning
+                && (stage == CycleStage.CROSS_GREEN || stage == CycleStage.CROSS2_GREEN);
         for (String id : mainApproachIds) {
             pedestrianPhases.put(id, crossGreen && !policeOverrideActive ? SignalPhase.GREEN : SignalPhase.RED);
         }
