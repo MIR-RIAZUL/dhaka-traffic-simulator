@@ -9,10 +9,11 @@ import java.util.List;
  * <p>Emergency priority is implemented in the engine / IDM path, which is the
  * only movement path the engine calls: signal preemption for its approach,
  * other vehicles yielding laterally, and gap-filtering in
- * {@link Vehicle#moveWithIdm}. An earlier {@code move(...)} override here
- * (proceed past red) was dead code and was removed; note the ambulance
- * therefore still respects a red light if preemption has not cleared it,
- * apart from its aggressive driver style's red-light compliance probability.
+ * {@link Vehicle#moveWithIdm}. Ambulance priority is highest -- above
+ * signal, police and normal vehicles: even on red, if a side lane is
+ * genuinely clear it searches for that lane and passes slowly (engine
+ * checks exit, zebra and conflicting flow first). With no space it
+ * queues; it never ghosts through a body.
  */
 public final class Ambulance extends Vehicle {
 

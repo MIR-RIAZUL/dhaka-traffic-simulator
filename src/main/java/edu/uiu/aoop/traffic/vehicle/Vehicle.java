@@ -59,6 +59,7 @@ public abstract class Vehicle {
     private double squeezeCooldown = 0.0;
     private int preferredSqueezeDir = 0;
     private double blockCooldown = 0.0;
+    private double emergencySpeedCapMps = Double.POSITIVE_INFINITY;
 
     protected Vehicle(
             String id,
@@ -236,7 +237,8 @@ public abstract class Vehicle {
             // hold lane and brake below
         } else if (lateralOffsetMeters > maxLat - 0.05) {
             attemptLateralShift(sameRoadVehicles, -0.8 * dt, minLat, maxLat);
-        } else if (leader != null && leaderGap < 12.0 && leaderSpeed < idm.desiredSpeedMps() * 0.65
+        } else if (leader != null && leaderGap < (type == VehicleType.AMBULANCE ? 35.0 : 12.0)
+                && leaderSpeed < idm.desiredSpeedMps() * 0.65
                 && (type == VehicleType.AMBULANCE || signalPhase == SignalPhase.GREEN
                     || (currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters() - positionAlongRoad) > 26.0)
                 && (type == VehicleType.AMBULANCE || canFilterThroughGaps()
@@ -253,6 +255,22 @@ public abstract class Vehicle {
                         ? random.nextDouble() < (0.92 * chaosFactor) * (chaos.allowsGapSqueezing() ? 1.0 : driverStyle.getOvertakeProbability())
                         : (currentRoad.getLanes() > 1 && random.nextDouble() < (0.35 * chaosFactor) * driverStyle.getOvertakeProbability())));
             if (shouldTry) {
+                if (type == VehicleType.AMBULANCE) {
+                    // Highest priority, still no ghosting: search for a
+                    // genuinely clear side lane to the stop line and move
+                    // toward it; attemptLateralShift refuses body overlap.
+                    double clearLat = clearLaneLateralToStopLine(sameRoadVehicles, currentRoad);
+                    if (!Double.isNaN(clearLat) && Math.abs(clearLat - lateralOffsetMeters) > 0.05) {
+                        double step = Math.signum(clearLat - lateralOffsetMeters)
+                                * Math.min(Math.abs(clearLat - lateralOffsetMeters), maxLatSpeed * dt);
+                        attemptLateralShift(sameRoadVehicles, step, minLat, maxLat);
+                    }
+                    leader = findOverlappingLeader(sameRoadVehicles, lateralOffsetMeters);
+                    leaderGap = leader != null
+                            ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
+                            : Double.POSITIVE_INFINITY;
+                    leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
+                } else {
                 if (preferredSqueezeDir == 0) {
                     preferredSqueezeDir = random.nextBoolean() ? -1 : 1;
                 }
@@ -271,6 +289,7 @@ public abstract class Vehicle {
                         ? (leader.getPositionAlongRoad() - leader.getLength()) - positionAlongRoad
                         : Double.POSITIVE_INFINITY;
                 leaderSpeed = leader != null ? leader.getSpeed() : idm.desiredSpeedMps();
+                }
             }
         } else if (!canFilterThroughGaps()) {
             // Cars and buses gently re-center toward their lane center when clear (ASSUMPTION)
@@ -362,7 +381,7 @@ public abstract class Vehicle {
         }
 
         // 5. Compute IDM acceleration and integrate kinematics (with turning speed cap)
-        double targetDesiredSpeed = idm.desiredSpeedMps();
+        double targetDesiredSpeed = Math.min(idm.desiredSpeedMps(), emergencySpeedCapMps);
         if (turningApproach && distToStop >= 0.0 && distToStop <= 18.0) {
             targetDesiredSpeed = Math.min(targetDesiredSpeed, 7.0); // ASSUMPTION: 25 km/h turning speed
         }
@@ -449,6 +468,54 @@ public abstract class Vehicle {
         } else {
             state = MovingState.INSTANCE;
         }
+    }
+
+    /** Slow careful cap while an ambulance passes a red signal through a clear gap. */
+    public void setEmergencySpeedCapMps(double capMps) {
+        this.emergencySpeedCapMps = capMps > 0.0 ? capMps : Double.POSITIVE_INFINITY;
+    }
+
+    /**
+     * True when some lane (current or side lane) is physically clear from
+     * this vehicle to the stop line: no body overlapping that lane's
+     * envelope beside/ahead up to the line. In a full jam every lane is
+     * blocked and this is false, so the ambulance queues instead of
+     * ghosting through.
+     */
+    public boolean hasClearLaneToStopLine(List<Vehicle> sameRoadVehicles, Road currentRoad) {
+        return !Double.isNaN(clearLaneLateralToStopLine(sameRoadVehicles, currentRoad));
+    }
+
+    private double clearLaneLateralToStopLine(List<Vehicle> sameRoadVehicles, Road currentRoad) {
+        ensureLateralInitialized(currentRoad);
+        double stopLinePos = Math.max(0.0,
+                currentRoad.getLengthMeters() - currentRoad.getStopLineBufferMeters());
+        if (positionAlongRoad >= stopLinePos) {
+            return lateralOffsetMeters; // already clearing the box; guard/downstream decide
+        }
+        double best = Double.NaN;
+        double bestDist = Double.POSITIVE_INFINITY;
+        for (int l = 0; l < currentRoad.getLanes(); l++) {
+            double candidateLat = (l - (currentRoad.getLanes() - 1) / 2.0) * LANE_WIDTH_METERS;
+            boolean blocked = false;
+            for (Vehicle other : sameRoadVehicles) {
+                if (other == this) {
+                    continue;
+                }
+                if (Math.abs(other.lateralOffsetMeters - candidateLat)
+                        < (width + other.width) * 0.5 + LATERAL_CLEARANCE_METERS
+                        && other.positionAlongRoad > positionAlongRoad - length
+                        && other.positionAlongRoad - other.length < stopLinePos + 1.0) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked && Math.abs(candidateLat - lateralOffsetMeters) < bestDist) {
+                bestDist = Math.abs(candidateLat - lateralOffsetMeters);
+                best = candidateLat;
+            }
+        }
+        return best;
     }
 
     private Vehicle findOverlappingLeader(List<Vehicle> sameRoadVehicles, double lat) {

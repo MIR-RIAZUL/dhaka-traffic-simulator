@@ -213,9 +213,9 @@ public final class TrafficSignal {
         // An ambulance outranks DMP police hand-control: end the override
         // so its approach can be served instead of waiting it out at red.
         if (policeOverrideActive || transitionTarget == TransitionTarget.POLICE_ON) {
-            String policeApproach = policeReleasesMain
-                    ? firstOrNull(mainApproachIds) : firstOrNull(crossApproachIds);
-            if (policeOverrideActive && roadId.equals(policeApproach)) {
+            boolean policeReleasesAmbulance = policeReleasesMain
+                    ? mainApproachIds.contains(roadId) : crossApproachIds.contains(roadId);
+            if (policeOverrideActive && policeReleasesAmbulance) {
                 return; // already released by police; nothing to preempt
             }
             beginTransition(TransitionTarget.POLICE_OFF);
