@@ -842,6 +842,13 @@ public class SimulationEngine {
 
     /** Executes one simulation step of duration dt seconds. */
     public synchronized void step(double dt) {
+        if (Thread.currentThread().isInterrupted()) {
+            // Job cancel/timeout interrupts the worker; headless loops
+            // (compare, sweep, calibration, recommendation) must stop
+            // instead of running to completion on a cancelled job.
+            throw new java.util.concurrent.CancellationException(
+                    "Simulation step interrupted (job cancelled or timed out)");
+        }
         tickCount++;
         simTimeSeconds += dt;
         if (trafficProfile == TrafficProfile.TIME_OF_DAY) {

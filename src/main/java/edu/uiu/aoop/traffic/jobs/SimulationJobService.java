@@ -143,6 +143,7 @@ public class SimulationJobService {
             }
         } finally {
             job.finishedAt = Instant.now();
+            Thread.interrupted(); // do not poison the pooled worker thread
         }
     }
 

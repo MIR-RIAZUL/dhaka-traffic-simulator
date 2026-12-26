@@ -2,6 +2,7 @@ package edu.uiu.aoop.traffic.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import edu.uiu.aoop.traffic.config.CoordinateConverter;
@@ -11,15 +12,22 @@ import edu.uiu.aoop.traffic.model.ControlType;
 import edu.uiu.aoop.traffic.model.DataConfidence;
 import edu.uiu.aoop.traffic.model.Intersection;
 import edu.uiu.aoop.traffic.model.RoadNetwork;
+import edu.uiu.aoop.traffic.observer.MetricsCollector;
+import edu.uiu.aoop.traffic.observer.MetricsSnapshot;
+import edu.uiu.aoop.traffic.scenario.ScenarioType;
 import edu.uiu.aoop.traffic.scenario.ScenarioModifiers;
 import edu.uiu.aoop.traffic.signal.SignalPhase;
 import edu.uiu.aoop.traffic.signal.TrafficSignal;
+import edu.uiu.aoop.traffic.state.VehicleStateType;
+import edu.uiu.aoop.traffic.strategy.DayType;
 import edu.uiu.aoop.traffic.strategy.FixedTimeStrategy;
 import edu.uiu.aoop.traffic.vehicle.Vehicle;
 import edu.uiu.aoop.traffic.vehicle.VehicleType;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -113,5 +121,43 @@ class MediumIssuesRegressionTest {
         engine.pause();
         assertFalse(engine.isWarmingUp());
         assertFalse(engine.isRunning());
+    }
+
+    @Test
+    void waitTimeUsesVehicleTotalAndDoesNotLeakFinishedVehicles() {
+        MetricsCollector collector = new MetricsCollector(roadNetwork);
+        SimulationSnapshot.VehicleSnapshot waiting = new SimulationSnapshot.VehicleSnapshot(
+                "V1", VehicleType.CAR, VehicleStateType.WAITING, "RULE_FOLLOWING",
+                0.0, 0.0, 0.0, 0.0, 4.5, 1.8, false, "R_MAIN_SB_1", 0, 12.5);
+        collector.onSimulationTick(snapshotWith(List.of(waiting)));
+        assertEquals(12.5, collector.getLatest().avgWaitSeconds(), 1e-9,
+                "collector must use the vehicle's own wait total");
+        collector.onSimulationTick(snapshotWith(List.of()));
+        assertEquals(0.0, collector.getLatest().avgWaitSeconds(), 1e-9,
+                "finished vehicle wait must not linger");
+    }
+
+    private SimulationSnapshot snapshotWith(
+            List<SimulationSnapshot.VehicleSnapshot> vehicles) {
+        return new SimulationSnapshot(
+                1L, 0.0, true, 1, "FIXED", TrafficProfile.RUSH_HOUR,
+                DayType.WEEKDAY, "09:00", 9, 60, Set.of(ScenarioType.NORMAL),
+                List.of(), new MetricsSnapshot(0.0, 0, Map.of(), 0, 0.0, Map.of(), 0, 0.0),
+                vehicles, List.of());
+    }
+
+    @Test
+    void interruptedJobStopsSimulationLoop() {
+        SimulationEngine engine = SimulationEngine.createHeadless(
+                roadNetwork, coordinateConverter, 42L, "FIXED",
+                Set.of(ScenarioType.NORMAL), TrafficProfile.RUSH_HOUR);
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(CancellationException.class,
+                    () -> engine.step(SimulationEngine.FIXED_DT_SECONDS),
+                    "cancelled/timed-out job must stop stepping");
+        } finally {
+            Thread.interrupted(); // clear for other tests
+        }
     }
 }

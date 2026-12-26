@@ -282,17 +282,24 @@ public class RecommendationService {
     }
 
     private List<CandidateResult> runParallel(List<Callable<CandidateResult>> tasks) {
+        List<Future<CandidateResult>> futures = new ArrayList<>(tasks.size());
         try {
-            List<Future<CandidateResult>> futures = optimiserPool.invokeAll(tasks);
+            for (Callable<CandidateResult> task : tasks) {
+                futures.add(optimiserPool.submit(task));
+            }
             List<CandidateResult> results = new ArrayList<>(futures.size());
             for (Future<CandidateResult> future : futures) {
                 results.add(future.get());
             }
             return results;
         } catch (InterruptedException e) {
+            // Job cancelled/timed out: stop candidate simulations too,
+            // not just the waiting thread.
+            futures.forEach(future -> future.cancel(true));
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Recommendation optimisation interrupted", e);
         } catch (Exception e) {
+            futures.forEach(future -> future.cancel(true));
             log.error("Recommendation candidate evaluation failed", e);
             throw new IllegalStateException("Recommendation optimisation failed: " + e.getMessage(), e);
         }
