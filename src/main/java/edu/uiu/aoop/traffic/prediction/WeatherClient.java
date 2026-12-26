@@ -65,11 +65,23 @@ public class WeatherClient {
 
     /** Forecast/observed weather for the given Dhaka local date-time (hour resolution). */
     public WeatherInfo weatherAt(LocalDateTime dateTime) {
+        boolean stale = cachedForecast != null
+                && Duration.between(cachedAt, Instant.now()).compareTo(CACHE_TTL) >= 0;
         JsonNode forecast = fetchForecast();
         if (forecast == null) {
             return WeatherInfo.unavailable("Weather service unreachable (offline or API error)");
         }
-        return parseHour(forecast, dateTime);
+        WeatherInfo info = parseHour(forecast, dateTime);
+        if (stale && info.available()
+                && Duration.between(cachedAt, Instant.now()).compareTo(CACHE_TTL) >= 0) {
+            // Refresh failed and we fell back to an old cache: say so instead
+            // of presenting it as a fresh forecast.
+            return new WeatherInfo(true, info.temperatureC(), info.precipitationMm(),
+                    info.precipitationProbabilityPercent(),
+                    info.description() + " (stale cached forecast, refresh failed)",
+                    info.source() + " (stale cache)");
+        }
+        return info;
     }
 
     private JsonNode fetchForecast() {

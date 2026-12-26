@@ -14,7 +14,7 @@ import java.util.Optional;
  * be verified against the current year's gazette</b>: the government revised
  * several holidays in 2025 (e.g. 15 August National Mourning Day and
  * 17 March were removed), so only widely-stable fixed dates are embedded.
- * Eid al-Fitr / Eid al-Adha dates depend on moon sighting and the 2026 dates
+ * Eid al-Fitr / Eid al-Adha dates depend on moon sighting and the 2026-2027 dates
  * below are astronomical estimates, marked approximate. Durga Puja (Dashami)
  * 2026 is likewise approximate.
  */
@@ -30,12 +30,16 @@ public final class BangladeshHolidays {
             MonthDay.of(12, 25), "Christmas Day");
 
     /** Year-specific approximate holidays (moon/festival dependent). Verify before relying on them. */
-    private static final Map<LocalDate, String> APPROXIMATE_2026 = Map.of(
+    private static final Map<LocalDate, String> APPROXIMATE = Map.of(
             LocalDate.of(2026, 3, 20), "Eid al-Fitr (approximate, moon-dependent)",
             LocalDate.of(2026, 3, 21), "Eid al-Fitr holiday (approximate, moon-dependent)",
             LocalDate.of(2026, 5, 27), "Eid al-Adha (approximate, moon-dependent)",
             LocalDate.of(2026, 5, 28), "Eid al-Adha holiday (approximate, moon-dependent)",
-            LocalDate.of(2026, 10, 20), "Durga Puja (Dashami) (approximate)");
+            LocalDate.of(2026, 10, 20), "Durga Puja (Dashami) (approximate)",
+            LocalDate.of(2027, 3, 20), "Eid al-Fitr (approximate, moon-dependent)",
+            LocalDate.of(2027, 3, 21), "Eid al-Fitr holiday (approximate, moon-dependent)",
+            LocalDate.of(2027, 5, 17), "Eid al-Adha (approximate, moon-dependent)",
+            LocalDate.of(2027, 5, 18), "Eid al-Adha holiday (approximate, moon-dependent)");
 
     private BangladeshHolidays() {
     }
@@ -44,7 +48,7 @@ public final class BangladeshHolidays {
         if (date == null) {
             return Optional.empty();
         }
-        String approximate = APPROXIMATE_2026.get(date);
+        String approximate = APPROXIMATE.get(date);
         if (approximate != null) {
             return Optional.of(approximate);
         }
@@ -52,6 +56,6 @@ public final class BangladeshHolidays {
     }
 
     public static boolean isApproximate(LocalDate date) {
-        return date != null && APPROXIMATE_2026.containsKey(date);
+        return date != null && APPROXIMATE.containsKey(date);
     }
 }
