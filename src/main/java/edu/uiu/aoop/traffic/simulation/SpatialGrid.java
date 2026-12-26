@@ -122,12 +122,14 @@ public final class SpatialGrid {
         if (onNext == null || onNext.isEmpty()) {
             return targetLat;
         }
-        // Room to clear the node/zebra and join the exit queue: front
-        // behind the tail, rear past the node. length+8 demanded ~6 m
-        // more than that and froze green leaders behind a slow exit tail
-        // they could legally and safely have joined behind.
+        // Room to clear the node/zebra and join the exit queue with a
+        // real body gap behind the tail. length+3 (PR18) let vehicles
+        // enter on top of the exit queue: rendered bodies overlapped
+        // all over the map (cross 349->1555, same 1449->3071 sampled).
+        // Lane choice below keeps discharge: a blocked lane no longer
+        // freezes the approach when a neighbouring lane has this room.
         double needed = candidate.getLength()
-                + (candidate.getType() == edu.uiu.aoop.traffic.vehicle.VehicleType.AMBULANCE ? 2.0 : 3.0);
+                + (candidate.getType() == edu.uiu.aoop.traffic.vehicle.VehicleType.AMBULANCE ? 6.0 : 8.0);
         java.util.List<Double> options = new java.util.ArrayList<>();
         options.add(targetLat);
         if (nextLanes > 1) {

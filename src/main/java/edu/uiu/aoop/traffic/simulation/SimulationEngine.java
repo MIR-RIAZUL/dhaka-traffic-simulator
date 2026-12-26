@@ -1132,7 +1132,7 @@ public class SimulationEngine {
                 mySweep.add(myProj);
                 if (myGlide != null && !myInside) {
                     double distToEnd = Math.max(0.0, road.getLengthMeters() - vehicle.getPositionAlongRoad());
-                    double[] deltas = {myLook * 0.5, distToEnd + 8.0};
+                    double[] deltas = {myLook * 0.5, distToEnd + 8.0, distToEnd + 18.0};
                     for (double d : deltas) {
                         if (d <= 1.0 || d > 55.0) continue;
                         double[] gp = computeGlidedRenderPoseAt(vehicle, d);
@@ -1872,25 +1872,46 @@ public class SimulationEngine {
     private double anchoredGlideArc(JunctionPath jp, Road inRoad, double dInWindow) {
         double w = jp.windowHalfMeters() + jp.exitWindowMeters();
         double d = Math.max(0.0, Math.min(w, dInWindow));
+        // Anchors every 2 m at the TRUE road point for that window
+        // distance (entry road before the node, exit road after it).
+        // The old 4-anchor map compressed the whole exit window into
+        // the last few metres of path arc when the bezier detour made
+        // arcNode close to jp.length(): a bus at exit pos 24 m and a
+        // car at 13.5 m (0.9 m backend gap) rendered at the SAME point,
+        // bodies overlapping all over the map while physics was clean.
         double[] a = glideAnchorCache.computeIfAbsent(jp.id(), id -> {
-            double dStop = Math.max(0.0, jp.windowHalfMeters() - inRoad.getStopLineBufferMeters());
-            double arcStop = nearestArc(jp.points(),
-                    roadPointAt(inRoad, inRoad.getLengthMeters() - inRoad.getStopLineBufferMeters()));
-            Node node = network.getNode(inRoad.getToNodeId()).orElse(null);
-            double arcNode = node != null
-                    ? nearestArc(jp.points(), new double[] {node.getX(), node.getY()})
-                    : jp.length() * 0.5;
-            arcStop = Math.max(0.0, Math.min(jp.length(), arcStop));
-            arcNode = Math.max(arcStop, Math.min(jp.length(), arcNode));
-            return new double[] {dStop, arcStop, jp.windowHalfMeters(), arcNode};
+            Road outRoad = network.getRoad(jp.toRoadId()).orElse(inRoad);
+            java.util.TreeSet<Double> ds = new java.util.TreeSet<>();
+            ds.add(0.0);
+            ds.add(Math.max(0.0, jp.windowHalfMeters() - inRoad.getStopLineBufferMeters()));
+            ds.add(jp.windowHalfMeters());
+            ds.add(w);
+            for (double x = 2.0; x < w; x += 2.0) {
+                ds.add(x);
+            }
+            double[] flat = new double[ds.size() * 2];
+            int k = 0;
+            double prevArc = 0.0;
+            for (double dd : ds) {
+                double[] pt = dd <= jp.windowHalfMeters()
+                        ? roadPointAt(inRoad,
+                                inRoad.getLengthMeters() - jp.windowHalfMeters() + dd)
+                        : roadPointAt(outRoad, dd - jp.windowHalfMeters());
+                double arc = dd == 0.0 ? 0.0
+                        : dd >= w ? jp.length()
+                        : Math.max(prevArc, Math.min(jp.length(), nearestArc(jp.points(), pt)));
+                flat[k++] = dd;
+                flat[k++] = arc;
+                prevArc = arc;
+            }
+            return flat;
         });
-        double[][] anchors = {{0.0, 0.0}, {a[0], a[1]}, {a[2], a[3]}, {w, jp.length()}};
-        for (int i = 1; i < anchors.length; i++) {
-            if (d <= anchors[i][0] || i == anchors.length - 1) {
-                double d0 = anchors[i - 1][0];
-                double d1 = anchors[i][0];
+        for (int i = 2; i < a.length; i += 2) {
+            if (d <= a[i] || i == a.length - 2) {
+                double d0 = a[i - 2];
+                double d1 = a[i];
                 double t = d1 - d0 > 1e-6 ? Math.max(0.0, Math.min(1.0, (d - d0) / (d1 - d0))) : 1.0;
-                return anchors[i - 1][1] + t * (anchors[i][1] - anchors[i - 1][1]);
+                return a[i - 1] + t * (a[i + 1] - a[i - 1]);
             }
         }
         return jp.length();
