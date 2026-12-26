@@ -67,9 +67,9 @@ class TrafficSignalTimerTest {
                     && remaining > prevRemaining + 0.05) {
                 timerRepeats++;
             }
-            signal.getApproachPhases().forEach((id, ph) -> {
-                if (ph == SignalPhase.GREEN) greenServed.add(id);
-            });
+            if (signal.getStage().isGreen() && signal.activeApproachId() != null) {
+                greenServed.add(signal.activeApproachId());
+            }
             prevStage = stage;
             prevRemaining = remaining;
         }
@@ -79,7 +79,7 @@ class TrafficSignalTimerTest {
     }
 
     @Test
-    void pairedAxisGreensNeverConflict() {
+    void onlyOneApproachDirectionIsActiveAtATime() {
         TrafficSignal signal = new TrafficSignal(
                 new Intersection("I4", "Shahbag", "N_SB", true,
                         List.of("R_MAIN_SB_3", "R_MAIN_NB_4", "R_SB_E_IN", "R_SB_W_IN")),
@@ -88,18 +88,12 @@ class TrafficSignalTimerTest {
         java.util.Set<String> activeSeen = new java.util.HashSet<>();
         for (int i = 0; i < 30 * 220; i++) {
             signal.update(1.0 / 30.0, Map.of(), random);
-            // Dhaka paired greens: both main OR both cross, never both axes.
-            boolean mainActive = signal.getPhaseForApproach("R_MAIN_SB_3") != SignalPhase.RED
-                    || signal.getPhaseForApproach("R_MAIN_NB_4") != SignalPhase.RED;
-            boolean crossActive = signal.getPhaseForApproach("R_SB_E_IN") != SignalPhase.RED
-                    || signal.getPhaseForApproach("R_SB_W_IN") != SignalPhase.RED;
-            assertTrue(!(mainActive && crossActive),
-                    "conflicting axes active: " + signal.getApproachPhases());
-            signal.getApproachPhases().forEach((id, ph) -> {
-                if (ph == SignalPhase.GREEN) activeSeen.add(id);
-            });
+            long active = signal.getApproachPhases().values().stream()
+                    .filter(ph -> ph != SignalPhase.RED).count();
+            assertTrue(active <= 1, "conflicting approaches active: " + signal.getApproachPhases());
+            if (signal.activeApproachId() != null) activeSeen.add(signal.activeApproachId());
         }
-        assertEquals(4, activeSeen.size(), "every direction must get green");
+        assertEquals(4, activeSeen.size(), "every direction must get its own green");
         assertEquals(SignalPhase.RED, signal.getPhaseForApproach("R_UNKNOWN"));
     }
 
@@ -120,11 +114,9 @@ class TrafficSignalTimerTest {
             for (int i = 0; i < 30 * 30; i++) {
                 signal.preemptForApproach("R_KB_E_IN");
                 signal.update(1.0 / 30.0, Map.of(), random);
-                boolean mainActive = signal.getPhaseForApproach("R_MAIN_SB_1") != SignalPhase.RED
-                        || signal.getPhaseForApproach("R_MAIN_NB_2") != SignalPhase.RED;
-                boolean crossActive = signal.getPhaseForApproach("R_KB_E_IN") != SignalPhase.RED
-                        || signal.getPhaseForApproach("R_KB_W_IN") != SignalPhase.RED;
-                assertTrue(!(mainActive && crossActive), "conflicting axes from " + start);
+                long active = signal.getApproachPhases().values().stream()
+                        .filter(ph -> ph != SignalPhase.RED).count();
+                assertTrue(active <= 1, "conflicting approaches from " + start);
                 if (signal.getPhaseForApproach("R_KB_E_IN") == SignalPhase.GREEN) {
                     waited = i / 30.0;
                     break;
