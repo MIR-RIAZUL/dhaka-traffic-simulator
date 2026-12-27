@@ -288,7 +288,7 @@ public class ValidationRunner implements ApplicationRunner {
                     if (road == null || sig == null) {
                         continue;
                     }
-                    double stopLine = Math.max(10.0, road.getLengthMeters() - road.getStopLineBufferMeters());
+                    double stopLine = Math.max(10.0, road.getLengthMeters() - 12.0);
                     SignalPhase phase = sig.getPhaseForApproach(roadId);
                     SignalPhase old = prevPhase.put(roadId, phase);
                     if (phase == SignalPhase.GREEN && old != SignalPhase.GREEN) {
@@ -434,16 +434,16 @@ public class ValidationRunner implements ApplicationRunner {
         }
         boolean spillbackPass = downStopped >= 10 && upWaiting >= 5;
 
-        // (c) Broken-down bus creates a queue behind it on R_MAIN_SB_2 that dissolves after it leaves
+        // (c) Broken-down bus creates a queue behind it on R_MAIN_SB_1 that dissolves after it leaves
         SimulationEngine engC = SimulationEngine.createHeadless(
                 network, coordinateConverter, timeOfDayProfile, 42L, "FIXED",
                 EnumSet.of(ScenarioType.NORMAL), TrafficProfile.REAL_MATCHED);
         engC.setPedestriansEnabled(false);
         engC.setSpawnRate(0.0);
         engC.setBaseSpeedMultiplierOverride(0.95);
-        engC.seedVehiclesOnRoad("R_MAIN_SB_2", List.of("R_MAIN_SB_2", "R_MAIN_SB_3"), 45);
-        TrafficSignal sig1c = engC.getSignalForRoad("R_MAIN_SB_2");
-        engC.toggleScenario(ScenarioType.BROKEN_DOWN_BUS); // blocks R_MAIN_SB_2 for 25s
+        engC.seedVehiclesOnRoad("R_MAIN_SB_1", List.of("R_MAIN_SB_1", "R_MAIN_SB_2"), 45);
+        TrafficSignal sig1c = engC.getSignalForRoad("R_MAIN_SB_1");
+        engC.toggleScenario(ScenarioType.BROKEN_DOWN_BUS); // blocks R_MAIN_SB_1 for 25s
         int maxDuringBreakdown = 0;
         for (int t = 0; t < 900; t++) { // 30s
             if (sig1c != null) {
@@ -451,7 +451,7 @@ public class ValidationRunner implements ApplicationRunner {
             }
             engC.step(SimulationEngine.FIXED_DT_SECONDS);
             int q = 0;
-            for (Vehicle v : engC.getSpatialGrid().getOnRoad("R_MAIN_SB_2")) {
+            for (Vehicle v : engC.getSpatialGrid().getOnRoad("R_MAIN_SB_1")) {
                 if (v.getSpeed() < 1.5) {
                     q++;
                 }
@@ -465,7 +465,7 @@ public class ValidationRunner implements ApplicationRunner {
             engC.step(SimulationEngine.FIXED_DT_SECONDS);
         }
         int afterDissolve = 0;
-        for (Vehicle v : engC.getSpatialGrid().getOnRoad("R_MAIN_SB_2")) {
+        for (Vehicle v : engC.getSpatialGrid().getOnRoad("R_MAIN_SB_1")) {
             if (v.getSpeed() < 1.5) {
                 afterDissolve++;
             }

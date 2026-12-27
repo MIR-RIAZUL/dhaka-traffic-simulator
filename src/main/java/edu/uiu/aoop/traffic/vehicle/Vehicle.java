@@ -752,10 +752,7 @@ public abstract class Vehicle {
     }
 
     public void yieldForAmbulance(Road currentRoad, List<Vehicle> sameRoadVehicles, double ambulanceLat) {
-        // WAITING (queued at a signal) vehicles can still shuffle aside;
-        // only PARKED / BROKEN_DOWN bodies cannot move for an ambulance.
-        if (type == VehicleType.AMBULANCE || state == ParkedState.INSTANCE
-                || state == BrokenDownState.INSTANCE) {
+        if (type == VehicleType.AMBULANCE || !state.canMove()) {
             return;
         }
         double halfRoadW = (currentRoad.getLanes() * LANE_WIDTH_METERS) / 2.0;

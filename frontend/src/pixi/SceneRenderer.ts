@@ -354,7 +354,6 @@ export class SceneRenderer {
       this.pxPerMeter = 4.5;
     }
     this.followingVehicleId = null;
-    this.callbacks.onStopFollow();
     this.clampCamera();
     this.updateCameraTransform();
     this.callbacks.onCameraZoomChange(this.pxPerMeter);
@@ -501,10 +500,10 @@ export class SceneRenderer {
 
     const qMap = state.metrics?.queueLengthByIntersection || {};
     const jNameMap: Record<string, string> = {
-      I1: "Farmgate",
-      I2: "Karwan Bazar (SAARC Fountain)",
-      I3: "Bangla Motor",
-      I4: "Shahbag",
+      I_FARMGATE: "Farmgate",
+      I_KARWAN_BAZAR: "Karwan Bazar (SAARC Fountain)",
+      I_BANGLA_MOTOR: "Bangla Motor",
+      I_SHAHBAG: "Shahbag",
     };
     const qVal =
       this.scene.id === "corridor"
@@ -562,7 +561,7 @@ export class SceneRenderer {
 
   private rebuildStaticBase(): void {
     if (!this.app || !this.scene) return;
-    this.staticBaseLayer.removeChildren().forEach((c) => c.destroy({ children: true, texture: true, textureSource: true }));
+    this.staticBaseLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
     const rTotal = 2500;
     const tileW = 700;
@@ -1136,7 +1135,7 @@ export class SceneRenderer {
 
       // Smooth rounded junction asphalt apron (corner radii 8 m) for signalized junctions
       for (const inter of this.network.intersections) {
-        if (inter.id === "I2") continue;
+        if (inter.id === "I_KARWAN_BAZAR") continue;
         const node = nodeById.get(inter.nodeId);
         if (!node) continue;
         const cp = this.latLonToMeters(node.lat, node.lon);
@@ -1381,7 +1380,7 @@ export class SceneRenderer {
         const cp = this.latLonToMeters(node.lat, node.lon);
         if (Math.hypot(cp.x, cp.y) > rTotal) continue;
 
-        if (inter.id === "I2") {
+        if (inter.id === "I_KARWAN_BAZAR") {
           let islandCenter = cp;
           let innerR = 13.5;
           if (ringVisible && ringPts.length >= 3) {
@@ -1912,7 +1911,7 @@ export class SceneRenderer {
     }
 
     // 6. Crisp WebGL Junction Labels, Street Names & Landmark POIs (Google-Maps-style)
-    this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true, texture: true, textureSource: true }));
+    this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.labelEntries = [];
     const placedLabels: Array<{ x: number; y: number; r: number }> = [];
     const canPlaceLabel = (x: number, y: number, r: number) => {
@@ -1941,7 +1940,7 @@ export class SceneRenderer {
           }),
         });
         txt.anchor.set(0, 0.5);
-        if (inter.id === "I2") {
+        if (inter.id === "I2" || inter.id === "I_KARWAN_BAZAR") {
           txt.position.set(cp.x + 28, cp.y - 26);
         } else {
           txt.position.set(cp.x + 8, cp.y - 8);
@@ -2178,7 +2177,7 @@ export class SceneRenderer {
     // Waterlogging: flooded patches around Karwan Bazar (known hotspot)
     if (active.has("WATERLOGGING")) {
       const inter =
-        this.network.intersections.find((i) => i.id === "I2") ||
+        this.network.intersections.find((i) => i.id === "I_KARWAN_BAZAR") ||
         this.network.intersections[0];
       const node = inter ? nodeById.get(inter.nodeId) : null;
       if (node) {
@@ -2231,7 +2230,7 @@ export class SceneRenderer {
     };
     if (active.has("VIP_CLOSURE") || active.has("HARTAL")) {
       for (const inter of this.network.intersections) {
-        const isGateway = inter.id === "I1" || inter.id === "I4";
+        const isGateway = inter.id === "I_FARMGATE" || inter.id === "I_SHAHBAG";
         if (active.has("HARTAL") && !active.has("VIP_CLOSURE") && !isGateway) continue;
         for (const roadId of inter.incomingRoadIds || []) {
           const road = roadById.get(roadId);
